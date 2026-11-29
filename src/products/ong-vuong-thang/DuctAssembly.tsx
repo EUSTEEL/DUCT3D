@@ -18,10 +18,22 @@ import {
   type WallRigNode,
 } from './geometry3D';
 
+function cloneMaterialWithSelectionGlow(
+  mat: THREE.MeshStandardMaterial,
+  emissiveHex: string,
+  intensity: number
+): THREE.MeshStandardMaterial {
+  const cloned = mat.clone();
+  cloned.emissive = new THREE.Color(emissiveHex);
+  cloned.emissiveIntensity = intensity;
+  return cloned;
+}
+
 function applyRigTransforms(
   rig: UnfoldableDuctRig,
   materialSet: DuctMaterialSet,
   endCapMaterials: THREE.MeshStandardMaterial[],
+  extraFadeMaterials: THREE.MeshStandardMaterial[],
   accessoryEdgeMaterial: THREE.LineBasicMaterial,
   baseEdgeOpacity: number,
   seamLock: number,
@@ -109,6 +121,7 @@ function applyRigTransforms(
     materialSet.lcctFrameRealistic,
     materialSet.lcctFrameTechnical,
     ...endCapMaterials,
+    ...extraFadeMaterials,
   ];
   for (const mat of accMats) {
     if (mat.transparent !== isTranslucent) {
@@ -193,10 +206,11 @@ interface HingeBranchProps {
   node: HingeSegmentNode;
   partCode: string;
   selection: SelectionTarget;
+  isPieceSelected: boolean;
   activeMaterials: THREE.MeshStandardMaterial[];
+  pieceSelectedMaterials: THREE.MeshStandardMaterial[];
+  detailSelectedMaterials: THREE.MeshStandardMaterial[];
   baseEdgeMaterial: THREE.LineBasicMaterial;
-  endSelectedEdgeMaterial: THREE.LineBasicMaterial;
-  seamSelectedEdgeMaterial: THREE.LineBasicMaterial;
   onRegisterHinge: (id: string, group: THREE.Group | null, node: HingeSegmentNode) => void;
   onClickTarget: (e: ThreeEvent<MouseEvent>, target: NonNullable<SelectionTarget>) => void;
   onDoubleClickTarget: (e: ThreeEvent<MouseEvent>, target: NonNullable<SelectionTarget>) => void;
@@ -207,10 +221,11 @@ function HingeBranch({
   node,
   partCode,
   selection,
+  isPieceSelected,
   activeMaterials,
+  pieceSelectedMaterials,
+  detailSelectedMaterials,
   baseEdgeMaterial,
-  endSelectedEdgeMaterial,
-  seamSelectedEdgeMaterial,
   onRegisterHinge,
   onClickTarget,
   onDoubleClickTarget,
@@ -224,18 +239,16 @@ function HingeBranch({
         ? { kind: 'edge', edgeId: node.edgeId }
         : { kind: 'piece', partCode };
 
-  const isEndSelected = Boolean(
-    node.endKey && selection?.kind === 'end' && selection.endKey === node.endKey
-  );
-  const isSeamSelected = Boolean(
-    (node.cornerId && selection?.kind === 'seam' && selection.cornerId === node.cornerId) ||
+  const isDetailSelected = Boolean(
+    (node.endKey && selection?.kind === 'end' && selection.endKey === node.endKey) ||
+      (node.cornerId && selection?.kind === 'seam' && selection.cornerId === node.cornerId) ||
       (node.edgeId && selection?.kind === 'edge' && selection.edgeId === node.edgeId)
   );
-  const edgeMat = isEndSelected
-    ? endSelectedEdgeMaterial
-    : isSeamSelected
-      ? seamSelectedEdgeMaterial
-      : baseEdgeMaterial;
+  const meshMaterials = isDetailSelected
+    ? detailSelectedMaterials
+    : isPieceSelected
+      ? pieceSelectedMaterials
+      : activeMaterials;
 
   return (
     <group
@@ -245,24 +258,27 @@ function HingeBranch({
     >
       <mesh
         geometry={node.geometry}
-        material={activeMaterials}
+        material={meshMaterials}
         castShadow
         receiveShadow
         onClick={(e) => onClickTarget(e, target)}
         onDoubleClick={(e) => onDoubleClickTarget(e, target)}
         onPointerUp={(e) => onContextTarget(e, target)}
       />
-      <lineSegments geometry={node.edgesGeometry} material={edgeMat} />
+      {node.edgesGeometry && (
+        <lineSegments geometry={node.edgesGeometry} material={baseEdgeMaterial} />
+      )}
       {node.children.map((child) => (
         <HingeBranch
           key={child.id}
           node={child}
           partCode={partCode}
           selection={selection}
+          isPieceSelected={isPieceSelected}
           activeMaterials={activeMaterials}
+          pieceSelectedMaterials={pieceSelectedMaterials}
+          detailSelectedMaterials={detailSelectedMaterials}
           baseEdgeMaterial={baseEdgeMaterial}
-          endSelectedEdgeMaterial={endSelectedEdgeMaterial}
-          seamSelectedEdgeMaterial={seamSelectedEdgeMaterial}
           onRegisterHinge={onRegisterHinge}
           onClickTarget={onClickTarget}
           onDoubleClickTarget={onDoubleClickTarget}
@@ -280,9 +296,9 @@ interface WallBranchProps {
   isSelected: boolean;
   showFaceLabels: boolean;
   activeMaterials: THREE.MeshStandardMaterial[];
+  pieceSelectedMaterials: THREE.MeshStandardMaterial[];
+  detailSelectedMaterials: THREE.MeshStandardMaterial[];
   edgeMaterial: THREE.LineBasicMaterial;
-  endSelectedEdgeMaterial: THREE.LineBasicMaterial;
-  seamSelectedEdgeMaterial: THREE.LineBasicMaterial;
   onRegisterWallHinge: (id: string, group: THREE.Group | null, node: WallRigNode) => void;
   onRegisterDetailHinge: (id: string, group: THREE.Group | null, node: HingeSegmentNode) => void;
   onClickTarget: (e: ThreeEvent<MouseEvent>, target: NonNullable<SelectionTarget>) => void;
@@ -297,9 +313,9 @@ function WallBranch({
   isSelected,
   showFaceLabels,
   activeMaterials,
+  pieceSelectedMaterials,
+  detailSelectedMaterials,
   edgeMaterial,
-  endSelectedEdgeMaterial,
-  seamSelectedEdgeMaterial,
   onRegisterWallHinge,
   onRegisterDetailHinge,
   onClickTarget,
@@ -307,12 +323,13 @@ function WallBranch({
   onContextTarget,
 }: WallBranchProps) {
   const pieceTarget: NonNullable<SelectionTarget> = { kind: 'piece', partCode };
+  const wallMaterials = isSelected ? pieceSelectedMaterials : activeMaterials;
 
   const wallBody = (
     <>
       <mesh
         geometry={node.geometry}
-        material={activeMaterials}
+        material={wallMaterials}
         castShadow
         receiveShadow
         onClick={(e) => onClickTarget(e, pieceTarget)}
@@ -338,10 +355,11 @@ function WallBranch({
           node={hinge}
           partCode={partCode}
           selection={selection}
+          isPieceSelected={isSelected}
           activeMaterials={activeMaterials}
+          pieceSelectedMaterials={pieceSelectedMaterials}
+          detailSelectedMaterials={detailSelectedMaterials}
           baseEdgeMaterial={edgeMaterial}
-          endSelectedEdgeMaterial={endSelectedEdgeMaterial}
-          seamSelectedEdgeMaterial={seamSelectedEdgeMaterial}
           onRegisterHinge={onRegisterDetailHinge}
           onClickTarget={onClickTarget}
           onDoubleClickTarget={onDoubleClickTarget}
@@ -359,9 +377,9 @@ function WallBranch({
           isSelected={isSelected}
           showFaceLabels={showFaceLabels}
           activeMaterials={activeMaterials}
+          pieceSelectedMaterials={pieceSelectedMaterials}
+          detailSelectedMaterials={detailSelectedMaterials}
           edgeMaterial={edgeMaterial}
-          endSelectedEdgeMaterial={endSelectedEdgeMaterial}
-          seamSelectedEdgeMaterial={seamSelectedEdgeMaterial}
           onRegisterWallHinge={onRegisterWallHinge}
           onRegisterDetailHinge={onRegisterDetailHinge}
           onClickTarget={onClickTarget}
@@ -569,11 +587,116 @@ export function DuctAssembly({
     [activeMaterials]
   );
 
+  // Pre-cloned uniform soft sky-blue surface highlight materials (60fps zero-rebuild on selection change!)
+  const pieceSelectedMaterials = useMemo(
+    () =>
+      activeMaterials.map((m) =>
+        cloneMaterialWithSelectionGlow(m, '#38bdf8', isTech ? 0.24 : 0.22)
+      ),
+    [activeMaterials, isTech]
+  );
+
+  const detailSelectedMaterials = useMemo(
+    () =>
+      activeMaterials.map((m) =>
+        cloneMaterialWithSelectionGlow(m, '#38bdf8', isTech ? 0.25 : 0.28)
+      ),
+    [activeMaterials, isTech]
+  );
+
+  const endCapSelectedMaterials = useMemo(
+    () =>
+      endCapMaterials.map((m) =>
+        cloneMaterialWithSelectionGlow(m, '#38bdf8', isTech ? 0.22 : 0.22)
+      ),
+    [endCapMaterials, isTech]
+  );
+
+  const weldBeadMat = isTech
+    ? materialSet.weldBeadTechnical
+    : config.sheetMaterial === 'inox'
+      ? materialSet.weldBeadInox
+      : materialSet.weldBeadGalvanized;
+
+  const selectedWeldBeadMat = useMemo(
+    () => cloneMaterialWithSelectionGlow(weldBeadMat, '#38bdf8', 0.30),
+    [weldBeadMat]
+  );
+
+  const selectedAccessoryMats = useMemo(
+    () => ({
+      bracket: cloneMaterialWithSelectionGlow(
+        isTech ? materialSet.bracketTechnical : materialSet.bracketRealistic,
+        '#38bdf8',
+        isTech ? 0.25 : 0.26
+      ),
+      structural_flange: cloneMaterialWithSelectionGlow(
+        isTech ? materialSet.structuralFlangeTechnical : materialSet.structuralFlangeRealistic,
+        '#38bdf8',
+        isTech ? 0.25 : 0.26
+      ),
+      lcct_frame: cloneMaterialWithSelectionGlow(
+        isTech ? materialSet.lcctFrameTechnical : materialSet.lcctFrameRealistic,
+        '#38bdf8',
+        isTech ? 0.25 : 0.26
+      ),
+      lcct_mesh: cloneMaterialWithSelectionGlow(
+        isTech ? materialSet.lcctWireMeshTechnical : materialSet.lcctWireMeshRealistic,
+        '#38bdf8',
+        0.28
+      ),
+    }),
+    [materialSet, isTech]
+  );
+
+  const extraFadeMaterials = useMemo(
+    () => [
+      ...endCapSelectedMaterials,
+      selectedAccessoryMats.bracket,
+      selectedAccessoryMats.structural_flange,
+      selectedAccessoryMats.lcct_frame,
+    ],
+    [endCapSelectedMaterials, selectedAccessoryMats]
+  );
+
   useEffect(() => {
     return () => {
       endCapMaterials.forEach((m) => m.dispose());
     };
   }, [endCapMaterials]);
+
+  useEffect(() => {
+    return () => {
+      pieceSelectedMaterials.forEach((m) => m.dispose());
+    };
+  }, [pieceSelectedMaterials]);
+
+  useEffect(() => {
+    return () => {
+      detailSelectedMaterials.forEach((m) => m.dispose());
+    };
+  }, [detailSelectedMaterials]);
+
+  useEffect(() => {
+    return () => {
+      endCapSelectedMaterials.forEach((m) => m.dispose());
+    };
+  }, [endCapSelectedMaterials]);
+
+  useEffect(() => {
+    return () => {
+      selectedWeldBeadMat.dispose();
+    };
+  }, [selectedWeldBeadMat]);
+
+  useEffect(() => {
+    return () => {
+      selectedAccessoryMats.bracket.dispose();
+      selectedAccessoryMats.structural_flange.dispose();
+      selectedAccessoryMats.lcct_frame.dispose();
+      selectedAccessoryMats.lcct_mesh.dispose();
+    };
+  }, [selectedAccessoryMats]);
 
   const baseEdgeOpacity =
     config.materialMode === 'technical'
@@ -600,69 +723,41 @@ export function DuctAssembly({
     });
   }, [config.materialMode, baseEdgeOpacity]);
 
-  const selectedEdgeMaterial = useMemo(() => {
-    return new THREE.LineBasicMaterial({
-      color: '#38bdf8',
-      transparent: true,
-      opacity: 0.96,
-      depthWrite: false,
-    });
-  }, []);
-
-  const endSelectedEdgeMaterial = useMemo(() => {
-    return new THREE.LineBasicMaterial({
-      color: '#fbbf24',
-      transparent: true,
-      opacity: 0.96,
-      depthWrite: false,
-    });
-  }, []);
-
-  const seamSelectedEdgeMaterial = useMemo(() => {
-    return new THREE.LineBasicMaterial({
-      color: '#34d399',
-      transparent: true,
-      opacity: 0.96,
-      depthWrite: false,
-    });
-  }, []);
-
   useEffect(() => {
     return () => {
       edgeMaterial.dispose();
       accessoryEdgeMaterial.dispose();
-      selectedEdgeMaterial.dispose();
-      endSelectedEdgeMaterial.dispose();
-      seamSelectedEdgeMaterial.dispose();
     };
-  }, [
-    edgeMaterial,
-    accessoryEdgeMaterial,
-    selectedEdgeMaterial,
-    endSelectedEdgeMaterial,
-    seamSelectedEdgeMaterial,
-  ]);
+  }, [edgeMaterial, accessoryEdgeMaterial]);
 
-  const weldBeadMat = isTech
-    ? materialSet.weldBeadTechnical
-    : config.sheetMaterial === 'inox'
-      ? materialSet.weldBeadInox
-      : materialSet.weldBeadGalvanized;
-
-  const getAccessoryMaterial = (kind: AccessoryKind) => {
+  const getAccessoryMaterial = (kind: AccessoryKind, highlighted: boolean) => {
     switch (kind) {
       case 'end_cap':
-        return endCapMaterials;
+        return highlighted ? endCapSelectedMaterials : endCapMaterials;
       case 'bracket':
-        return isTech ? materialSet.bracketTechnical : materialSet.bracketRealistic;
+        return highlighted
+          ? selectedAccessoryMats.bracket
+          : isTech
+            ? materialSet.bracketTechnical
+            : materialSet.bracketRealistic;
       case 'structural_flange':
-        return isTech
-          ? materialSet.structuralFlangeTechnical
-          : materialSet.structuralFlangeRealistic;
+        return highlighted
+          ? selectedAccessoryMats.structural_flange
+          : isTech
+            ? materialSet.structuralFlangeTechnical
+            : materialSet.structuralFlangeRealistic;
       case 'lcct_frame':
-        return isTech ? materialSet.lcctFrameTechnical : materialSet.lcctFrameRealistic;
+        return highlighted
+          ? selectedAccessoryMats.lcct_frame
+          : isTech
+            ? materialSet.lcctFrameTechnical
+            : materialSet.lcctFrameRealistic;
       case 'lcct_mesh':
-        return isTech ? materialSet.lcctWireMeshTechnical : materialSet.lcctWireMeshRealistic;
+        return highlighted
+          ? selectedAccessoryMats.lcct_mesh
+          : isTech
+            ? materialSet.lcctWireMeshTechnical
+            : materialSet.lcctWireMeshRealistic;
     }
   };
 
@@ -689,6 +784,8 @@ export function DuctAssembly({
     unfoldRatio: number;
     rig: typeof rig;
     endCapMaterials: THREE.MeshStandardMaterial[];
+    extraFadeMaterials: THREE.MeshStandardMaterial[];
+    selectedLcctWireMesh: THREE.MeshStandardMaterial;
     accessoryEdgeMaterial: THREE.LineBasicMaterial;
     baseEdgeOpacity: number;
   }>({
@@ -698,6 +795,8 @@ export function DuctAssembly({
     unfoldRatio,
     rig,
     endCapMaterials,
+    extraFadeMaterials,
+    selectedLcctWireMesh: selectedAccessoryMats.lcct_mesh,
     accessoryEdgeMaterial,
     baseEdgeOpacity,
   });
@@ -710,6 +809,8 @@ export function DuctAssembly({
     st.unfoldRatio = unfoldRatio;
     st.rig = rig;
     st.endCapMaterials = endCapMaterials;
+    st.extraFadeMaterials = extraFadeMaterials;
+    st.selectedLcctWireMesh = selectedAccessoryMats.lcct_mesh;
     st.accessoryEdgeMaterial = accessoryEdgeMaterial;
     st.baseEdgeOpacity = baseEdgeOpacity;
 
@@ -717,6 +818,7 @@ export function DuctAssembly({
       st.rig,
       materialSet,
       st.endCapMaterials,
+      st.extraFadeMaterials,
       st.accessoryEdgeMaterial,
       st.baseEdgeOpacity,
       st.currentSeamLock,
@@ -728,6 +830,8 @@ export function DuctAssembly({
       accessoryRefs.current,
       weldGroupRef.current
     );
+    const detRetract = evaluateAccessoryRetractFactor(st.unfoldRatio);
+    st.selectedLcctWireMesh.opacity = 1 - detRetract * 0.72;
   }, [
     rig,
     materialSet,
@@ -735,6 +839,8 @@ export function DuctAssembly({
     explodeRatio,
     unfoldRatio,
     endCapMaterials,
+    extraFadeMaterials,
+    selectedAccessoryMats,
     accessoryEdgeMaterial,
     baseEdgeOpacity,
   ]);
@@ -751,6 +857,7 @@ export function DuctAssembly({
         st.rig,
         materialSet,
         st.endCapMaterials,
+        st.extraFadeMaterials,
         st.accessoryEdgeMaterial,
         st.baseEdgeOpacity,
         st.currentSeamLock,
@@ -762,6 +869,8 @@ export function DuctAssembly({
         accessoryRefs.current,
         weldGroupRef.current
       );
+      const detRetract = evaluateAccessoryRetractFactor(st.unfoldRatio);
+      st.selectedLcctWireMesh.opacity = 1 - detRetract * 0.72;
     }
   });
 
@@ -803,7 +912,6 @@ export function DuctAssembly({
       {/* Hierarchical Sheet-Metal Duct Pieces (60fps zero-rebuild pivot tree) */}
       {rig.pieces.map((piece) => {
         const isSelected = selectedPartCode === piece.partCode;
-        const pieceEdgeMat = isSelected ? selectedEdgeMaterial : edgeMaterial;
 
         return (
           <group
@@ -821,9 +929,9 @@ export function DuctAssembly({
               isSelected={isSelected}
               showFaceLabels={showFaceLabels}
               activeMaterials={activeMaterials}
-              edgeMaterial={pieceEdgeMat}
-              endSelectedEdgeMaterial={endSelectedEdgeMaterial}
-              seamSelectedEdgeMaterial={seamSelectedEdgeMaterial}
+              pieceSelectedMaterials={pieceSelectedMaterials}
+              detailSelectedMaterials={detailSelectedMaterials}
+              edgeMaterial={edgeMaterial}
               onRegisterWallHinge={(id, grp, node) => {
                 if (grp) wallHingeRefs.current.set(id, { group: grp, node, pieceId: piece.id });
                 else wallHingeRefs.current.delete(id);
@@ -862,12 +970,16 @@ export function DuctAssembly({
             kind: 'seam',
             cornerId: bead.cornerId,
           };
+          const isBeadSelected = Boolean(
+            (selection?.kind === 'seam' && selection.cornerId === bead.cornerId) ||
+              (selection?.kind === 'edge' && selection.edgeId === bead.cornerId)
+          );
           return (
             <mesh
               key={bead.id}
               name={bead.id}
               geometry={bead.geometry}
-              material={weldBeadMat}
+              material={isBeadSelected ? selectedWeldBeadMat : weldBeadMat}
               castShadow
               onClick={(e) => handleClickTarget(e, seamTarget)}
               onDoubleClick={(e) => handleDoubleClickTarget(e, seamTarget)}
@@ -883,16 +995,12 @@ export function DuctAssembly({
         const isEndSelected = Boolean(
           acc.endKey && selection?.kind === 'end' && selection.endKey === acc.endKey
         );
+        const isAccHighlighted = isPieceSelected || isEndSelected;
         const accTarget: NonNullable<SelectionTarget> | null = acc.partCode
           ? { kind: 'piece', partCode: acc.partCode }
           : acc.endKey
             ? { kind: 'end', endKey: acc.endKey }
             : null;
-        const accEdgeMat = isPieceSelected
-          ? selectedEdgeMaterial
-          : isEndSelected
-            ? endSelectedEdgeMaterial
-            : accessoryEdgeMaterial;
 
         return (
           <group
@@ -905,7 +1013,7 @@ export function DuctAssembly({
           >
             <mesh
               geometry={acc.geometry}
-              material={getAccessoryMaterial(acc.kind)}
+              material={getAccessoryMaterial(acc.kind, isAccHighlighted)}
               castShadow={acc.kind !== 'lcct_mesh' && config.unfoldProgress < 5}
               receiveShadow
               onClick={accTarget ? (e) => handleClickTarget(e, accTarget) : undefined}
@@ -913,7 +1021,7 @@ export function DuctAssembly({
               onPointerUp={accTarget ? (e) => onContextMenuTarget(e, accTarget) : undefined}
             />
             {acc.edgesGeometry && (
-              <lineSegments geometry={acc.edgesGeometry} material={accEdgeMat} />
+              <lineSegments geometry={acc.edgesGeometry} material={accessoryEdgeMaterial} />
             )}
             {showFaceLabels &&
               acc.faceLabels &&

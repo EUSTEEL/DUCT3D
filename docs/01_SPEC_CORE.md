@@ -27,7 +27,7 @@
 
 ## 3. Thư viện 9 loại Đầu kết nối (`Kết nối 1` / `Kết nối 2`) & 3 loại Mí dọc
 - **Bích liền thân:**
-  1. `TDC/TDF`: bù **`+48 mm`**, khấu mí vào thân `12 mm` (tổng `60 mm`), khe bẻ giữa các mặt song song **`2 mm`**, mặt bích 3D có gân giật bậc + cuốn J-hook, 4 ke góc rời đồng mặt phẳng có lỗ giọt nước quay mũi V vào góc trong; tùy chọn dấu lõm V cạnh tai (`showEndIndent`, mặc định TẮT).
+  1. `TDC/TDF`: bù **`+48 mm`**, khấu mí vào thân `12 mm` (tổng `60 mm`), khe bẻ giữa các mặt song song **`2 mm`**, mặt bích 3D có **rãnh giữa lõm vào trong thân ống `2.4 mm`** (`TDC_GROOVE_DEPTH_MM`) với 2 dải phẳng trước đồng mặt phẳng + cuốn J-hook mặt sau; 4 ke góc rời mặt trước phẳng đồng mức với 2 dải phẳng bích (2 chân luồn né gọn sau lưng rãnh lõm), lỗ giọt nước quay mũi V vào góc trong; tùy chọn dấu lõm V cạnh tai (`showEndIndent`, mặc định TẮT). Giữ nguyên biên dạng rãnh khi `Mở phôi 3D`.
   2. `Nẹp C`: bù **`+12.5 mm`**, khấu `12.5 mm` (tổng `25 mm`), uốn cong **180° liền thân** 6 đoạn không thanh cài rời, vát góc ngoài đầu mép **`3.5 mm`**.
   3. `Bẻ chân`: bù **`+F`** (`5–100 mm`, mặc định `20 mm`), chỉnh từng cạnh (`Trên/Dưới/Trái/Phải`: `Bẻ vào / Bẻ ra / Để thẳng`) + 5 mẫu nhanh; `Bẻ vào` ghép **vuông đối đầu**.
   4. `LCCT` (Lưới chắn côn trùng): bù **`+20 mm`** vát 45° chấn vào trong + khung lưới rời tùy bật/tắt.
@@ -42,7 +42,7 @@
   - `Hàn chập`: `7–25 mm` (mặc định `10 mm`).
   - `Hàn đấu đầu`: `0 – 0 mm`.
 
-## 4. Đồ thị `FoldGraph`, Quy ước nhãn tiếng Việt & Tương tác
+## 4. Đồ thị `FoldGraph`, Quy ước nhãn tiếng Việt & Tương tác 3D
 - Quản lý 4–6 mặt và tối đa 12 cạnh tiếp giáp (`Chấn 90°` xanh lá ↔ `Mí ghép` vàng cam).
 - **Nhãn hiển thị tiếng Việt chuẩn (giữ nguyên ID nội bộ `'TL'`, `'TR'`, `'BR'`, `'BL'`, `'c1'`, `'c2'`):**
   - 4 cạnh dọc thân ống (lưới **2 cột × 2 hàng**): `Trên – Trái`, `Trên – Phải` (hàng trên); `Dưới – Trái`, `Dưới – Phải` (hàng dưới).
@@ -50,6 +50,9 @@
   - Mảnh bịt & cạnh bịt: `Bịt Kết nối 1` / `Bịt Kết nối 2`; `Cạnh tiếp giáp bịt Kết nối 1` (`Kết nối 1 – Trên`, `Kết nối 1 – Dưới`, `Kết nối 1 – Trái`, `Kết nối 1 – Phải`) và tương tự cho `Kết nối 2`.
 - **Tự mở mí vòng kín thông minh:** Không chặn cứng khi ghép cạnh mới tạo vòng kín — tự mở 1 cạnh xung đột phù hợp nhất (ưu tiên giữ liền cặp cạnh bịt vừa ghép) và hiện thanh thông báo không chặn kèm nút `Đổi mở <tên cạnh tiếng Việt>` và `Hoàn tác`.
 - **Tương tác chuột:** Click đơn chỉ chọn/tô sáng; Click đúp mở `Floating Inspector`; Chuột phải đứng yên (`< 4 px`) mở `Context Menu`; Kéo chuột phải (`≥ 4 px`) trên 3D = Pan.
+- **Hiển thị 3D sạch & tô sáng khi chọn:**
+  - Không vẽ đường cạnh `LineSegments` trên các đốt con hẹp của đầu bích và mí ghép (`Mí kép`, `Mí đơn`, `TDC/TDF`, `Nẹp C`, `Hàn chập`, mép lật `Bích V`, mí đầu bịt); chỉ giữ đường biên/chấn 90° trên các tấm vách lớn và phụ kiện/bích rời.
+  - Khi chọn mảnh, đầu kết nối hoặc đường mí ghép: dùng **tô sáng bề mặt đều dịu nhẹ** (`emissive` xanh sáng `#38bdf8` trên bản sao vật liệu tạo sẵn, không dựng lại hình học, giữ mượt 60fps), tuyệt đối không vẽ sọc lưới wireframe màu lên đầu bích/mí ghép.
 
 ## 5. Bản vẽ 2D mở & Chuẩn xuất DXF (`src/core/export/dxfExporter.ts`)
 - Đường bao cắt lưu dạng mảng đỉnh/đoạn có cấu trúc (`EditableContour2D`, `innerContours`) sẵn sàng cho công cụ chỉnh sửa 2D và lỗ trổ ở các chặng sau.

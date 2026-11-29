@@ -98,3 +98,15 @@
    - Chi tiết **Tai treo (bát treo)** dập từ thép tấm phẳng dày (~2–3 mm), hình chữ nhật dẹt, 1 đầu đột **lỗ oval/lỗ dài (slotted hole)** để bắt ty ren/bulong, đầu còn lại phẳng để hàn hoặc bắt vít vào thân/góc ống.
 50. **`trong_lòng_ống_gắn_chân_rẽ_nhiều_mặt.jpg`**
    - Cấu tạo nhìn từ lòng trong ống chính gắn **nhiều chân rẽ vuông-tròn (gót giày/cổ bạt)** trên nhiều mặt (mặt trên + mặt bên): vách ống khoét lỗ vuông/chữ nhật vừa khít cổ chân rẽ, vành chân rẽ cố định quanh 4 cạnh bằng **đinh tán rút (rivet)**; cổ tròn có gờ gân tròn chống tuột ống gió mềm; ghi mã chi tiết (`40-504`) ngay trên lòng trong ống và trên mặt trong từng chân rẽ.
+
+---
+
+## Đợt 2 — Hiệu chỉnh 3D thực tế: Rãnh lõm mặt bích TDC/TDF & Hiển thị sạch không sọc lưới
+
+51. **Chiều rãnh giữa mặt bích `TDC/TDF` (lõm từ ngoài vào trong thân ống):**
+    - Hai dải phẳng trên mặt bích (dải sát cổ ống và dải sát mép cuốn J-hook ngoài) nằm **đồng mặt phẳng phía trước** (`flush` 100% với mặt trước của 4 ke góc TDC).
+    - Rãnh giữa (rãnh tăng cứng/đặt gioăng) **lõm thụt từ mặt ngoài ngược vào phía trong thân ống** sâu **`2.4 mm`** (`TDC_GROOVE_DEPTH_MM`); hai chân luồn của 4 ke góc TDC lùi gọn phía sau lưng rãnh lõm (khe thoáng `0.4 mm`), không xuyên cắt hay đè mặt; phần đế vuông nổi mặt trước ke góc đồng mức tuyệt đối với hai dải phẳng của bích.
+    - Khi kéo thanh **`Mở phôi 3D`**, giữ nguyên biên dạng dải bích như hiện có (không ép rãnh lõm duỗi phẳng về `0°`).
+52. **Hiển thị 3D sạch không đường kẻ sọc trên các đốt con đầu bích & mí ghép:**
+    - Tắt hoàn toàn đường cạnh (`LineSegments`) trên các đốt bản lề hẹp/nhiều khúc của `Mí kép`, `Mí đơn`, `Bích TDC/TDF`, `Nẹp C`, `Hàn chập`, mép lật `+8 mm` của `Bích V` và mí đầu bịt — để ánh sáng PBR và màu kỹ thuật khắc khối tự nhiên, đồng thời giữ đường biên sắc nét trên các tấm vách lớn, đường chấn 90° chính và khung bích/phụ kiện rời.
+    - Khi người dùng click chọn mảnh, đầu kết nối hoặc đường mí ghép: thay hoàn toàn kiểu tô sọc wireframe bằng **tô sáng bề mặt đều dịu nhẹ** (`emissive` xanh sáng `#38bdf8` nhân bản vật liệu sẵn, không dựng lại hình học, giữ mượt 60fps).

@@ -4,7 +4,7 @@ import type {
   EndConnectionConfig,
   WallId,
 } from '../types/duct';
-import { MM_TO_M } from '../constants';
+import { MM_TO_M, TDC_GROOVE_DEPTH_MM } from '../constants';
 import {
   BICH_U_OUTER_LIP_MM,
   bichVHasTurnedLip,
@@ -480,10 +480,14 @@ export function appendPieceIntegralEndFlanges(
     for (const wall of walls) {
       const rots = wallRotationsMap[wall];
 
-      // 1. Bích TDC/TDF liền thân (+48 mm, cao 32 mm, gập rỗng hình hộp chữ C — KHÔNG khấu V giữa cạnh!)
+      // 1. Bích TDC/TDF liền thân (+48 mm, cao 32 mm, gập rỗng hình hộp chữ C, rãnh giữa lõm vào trong 2.4 mm)
       if (conn.type === 'tdc_tdf') {
         const profile: ProfilePt2[] = [
           { r: 0.5 * t, dz: 0 },
+          { r: 32.0 * 0.35, dz: 0 },
+          { r: 32.0 * 0.43, dz: -TDC_GROOVE_DEPTH_MM },
+          { r: 32.0 * 0.60, dz: -TDC_GROOVE_DEPTH_MM },
+          { r: 32.0 * 0.68, dz: 0 },
           { r: 32.0, dz: 0, indentDr: -2.6 },
           { r: 32.0, dz: -9.2, indentDr: -2.6 },
           { r: 23.5, dz: -9.2 },
@@ -746,8 +750,12 @@ function buildTdcCornerBrackets(
   const hh = H / 2;
   const z0 = endSign * (L / 2);
   const legThick = 1.45;
-  const padForwardStep = t + gap + 0.15; // brings front of corner pad 100% flush with flange front face!
-  const padThick = legThick + padForwardStep;
+  // Insertion legs sit cleanly behind the inward recessed TDC groove (z_groove_back = z0 - endSign * (0.5*t + TDC_GROOVE_DEPTH_MM))
+  // so they never pierce or z-fight with the concave groove floor, while staying snugly inside the 9.4 mm TDC C-channel!
+  const legClearanceFromZ0 = 0.5 * t + TDC_GROOVE_DEPTH_MM + 0.4;
+  const padBevel = 0.35;
+  // Front pad spans solidly from leg rear all the way forward to exact TDC front mating plane (z0 + endSign * 0.5 * t)
+  const padTotalSpan = 0.5 * t + legClearanceFromZ0 + legThick;
   const hFlange = 32.0;
   const sqSize = hFlange - (t + gap) - 0.5;
   if (sqSize < 12) return [];
@@ -874,14 +882,15 @@ function buildTdcCornerBrackets(
   const diagShiftMm = explodeRatio * maxDiagMm;
   const axialShiftMm = explodeRatio * 48;
 
-  // Local +Z points OUTWARD along endSign (from behind flange toward front face z0)
-  const zLegRear = z0 - endSign * (t + gap + legThick);
-  const zPadRear = z0 - endSign * padThick;
+  // Local +Z points OUTWARD along endSign (from behind flange groove toward front mating plane z0 + endSign * 0.5 * t)
+  const zLegRear = z0 - endSign * (legClearanceFromZ0 + legThick);
+  const zPadOrigin = zLegRear + endSign * padBevel;
+  const padExtrudeDepth = Math.max(0.8, padTotalSpan - 2 * padBevel);
 
   return corners.map((c) => {
     const parts: THREE.BufferGeometry[] = [];
 
-    // Recessed L-legs base plate (sits cleanly behind TDC flange face inside C-channel)
+    // Recessed L-legs base plate (sits cleanly behind the 2.4 mm inward TDC groove inside C-channel)
     parts.push(
       transformCornerExtrudeMmToWorldM(
         new THREE.ExtrudeGeometry(legsShape, {
@@ -898,14 +907,14 @@ function buildTdcCornerBrackets(
       )
     );
 
-    // Raised stepped corner pad (front face sits FLUSH at z = z0 with stamped bevel edges!)
+    // Raised stepped corner pad (front face sits 100% FLUSH at z = z0 + endSign * 0.5 * t with both TDC flat bands!)
     parts.push(
       transformCornerExtrudeMmToWorldM(
         new THREE.ExtrudeGeometry(padShape, {
-          depth: Math.max(0.8, padThick - 0.5),
+          depth: padExtrudeDepth,
           bevelEnabled: true,
-          bevelThickness: 0.42,
-          bevelSize: 0.45,
+          bevelThickness: padBevel,
+          bevelSize: 0.42,
           bevelSegments: 2,
           curveSegments: 16,
         }),
@@ -913,27 +922,27 @@ function buildTdcCornerBrackets(
         c.sy,
         hw,
         hh,
-        zPadRear,
+        zPadOrigin,
         endSign
       )
     );
 
-    // Embossed stiffening ribs along both legs (protruding backward into hollow C-channel)
+    // Embossed stiffening ribs along both legs (protruding backward inside the 9.4 mm hollow C-channel)
     if (vRibShape) {
       parts.push(
         transformCornerExtrudeMmToWorldM(
           new THREE.ExtrudeGeometry(vRibShape, {
-            depth: 1.4,
+            depth: 1.15,
             bevelEnabled: true,
-            bevelThickness: 0.55,
-            bevelSize: 0.75,
+            bevelThickness: 0.4,
+            bevelSize: 0.65,
             bevelSegments: 2,
           }),
           c.sx,
           c.sy,
           hw,
           hh,
-          zLegRear - endSign * 1.4,
+          zLegRear - endSign * 1.15,
           endSign
         )
       );
@@ -942,17 +951,17 @@ function buildTdcCornerBrackets(
       parts.push(
         transformCornerExtrudeMmToWorldM(
           new THREE.ExtrudeGeometry(hRibShape, {
-            depth: 1.4,
+            depth: 1.15,
             bevelEnabled: true,
-            bevelThickness: 0.55,
-            bevelSize: 0.75,
+            bevelThickness: 0.4,
+            bevelSize: 0.65,
             bevelSegments: 2,
           }),
           c.sx,
           c.sy,
           hw,
           hh,
-          zLegRear - endSign * 1.4,
+          zLegRear - endSign * 1.15,
           endSign
         )
       );

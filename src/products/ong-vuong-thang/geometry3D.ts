@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MM_TO_M } from '../../core/constants';
+import { MM_TO_M, TDC_GROOVE_DEPTH_MM } from '../../core/constants';
 import {
   buildAllEndAccessories,
   type BuiltAccessoryMesh,
@@ -58,7 +58,8 @@ export interface HingeSegmentNode {
   usesSeamLock?: boolean;
   /** Static non-indexed BufferGeometry with [0..5] material zone groups */
   geometry: THREE.BufferGeometry;
-  edgesGeometry: THREE.EdgesGeometry;
+  /** Optional edge wireframe geometry (null for narrow/multi-segment seams & flanges to eliminate zebra stripes) */
+  edgesGeometry: THREE.EdgesGeometry | null;
   /** Nested sub-folds along the sheet strip */
   children: HingeSegmentNode[];
 }
@@ -674,13 +675,13 @@ function buildAxialStripGeometry(
     // +X cap
     pushQuad(buf, [xMin1, -halfT, zMin], [0, v0], [xMin1, halfT, zMin], [t * uvScale, v0], [xMax1, halfT, zMax], [t * uvScale, v1], [xMax1, -halfT, zMax], [0, v1]);
   } else {
-    // Sculpted TDC mid-face stepped groove (per tdc_tdf_chưa_gò_ke_góc.jpg) + optional TDF side V-indent
+    // Sculpted TDC mid-face recessed groove (dips INWARD -2.4 mm toward duct body so both flat bands sit flush on front mating plane) + optional TDF side V-indent
     const sSet = new Set<number>([0, lenMm]);
     if (opts?.tdcRibRidge && lenMm >= 22) {
-      sSet.add(lenMm * 0.36);
-      sSet.add(lenMm * 0.44);
-      sSet.add(lenMm * 0.62);
-      sSet.add(lenMm * 0.70);
+      sSet.add(lenMm * 0.35);
+      sSet.add(lenMm * 0.43);
+      sSet.add(lenMm * 0.60);
+      sSet.add(lenMm * 0.68);
     }
     const vCenterS = lenMm * 0.66;
     const vHalfS = 3.2;
@@ -694,15 +695,17 @@ function buildAxialStripGeometry(
 
     const evalYOff = (s: number): number => {
       if (!opts?.tdcRibRidge || lenMm < 22) return 0;
-      const a0 = lenMm * 0.36;
-      const a1 = lenMm * 0.44;
-      const b0 = lenMm * 0.62;
-      const b1 = lenMm * 0.70;
-      const ridgeH = 1.65; // crisp stepped roll-formed groove visible along TDC face
+      const a0 = lenMm * 0.35;
+      const a1 = lenMm * 0.43;
+      const b0 = lenMm * 0.60;
+      const b1 = lenMm * 0.68;
+      // Negative local Y folds along -endSign * Z (INWARD toward duct interior),
+      // keeping both inner & outer flat flange bands 100% flush with the 4 TDC corner brackets!
+      const grooveOff = -TDC_GROOVE_DEPTH_MM;
       if (s <= a0 || s >= b1) return 0;
-      if (s < a1) return ridgeH * ((s - a0) / (a1 - a0));
-      if (s <= b0) return ridgeH;
-      return ridgeH * (1 - (s - b0) / (b1 - b0));
+      if (s < a1) return grooveOff * ((s - a0) / (a1 - a0));
+      if (s <= b0) return grooveOff;
+      return grooveOff * (1 - (s - b0) / (b1 - b0));
     };
 
     const evalSideInset = (s: number): number => {
@@ -853,7 +856,8 @@ function makeHingeNode(
   geometry: THREE.BufferGeometry,
   children: HingeSegmentNode[] = [],
   usesSeamLock = false,
-  tag?: { endKey?: 'c1' | 'c2'; cornerId?: CornerId; edgeId?: FoldEdgeId }
+  tag?: { endKey?: 'c1' | 'c2'; cornerId?: CornerId; edgeId?: FoldEdgeId },
+  showEdges = false
 ): HingeSegmentNode {
   return {
     id,
@@ -865,7 +869,7 @@ function makeHingeNode(
     foldedAngleRad,
     usesSeamLock,
     geometry,
-    edgesGeometry: new THREE.EdgesGeometry(geometry, 22),
+    edgesGeometry: showEdges ? new THREE.EdgesGeometry(geometry, 22) : null,
     children,
   };
 }
@@ -1163,7 +1167,8 @@ function buildWallEndFlangeHinge(
       buildAxialStripGeometry(-halfS + trim, halfS - trim, ext, t, endSign, 5),
       [],
       false,
-      endTag
+      endTag,
+      true
     );
   }
 
@@ -1177,7 +1182,7 @@ function buildWallEndFlangeHinge(
       const x0 = -halfS + trim;
       const x1 = halfS - trim;
       if (x1 - x0 < 4) return null;
-      return makeHingeNode(`${prefix}-bcOut`, [0, -0.5 * t, endSign * (L / 2)], 'x', endSign * (Math.PI / 2), buildAxialStripGeometry(x0, x1, F, t, endSign, 5), [], false, endTag);
+      return makeHingeNode(`${prefix}-bcOut`, [0, -0.5 * t, endSign * (L / 2)], 'x', endSign * (Math.PI / 2), buildAxialStripGeometry(x0, x1, F, t, endSign, 5), [], false, endTag, true);
     }
     const fEff = Math.min(F, Math.min(W, H) * 0.42);
     const isHoriz = wall === 'top' || wall === 'bottom';
@@ -1188,7 +1193,7 @@ function buildWallEndFlangeHinge(
     const x0 = -halfS + trimL;
     const x1 = halfS - trimR;
     if (x1 - x0 < 4) return null;
-    return makeHingeNode(`${prefix}-bcIn`, [0, -0.5 * t, endSign * (L / 2)], 'x', -endSign * (Math.PI / 2), buildAxialStripGeometry(x0, x1, fEff, t, endSign, 5), [], false, endTag);
+    return makeHingeNode(`${prefix}-bcIn`, [0, -0.5 * t, endSign * (L / 2)], 'x', -endSign * (Math.PI / 2), buildAxialStripGeometry(x0, x1, fEff, t, endSign, 5), [], false, endTag, true);
   }
 
   // 6. Đầu gắn LCCT (+20 mm chấn vào trong, vát 45° cả 2 góc)
@@ -1198,7 +1203,7 @@ function buildWallEndFlangeHinge(
     const x0 = -halfS + trim;
     const x1 = halfS - trim;
     if (x1 - x0 < 4) return null;
-    return makeHingeNode(`${prefix}-lcct`, [0, -0.5 * t, endSign * (L / 2)], 'x', -endSign * (Math.PI / 2), buildAxialStripGeometry(x0, x1, fEff, t, endSign, 5, { miterStartMm: fEff, miterEndMm: fEff }), [], false, endTag);
+    return makeHingeNode(`${prefix}-lcct`, [0, -0.5 * t, endSign * (L / 2)], 'x', -endSign * (Math.PI / 2), buildAxialStripGeometry(x0, x1, fEff, t, endSign, 5, { miterStartMm: fEff, miterEndMm: fEff }), [], false, endTag, true);
   }
 
   // 7. Đầu bịt kín (cạnh đang ở trạng thái TÁCH MẢNH: Mí kép chờ +31 mm roll-formed hoặc Hàn +0 mm)
@@ -1812,7 +1817,7 @@ export function buildUnfoldableDuctRig(
 export function disposeUnfoldableDuctRig(rig: UnfoldableDuctRig): void {
   const disposeHinge = (h: HingeSegmentNode) => {
     h.geometry.dispose();
-    h.edgesGeometry.dispose();
+    h.edgesGeometry?.dispose();
     h.children.forEach(disposeHinge);
   };
   const disposeWall = (w: WallRigNode) => {
