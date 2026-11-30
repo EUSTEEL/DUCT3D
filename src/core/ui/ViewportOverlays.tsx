@@ -1,4 +1,4 @@
-import { Box, Crosshair, Eye, PanelLeftOpen, RotateCcw, Sliders, Square, X } from 'lucide-react';
+import { Box, Crosshair, Eye, Move, PanelLeftOpen, RotateCcw, Sliders, Square, X } from 'lucide-react';
 import {
   CORNER_SHORT_LABELS,
   END_LABELS,
@@ -6,14 +6,18 @@ import {
   SPLIT_MODE_LABELS,
 } from '../rules/ductRules';
 import { END_CONNECTION_SHORT_LABELS } from '../rules/endConnectionRules';
-import { FOLD_EDGE_DEFS } from '../foldGraph/foldGraph';
+import { FACE_SHORT_LABELS, FOLD_EDGE_DEFS } from '../foldGraph/foldGraph';
 import type { CameraPreset, DuctConfig, SelectionTarget } from '../types/duct';
+
+const SNAP_STEPS = [10, 20, 50, 0] as const;
 
 interface ViewportOverlaysProps {
   config: DuctConfig;
   sidebarOpen: boolean;
   selection: SelectionTarget;
   inspectorOpen: boolean;
+  dragSnapStep?: 10 | 20 | 50 | 0;
+  onChangeDragSnapStep?: (step: 10 | 20 | 50 | 0) => void;
   onClearSelection: () => void;
   onOpenInspector: (target: NonNullable<SelectionTarget>) => void;
   onExpandSidebar: () => void;
@@ -26,6 +30,8 @@ export function ViewportOverlays({
   sidebarOpen,
   selection,
   inspectorOpen,
+  dragSnapStep = 10,
+  onChangeDragSnapStep,
   onClearSelection,
   onOpenInspector,
   onExpandSidebar,
@@ -48,13 +54,28 @@ export function ViewportOverlays({
         ? { prefix: 'Đang chọn:', code: END_LABELS[selection.endKey] }
         : selection.kind === 'seam'
           ? { prefix: 'Đang chọn mí:', code: CORNER_SHORT_LABELS[selection.cornerId] }
-          : { prefix: 'Đang chọn cạnh:', code: FOLD_EDGE_DEFS[selection.edgeId].shortLabel }
+          : selection.kind === 'edge'
+            ? { prefix: 'Đang chọn cạnh:', code: FOLD_EDGE_DEFS[selection.edgeId].shortLabel }
+            : (() => {
+                const feat = config.faceFeatures?.find((f) => f.id === selection.featureId);
+                if (!feat) return { prefix: 'Đang chọn:', code: 'Lỗ trổ' };
+                const shape =
+                  feat.holeType === 'round'
+                    ? `Tròn Ø${Math.round(feat.diameterMm)}`
+                    : feat.holeType === 'oval'
+                      ? `Elip D${Math.round(feat.diameterMm)}`
+                      : `Vuông ${Math.round(feat.rectWidthMm)}×${Math.round(feat.rectLengthMm)}`;
+                return {
+                  prefix: 'Đang chọn lỗ:',
+                  code: `${shape} (${FACE_SHORT_LABELS[feat.face]})`,
+                };
+              })()
     : null;
 
   return (
     <>
       {/* Top-Left Floating Expand Button & Selected Target Pill */}
-      <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
+      <div className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2">
         {!sidebarOpen && (
           <button
             id="btn-expand-sidebar"
@@ -95,6 +116,35 @@ export function ViewportOverlays({
             >
               <X className="h-3.5 w-3.5" />
             </button>
+          </div>
+        )}
+
+        {selection?.kind === 'feature' && onChangeDragSnapStep && (
+          <div
+            id="pill-drag-snap-bar"
+            className="inline-flex items-center gap-0.5 rounded-lg border border-[#2a3b55] bg-[#0e1522]/92 px-1.5 py-1 text-[10.5px] text-slate-300 shadow-lg backdrop-blur-md"
+            title="Giữ chuột trái kéo trực tiếp cổ / lỗ đang chọn trên mặt ống"
+          >
+            <Move className="mr-0.5 h-3 w-3 text-sky-400" />
+            <span className="mr-1 hidden sm:inline">Bước kéo:</span>
+            {SNAP_STEPS.map((st) => {
+              const active = dragSnapStep === st;
+              return (
+                <button
+                  key={st}
+                  id={`btn-pill-snap-${st}`}
+                  type="button"
+                  onClick={() => onChangeDragSnapStep(st)}
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                    active
+                      ? 'bg-sky-500/30 text-sky-100'
+                      : 'text-slate-400 hover:bg-[#1a2538] hover:text-slate-100'
+                  }`}
+                >
+                  {st === 0 ? 'Tự do' : st}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>

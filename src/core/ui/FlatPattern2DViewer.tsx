@@ -14,12 +14,13 @@ import {
 } from '../export/dxfExporter';
 import {
   buildExportableSvgString,
+  contourToSvgPath,
   escapeXml,
   getDimColor,
   getZoneFillStyle,
   pointsToPath,
 } from '../export/flatPatternSvgExport';
-import type { CornerId, FoldEdgeId, SelectionTarget } from '../types/duct';
+import type { CornerId, FaceId, FoldEdgeId, SelectionTarget } from '../types/duct';
 import type { FlatPatternDocument, FlatPatternPiece } from '../types/flatPattern2d';
 
 interface FlatPattern2DViewerProps {
@@ -29,6 +30,12 @@ interface FlatPattern2DViewerProps {
   onSelectTarget: (target: SelectionTarget) => void;
   onOpenInspector: (target: NonNullable<SelectionTarget>) => void;
   onOpenContextMenu: (x: number, y: number, target: NonNullable<SelectionTarget>) => void;
+  onDragFeature2D?: (
+    featureId: string,
+    deltaLocalXMm: number,
+    deltaLocalZMm: number,
+    phase: 'start' | 'move' | 'end'
+  ) => string | null;
   focusPartRequest?: { partCode: string; seq: number } | null;
   topLeftOverlay?: ReactNode;
   dxfSupported?: boolean;
@@ -57,8 +64,15 @@ const VALID_EDGE_IDS = new Set<string>([
   'C2_right',
 ]);
 
+const VALID_FACE_IDS = new Set<string>(['top', 'bottom', 'left', 'right', 'cap_c1', 'cap_c2']);
+
 function resolveHitTarget(el: Element | null): NonNullable<SelectionTarget> | null {
   if (!el) return null;
+  const hitFeature = el.closest?.('[data-feature-id]');
+  if (hitFeature) {
+    const fid = hitFeature.getAttribute('data-feature-id');
+    if (fid) return { kind: 'feature', featureId: fid };
+  }
   const hitEdge = el.closest?.('[data-edge-id]');
   if (hitEdge) {
     const eid = hitEdge.getAttribute('data-edge-id');
@@ -79,7 +93,10 @@ function resolveHitTarget(el: Element | null): NonNullable<SelectionTarget> | nu
   const hitPiece = el.closest?.('[data-part-code]');
   if (hitPiece) {
     const code = hitPiece.getAttribute('data-part-code');
-    if (code) return { kind: 'piece', partCode: code };
+    const hitFaceEl = el.closest?.('[data-face-id]');
+    const rawFace = hitFaceEl?.getAttribute('data-face-id');
+    const face = rawFace && VALID_FACE_IDS.has(rawFace) ? (rawFace as FaceId) : undefined;
+    if (code) return { kind: 'piece', partCode: code, ...(face ? { face } : {}) };
   }
   return null;
 }
@@ -87,45 +104,50 @@ function resolveHitTarget(el: Element | null): NonNullable<SelectionTarget> | nu
 function renderPieceDimensions(piece: FlatPatternPiece) {
   return piece.dimensions.map((d, idx) => {
     const col = getDimColor(d.accent, false);
-    const fs = d.tier === 'total' ? 28 : d.tier === 'segment' ? 21 : 19;
+    const fs = d.tier === 'total' ? 28 : d.tier === 'segment' ? 21 : d.tier === 'hole' ? 15 : 19;
     const fw = d.tier === 'total' ? 700 : 600;
-    const tick = 7;
+    const tick = d.tier === 'hole' ? 4.5 : 7;
+    const hasExt = Math.abs(d.offset) >= 2;
 
     if (d.axis === 'horizontal') {
       const yDim = d.anchor + d.offset;
-      const yExtEnd = yDim + (d.offset < 0 ? -12 : 12);
+      const yExtEnd = yDim + (d.offset < 0 ? -10 : 10);
       const midX = (d.start + d.end) * 0.5;
       const span = Math.abs(d.end - d.start);
-      const textY = span < 42 ? yDim - 18 : yDim - 8;
+      const textY = span < 42 ? yDim - 14 : yDim - 7;
       return (
         <g key={`dim-${idx}`} className="pointer-events-none">
-          <line
-            x1={d.start}
-            y1={d.anchor}
-            x2={d.start}
-            y2={yExtEnd}
-            stroke={col}
-            strokeOpacity={0.4}
-            strokeWidth={1}
-            vectorEffect="non-scaling-stroke"
-          />
-          <line
-            x1={d.end}
-            y1={d.anchor}
-            x2={d.end}
-            y2={yExtEnd}
-            stroke={col}
-            strokeOpacity={0.4}
-            strokeWidth={1}
-            vectorEffect="non-scaling-stroke"
-          />
+          {hasExt && (
+            <>
+              <line
+                x1={d.start}
+                y1={d.anchor}
+                x2={d.start}
+                y2={yExtEnd}
+                stroke={col}
+                strokeOpacity={0.4}
+                strokeWidth={1}
+                vectorEffect="non-scaling-stroke"
+              />
+              <line
+                x1={d.end}
+                y1={d.anchor}
+                x2={d.end}
+                y2={yExtEnd}
+                stroke={col}
+                strokeOpacity={0.4}
+                strokeWidth={1}
+                vectorEffect="non-scaling-stroke"
+              />
+            </>
+          )}
           <line
             x1={d.start}
             y1={yDim}
             x2={d.end}
             y2={yDim}
             stroke={col}
-            strokeWidth={d.tier === 'total' ? 1.4 : 1.1}
+            strokeWidth={d.tier === 'total' ? 1.4 : d.tier === 'hole' ? 1.0 : 1.1}
             vectorEffect="non-scaling-stroke"
           />
           <line
@@ -134,7 +156,7 @@ function renderPieceDimensions(piece: FlatPatternPiece) {
             x2={d.start + tick}
             y2={yDim - tick}
             stroke={col}
-            strokeWidth={1.3}
+            strokeWidth={d.tier === 'hole' ? 1.05 : 1.3}
             vectorEffect="non-scaling-stroke"
           />
           <line
@@ -143,7 +165,7 @@ function renderPieceDimensions(piece: FlatPatternPiece) {
             x2={d.end + tick}
             y2={yDim - tick}
             stroke={col}
-            strokeWidth={1.3}
+            strokeWidth={d.tier === 'hole' ? 1.05 : 1.3}
             vectorEffect="non-scaling-stroke"
           />
           <text
@@ -162,38 +184,42 @@ function renderPieceDimensions(piece: FlatPatternPiece) {
     }
 
     const xDim = d.anchor + d.offset;
-    const xExtEnd = xDim + (d.offset < 0 ? -12 : 12);
+    const xExtEnd = xDim + (d.offset < 0 ? -10 : 10);
     const midY = (d.start + d.end) * 0.5;
-    const textX = d.offset < 0 ? xDim - 10 : xDim + 24;
+    const textX = d.offset < 0 ? xDim - 10 : d.offset > 0 ? xDim + 18 : xDim - 9;
     return (
       <g key={`dim-${idx}`} className="pointer-events-none">
-        <line
-          x1={d.anchor}
-          y1={d.start}
-          x2={xExtEnd}
-          y2={d.start}
-          stroke={col}
-          strokeOpacity={0.4}
-          strokeWidth={1}
-          vectorEffect="non-scaling-stroke"
-        />
-        <line
-          x1={d.anchor}
-          y1={d.end}
-          x2={xExtEnd}
-          y2={d.end}
-          stroke={col}
-          strokeOpacity={0.4}
-          strokeWidth={1}
-          vectorEffect="non-scaling-stroke"
-        />
+        {hasExt && (
+          <>
+            <line
+              x1={d.anchor}
+              y1={d.start}
+              x2={xExtEnd}
+              y2={d.start}
+              stroke={col}
+              strokeOpacity={0.4}
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+            />
+            <line
+              x1={d.anchor}
+              y1={d.end}
+              x2={xExtEnd}
+              y2={d.end}
+              stroke={col}
+              strokeOpacity={0.4}
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+            />
+          </>
+        )}
         <line
           x1={xDim}
           y1={d.start}
           x2={xDim}
           y2={d.end}
           stroke={col}
-          strokeWidth={d.tier === 'total' ? 1.4 : 1.1}
+          strokeWidth={d.tier === 'total' ? 1.4 : d.tier === 'hole' ? 1.0 : 1.1}
           vectorEffect="non-scaling-stroke"
         />
         <line
@@ -202,7 +228,7 @@ function renderPieceDimensions(piece: FlatPatternPiece) {
           x2={xDim + tick}
           y2={d.start - tick}
           stroke={col}
-          strokeWidth={1.3}
+          strokeWidth={d.tier === 'hole' ? 1.05 : 1.3}
           vectorEffect="non-scaling-stroke"
         />
         <line
@@ -211,7 +237,7 @@ function renderPieceDimensions(piece: FlatPatternPiece) {
           x2={xDim + tick}
           y2={d.end - tick}
           stroke={col}
-          strokeWidth={1.3}
+          strokeWidth={d.tier === 'hole' ? 1.05 : 1.3}
           vectorEffect="non-scaling-stroke"
         />
         <text
@@ -238,6 +264,7 @@ export function FlatPattern2DViewer({
   onSelectTarget,
   onOpenInspector,
   onOpenContextMenu,
+  onDragFeature2D,
   focusPartRequest = null,
   topLeftOverlay = null,
   dxfSupported = true,
@@ -245,6 +272,9 @@ export function FlatPattern2DViewer({
 }: FlatPattern2DViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [viewportPx, setViewportPx] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
+  const [dragTooltip, setDragTooltip] = useState<{ x: number; y: number; text: string } | null>(
+    null
+  );
   const [manualView, setManualView] = useState<{
     sig: string;
     focusSeq: number;
@@ -298,18 +328,26 @@ export function FlatPattern2DViewer({
 
   const dragRef = useRef<{
     active: boolean;
+    mode: 'pan' | 'feature';
     didDrag: boolean;
     startX: number;
     startY: number;
     downTarget: NonNullable<SelectionTarget> | null;
     origBox: ViewBox;
+    featureId: string;
+    unitX: { x: number; y: number };
+    unitZ: { x: number; y: number };
   }>({
     active: false,
+    mode: 'pan',
     didDrag: false,
     startX: 0,
     startY: 0,
     downTarget: null,
     origBox: fitViewBox,
+    featureId: '',
+    unitX: { x: 1, y: 0 },
+    unitZ: { x: 0, y: 1 },
   });
 
   // Track container size cleanly
@@ -387,13 +425,52 @@ export function FlatPattern2DViewer({
     if (e.button !== 0 && e.button !== 1) return;
     const downTarget = resolveHitTarget(e.target as Element | null);
     lastDownTargetRef.current = downTarget;
+
+    // Direct 2D feature drag when left-pressing an ALREADY selected hole contour (locks 2D Pan!)
+    if (
+      e.button === 0 &&
+      downTarget?.kind === 'feature' &&
+      selection?.kind === 'feature' &&
+      selection.featureId === downTarget.featureId &&
+      onDragFeature2D
+    ) {
+      let unitX = { x: 1, y: 0 };
+      let unitZ = { x: 0, y: 1 };
+      for (const piece of doc.pieces) {
+        const match = piece.innerContours?.find((ic) => ic.featureId === downTarget.featureId);
+        if (match?.faceUnitX && match?.faceUnitZ) {
+          unitX = match.faceUnitX;
+          unitZ = match.faceUnitZ;
+          break;
+        }
+      }
+      onDragFeature2D(downTarget.featureId, 0, 0, 'start');
+      dragRef.current = {
+        active: true,
+        mode: 'feature',
+        didDrag: false,
+        startX: e.clientX,
+        startY: e.clientY,
+        downTarget,
+        origBox: viewBox,
+        featureId: downTarget.featureId,
+        unitX,
+        unitZ,
+      };
+      return;
+    }
+
     dragRef.current = {
       active: true,
+      mode: 'pan',
       didDrag: false,
       startX: e.clientX,
       startY: e.clientY,
       downTarget,
       origBox: viewBox,
+      featureId: '',
+      unitX: { x: 1, y: 0 },
+      unitZ: { x: 0, y: 1 },
     };
   };
 
@@ -402,7 +479,8 @@ export function FlatPattern2DViewer({
     if (!dr.active || !containerRef.current) return;
     const dxPx = e.clientX - dr.startX;
     const dyPx = e.clientY - dr.startY;
-    if (!dr.didDrag && Math.hypot(dxPx, dyPx) > 4) {
+    const threshold = dr.mode === 'feature' ? 3 : 4;
+    if (!dr.didDrag && Math.hypot(dxPx, dyPx) > threshold) {
       dr.didDrag = true;
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -414,6 +492,17 @@ export function FlatPattern2DViewer({
     const rect = containerRef.current.getBoundingClientRect();
     const scaleX = dr.origBox.w / Math.max(1, rect.width);
     const scaleY = dr.origBox.h / Math.max(1, rect.height);
+
+    if (dr.mode === 'feature') {
+      const dxMm = dxPx * scaleX;
+      const dyMm = dyPx * scaleY;
+      const dLocalX = dxMm * dr.unitX.x + dyMm * dr.unitX.y;
+      const dLocalZ = dxMm * dr.unitZ.x + dyMm * dr.unitZ.y;
+      const tip = onDragFeature2D?.(dr.featureId, dLocalX, dLocalZ, 'move') ?? null;
+      setDragTooltip(tip ? { x: e.clientX, y: e.clientY, text: tip } : null);
+      return;
+    }
+
     setManualView({
       sig: layoutSig,
       focusSeq,
@@ -427,11 +516,20 @@ export function FlatPattern2DViewer({
 
   const handlePointerUp = () => {
     const dr = dragRef.current;
+    if (!dr.active) return;
     const wasDrag = dr.didDrag;
+    const wasFeatureMode = dr.mode === 'feature';
+    const draggedFeatureId = dr.featureId;
     const target = dr.downTarget;
     dr.active = false;
+    dr.mode = 'pan';
     dr.didDrag = false;
     dr.downTarget = null;
+
+    if (wasFeatureMode) {
+      onDragFeature2D?.(draggedFeatureId, 0, 0, 'end');
+      setDragTooltip(null);
+    }
     if (wasDrag) return;
 
     // Single-click ONLY highlights target (never toggles off on same target so dblclick works cleanly)
@@ -528,6 +626,7 @@ export function FlatPattern2DViewer({
   const anyOverlap2D = doc.pieces.some((p) => p.hasOverlap2D);
   const selectedPartCode = selection?.kind === 'piece' ? selection.partCode : null;
   const selectedEdgeId = selection?.kind === 'edge' ? selection.edgeId : null;
+  const selectedFeatureId = selection?.kind === 'feature' ? selection.featureId : null;
 
   return (
     <div
@@ -839,6 +938,21 @@ export function FlatPattern2DViewer({
                   stroke="none"
                 />
 
+                {/* Per-face hit zones so right-clicking any face on 2D targets that exact face */}
+                {piece.faceHitZones?.map((fz, fzi) => (
+                  <rect
+                    key={`fz-${fz.face}-${fzi}`}
+                    data-face-id={fz.face}
+                    x={fz.x}
+                    y={fz.y}
+                    width={fz.w}
+                    height={fz.h}
+                    fill="transparent"
+                    stroke="none"
+                    className="cursor-pointer"
+                  />
+                ))}
+
                 {/* Technical color zone overlays (Mí kép đỏ / Mí đơn xanh dương / Mí hàn cam / Bích vàng) */}
                 {technicalMode &&
                   piece.zoneFills.map((z, zi) => (
@@ -1050,6 +1164,79 @@ export function FlatPattern2DViewer({
                   vectorEffect="non-scaling-stroke"
                   className="pointer-events-none"
                 />
+
+                {/* Interior Laser-Cut Hole Contours (Rect / Round / Flat Oval — interactive on 2D!) */}
+                {piece.innerContours?.map((ic) => {
+                  const holePath = contourToSvgPath(ic);
+                  const isHoleSel = Boolean(ic.featureId && selectedFeatureId === ic.featureId);
+                  const prim = ic.cutoutPrimitive;
+                  const strokeCol = isHoleSel
+                    ? '#38bdf8'
+                    : ic.hasWarning
+                      ? '#fbbf24'
+                      : '#e2e8f0';
+                  return (
+                    <g
+                      key={ic.id}
+                      data-feature-id={ic.featureId}
+                      data-cutout-kind={prim?.kind ?? 'rect'}
+                      className={isHoleSel ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}
+                    >
+                      <path
+                        d={holePath}
+                        fill={
+                          isHoleSel
+                            ? 'rgba(56, 189, 248, 0.22)'
+                            : ic.hasWarning
+                              ? 'rgba(245, 158, 11, 0.12)'
+                              : '#0b111a'
+                        }
+                        stroke={strokeCol}
+                        strokeWidth={isHoleSel ? 2.6 : 1.85}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      {prim && (
+                        <g className="pointer-events-none">
+                          <line
+                            x1={prim.cx - Math.min(18, prim.widthMm * 0.22)}
+                            y1={prim.cy}
+                            x2={prim.cx + Math.min(18, prim.widthMm * 0.22)}
+                            y2={prim.cy}
+                            stroke={isHoleSel ? '#7dd3fc' : '#64748b'}
+                            strokeOpacity={0.7}
+                            strokeWidth={1}
+                            strokeDasharray="4 3"
+                            vectorEffect="non-scaling-stroke"
+                          />
+                          <line
+                            x1={prim.cx}
+                            y1={prim.cy - Math.min(18, prim.heightMm * 0.22)}
+                            x2={prim.cx}
+                            y2={prim.cy + Math.min(18, prim.heightMm * 0.22)}
+                            stroke={isHoleSel ? '#7dd3fc' : '#64748b'}
+                            strokeOpacity={0.7}
+                            strokeWidth={1}
+                            strokeDasharray="4 3"
+                            vectorEffect="non-scaling-stroke"
+                          />
+                          {ic.label && Math.min(prim.widthMm, prim.heightMm) >= 48 && (
+                            <text
+                              x={prim.cx}
+                              y={prim.cy + 20}
+                              textAnchor="middle"
+                              fill={isHoleSel ? '#e0f2fe' : '#7dd3fc'}
+                              fontFamily="ui-monospace, monospace"
+                              fontSize={16}
+                              fontWeight={700}
+                            >
+                              {ic.label}
+                            </text>
+                          )}
+                        </g>
+                      )}
+                    </g>
+                  );
+                })}
 
                 {/* Sheet-Limit Guide (Horizontal for ngang_chuan or overflow; Vertical GREEN for valid rotated doc_6000!) */}
                 {showHorizSheetLine && (
@@ -1304,6 +1491,26 @@ export function FlatPattern2DViewer({
           </span>
         </div>
       </div>
+
+      {/* Live numeric tooltip beside cursor during direct 2D hole drag */}
+      {dragTooltip && (
+        <div
+          id="viewport-2d-drag-tooltip"
+          style={{
+            left: Math.max(
+              8,
+              Math.min(
+                dragTooltip.x + 14,
+                (typeof window !== 'undefined' ? window.innerWidth : 1280) - 210
+              )
+            ),
+            top: Math.max(8, dragTooltip.y - 34),
+          }}
+          className="pointer-events-none fixed z-50 whitespace-nowrap rounded-md border border-sky-400/75 bg-[#0b1320]/96 px-2.5 py-1 font-mono text-[11px] font-semibold text-sky-100 shadow-2xl backdrop-blur-md"
+        >
+          {dragTooltip.text}
+        </div>
+      )}
     </div>
   );
 }

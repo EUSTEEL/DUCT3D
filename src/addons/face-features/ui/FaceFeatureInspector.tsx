@@ -1,0 +1,1114 @@
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  Link2,
+  Lock,
+  Move,
+  RotateCcw,
+  Trash2,
+  Unlink2,
+} from 'lucide-react';
+import { FACE_SHORT_LABELS } from '../../../core/foldGraph/foldGraph';
+import {
+  BE_CHAN_MODE_LABELS,
+  BE_CHAN_PRESETS,
+  BICH_U_OUTER_LIP_MM,
+  createDefaultEndConnection,
+} from '../../../core/rules/endConnectionRules';
+import type {
+  BeChanEdgeMode,
+  BichUThickness,
+  BichVSpec,
+  BichVThickness,
+  DuctConfig,
+  EndConnectionConfig,
+  FaceId,
+  WallId,
+} from '../../../core/types/duct';
+import {
+  BICH_U_THICKNESSES,
+  BICH_V_IN_SPECS,
+  BICH_V_SPECS,
+  BICH_V_THICKNESSES,
+} from '../../../core/types/duct';
+import { NumericDraftInput } from '../../../core/ui/NumericDraftInput';
+import {
+  buildDisableOvalPatch,
+  buildEnableOvalPatch,
+  buildFlipRefPatch,
+  getFaceAxisFrame,
+  getOvalSqueezeSuggestion,
+  resolveFaceFeature,
+} from '../rules';
+import {
+  FEATURE_DRAG_SNAP_STEPS,
+  type CollarOuterEndType,
+  type CollarSideId,
+  type FaceFeatureItem,
+  type FeatureDragSnapStep,
+} from '../types';
+
+const COLLAR_OUTER_END_OPTIONS: { type: CollarOuterEndType; label: string; badge: string }[] = [
+  { type: 'plain', label: 'Để thẳng', badge: '+L' },
+  { type: 'tdc_tdf', label: 'TDC/TDF', badge: '+48' },
+  { type: 'nep_c', label: 'Nẹp C', badge: '+12.5' },
+  { type: 'be_chan', label: 'Bẻ chân', badge: '+F' },
+  { type: 'lcct', label: 'Lưới LCCT', badge: '+20' },
+  { type: 'bich_v_out', label: 'Bích V ngoài', badge: 'V30–80' },
+  { type: 'bich_v_in', label: 'Bích V trong', badge: 'W−3' },
+  { type: 'bich_u', label: 'Bích U rời', badge: 'Lệch' },
+];
+
+const COLLAR_SIDE_ORDER: CollarSideId[] = ['a1_refA', 'a1_refB', 'a2_refA', 'a2_refB'];
+const WALL_ORDER: WallId[] = ['top', 'bottom', 'left', 'right'];
+const COLLAR_WALL_SHORT: Record<WallId, string> = {
+  top: 'Cạnh 1',
+  bottom: 'Cạnh 2',
+  left: 'Cạnh 3',
+  right: 'Cạnh 4',
+};
+
+function fmtMm(v: number): string {
+  const r = Math.round(v * 10) / 10;
+  return Number.isInteger(r) ? String(r) : r.toFixed(1).replace(/\.0$/, '');
+}
+
+export interface FaceFeatureInspectorProps {
+  feature: FaceFeatureItem;
+  config: DuctConfig;
+  dragSnapStep: FeatureDragSnapStep;
+  onChangeDragSnapStep: (step: FeatureDragSnapStep) => void;
+  onUpdateFeature: (featureId: string, patch: Partial<FaceFeatureItem>) => void;
+  onDeleteFeature: (featureId: string) => void;
+}
+
+export function FaceFeatureInspector({
+  feature,
+  config,
+  dragSnapStep,
+  onChangeDragSnapStep,
+  onUpdateFeature,
+  onDeleteFeature,
+}: FaceFeatureInspectorProps) {
+  const siblings = config.faceFeatures ?? [];
+  const res = resolveFaceFeature(feature, config, siblings);
+  const { frame } = res;
+
+  const patch = (p: Partial<FaceFeatureItem>) => onUpdateFeature(feature.id, p);
+
+  const availableFaces: FaceId[] = ['top', 'bottom', 'left', 'right'];
+  if (config.c1.type === 'end_cap') availableFaces.push('cap_c1');
+  if (config.c2.type === 'end_cap') availableFaces.push('cap_c2');
+
+  const isRoundFamily = feature.holeType === 'round' || feature.holeType === 'oval';
+  const isOvalOn = feature.holeType === 'oval';
+  const isSymLocked =
+    feature.ovalSymmetric ?? Math.abs(feature.ovalMargin1Mm - feature.ovalMargin2Mm) < 0.05;
+  const squeezeAxisInfo = res.ovalSqueezeUserAxis === 'axis2' ? frame.axis2 : frame.axis1;
+  const ovalSuggestion = getOvalSqueezeSuggestion(feature, config);
+
+  const updateRectOuterEnd = (endPatch: Partial<EndConnectionConfig>) => {
+    patch({
+      rectOuterEnd: {
+        ...feature.rectOuterEnd,
+        ...endPatch,
+      },
+    });
+  };
+
+  const selectOuterEndType = (type: CollarOuterEndType) => {
+    const cur = feature.rectOuterEnd;
+    if (type === 'bich_v_in' && cur.bichVSpec === 'V80x30') {
+      updateRectOuterEnd({ type, bichVSpec: 'V40x40' });
+    } else if (type === 'plain') {
+      updateRectOuterEnd({ type, plainExtensionMm: 0 });
+    } else {
+      updateRectOuterEnd({ type });
+    }
+  };
+
+  const hasRectOverrides = Object.keys(feature.rectBaseEdgeOverrides ?? {}).length > 0;
+  const outerConn =
+    feature.rectOuterEnd.type === 'end_cap'
+      ? createDefaultEndConnection('plain')
+      : feature.rectOuterEnd;
+
+  return (
+    <div className="space-y-3">
+      {/* 1. Target Face Selection (2-line buttons with live W×L / H×L / W×H face dimensions) */}
+      <div className="space-y-1">
+        <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+          Mặt khoét lỗ
+        </div>
+        <div className={`grid gap-1 ${availableFaces.length > 4 ? 'grid-cols-3' : 'grid-cols-4'}`}>
+          {availableFaces.map((f) => {
+            const active = feature.face === f;
+            const fFrame = getFaceAxisFrame(f, config.W, config.H, config.L);
+            return (
+              <button
+                key={f}
+                id={`btn-feature-face-${f}`}
+                type="button"
+                onClick={() =>
+                  patch({
+                    face: f,
+                    rectBaseEdgeOverrides: {},
+                    ...(!fFrame.isEndCap ? { ovalOrientation: 'along_axis1' } : {}),
+                  })
+                }
+                className={`flex flex-col items-center justify-center rounded-md border px-1 py-1 text-center transition-colors ${
+                  active
+                    ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                    : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
+                }`}
+              >
+                <span className="max-w-full truncate text-[10.5px] font-bold leading-tight">
+                  {FACE_SHORT_LABELS[f]}
+                </span>
+                <span
+                  className={`mt-0.5 font-mono text-[9px] leading-none tabular-nums ${
+                    active ? 'text-sky-200/85' : 'text-slate-400'
+                  }`}
+                >
+                  {fmtMm(fFrame.dimX)}×{fmtMm(fFrame.dimZ)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 2. Streamlined 2-Option Hole Shape Selector (Cách A: Vuông | Tròn — Bóp Elip lives inside Tròn) */}
+      <div className="space-y-1.5">
+        <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+          Loại lỗ / cổ
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            id="btn-feature-type-rect"
+            type="button"
+            onClick={() => patch({ holeType: 'rect' })}
+            className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition-colors ${
+              feature.holeType === 'rect'
+                ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
+            }`}
+          >
+            Vuông
+          </button>
+          <button
+            id="btn-feature-type-round"
+            type="button"
+            onClick={() => {
+              if (!isRoundFamily) patch({ holeType: 'round' });
+            }}
+            className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition-colors ${
+              isRoundFamily
+                ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
+            }`}
+          >
+            Tròn
+          </button>
+        </div>
+      </div>
+
+      {/* 3. Dimensions by Hole Shape */}
+      <div className="space-y-2 rounded-lg border border-[#223045] bg-[#0b111b] p-2.5">
+        {feature.holeType === 'rect' && (
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label
+                htmlFor="input-feature-rect-w"
+                className="mb-1 block text-[10px] text-slate-400"
+              >
+                Rộng lỗ {frame.isEndCap ? '(W)' : `(ngang ${fmtMm(frame.axis2.spanMm)})`}
+              </label>
+              <NumericDraftInput
+                id="input-feature-rect-w"
+                value={feature.rectWidthMm}
+                min={20}
+                max={3000}
+                step={10}
+                onCommit={(v) => patch({ rectWidthMm: v })}
+                className="w-full rounded border border-[#243247] bg-[#111926] px-2 py-1 text-center font-mono text-xs font-semibold text-sky-200 outline-none focus:border-sky-400"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="input-feature-rect-l"
+                className="mb-1 block text-[10px] text-slate-400"
+              >
+                Dài lỗ {frame.isEndCap ? '(H)' : `(dọc ${fmtMm(frame.axis1.spanMm)})`}
+              </label>
+              <NumericDraftInput
+                id="input-feature-rect-l"
+                value={feature.rectLengthMm}
+                min={20}
+                max={3000}
+                step={10}
+                onCommit={(v) => patch({ rectLengthMm: v })}
+                className="w-full rounded border border-[#243247] bg-[#111926] px-2 py-1 text-center font-mono text-xs font-semibold text-sky-200 outline-none focus:border-sky-400"
+              />
+            </div>
+          </div>
+        )}
+
+        {isRoundFamily && (
+          <>
+            <div className="flex items-end gap-2">
+              <div className="flex-1">
+                <label
+                  htmlFor="input-feature-diameter"
+                  className="mb-1 block text-[10px] text-slate-400"
+                >
+                  Đường kính gốc D (mm)
+                </label>
+                <NumericDraftInput
+                  id="input-feature-diameter"
+                  value={feature.diameterMm}
+                  min={40}
+                  max={2000}
+                  step={10}
+                  onCommit={(v) => patch({ diameterMm: v })}
+                  className="w-full rounded border border-[#243247] bg-[#111926] px-2 py-1 text-center font-mono text-xs font-semibold text-sky-200 outline-none focus:border-sky-400"
+                />
+              </div>
+              {/* Rotate 90° kept ONLY on End Caps; on 4 body walls Oval always runs along duct length L */}
+              {isOvalOn && frame.isEndCap && (
+                <button
+                  id="btn-oval-rotate"
+                  type="button"
+                  onClick={() =>
+                    patch({
+                      ovalOrientation:
+                        feature.ovalOrientation === 'along_axis1' ? 'along_axis2' : 'along_axis1',
+                    })
+                  }
+                  className="rounded-md border border-[#2a3b55] bg-[#152236] px-2 py-1.5 text-[10px] font-semibold text-sky-200 transition-colors hover:border-sky-400/60 hover:text-white"
+                  title="Xoay hướng trục lớn Oval dẹt trên mặt bịt"
+                >
+                  {feature.ovalOrientation === 'along_axis1' ? 'Ngang W' : 'Xoay 90°'}
+                </button>
+              )}
+            </div>
+
+            {/* Diameter Tolerance Mode (±3 mm) */}
+            <div className="space-y-1">
+              <div className="text-[10px] text-slate-400">
+                Dung sai đường kính D (khe hở đều 1.5 mm)
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  id="btn-tol-hole-exact"
+                  type="button"
+                  onClick={() => patch({ diameterToleranceMode: 'hole_exact' })}
+                  className={`rounded-md border px-1.5 py-1 text-[10px] font-semibold transition-colors ${
+                    feature.diameterToleranceMode === 'hole_exact'
+                      ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
+                      : 'border-[#233248] bg-[#131d2c] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Lỗ đúng D (Cổ −3)
+                </button>
+                <button
+                  id="btn-tol-collar-exact"
+                  type="button"
+                  onClick={() => patch({ diameterToleranceMode: 'collar_exact' })}
+                  className={`rounded-md border px-1.5 py-1 text-[10px] font-semibold transition-colors ${
+                    feature.diameterToleranceMode === 'collar_exact'
+                      ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
+                      : 'border-[#233248] bg-[#131d2c] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Cổ đúng D (Lỗ +3)
+                </button>
+              </div>
+            </div>
+
+            {/* Auto 1-click suggestion when Round hole doesn't fit cleanly on host face */}
+            {ovalSuggestion.needed && (
+              <button
+                id="btn-suggest-squeeze-oval"
+                type="button"
+                onClick={() =>
+                  patch(buildEnableOvalPatch(feature, config, ovalSuggestion.suggestedMarginMm))
+                }
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-400/70 bg-amber-500/18 px-2 py-1.5 text-center text-[10.5px] font-semibold text-amber-100 transition-colors hover:bg-amber-500/28 hover:text-white"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <span>
+                  Không đủ đất → Bóp Elip (chừa 2 mép {ovalSuggestion.suggestedMarginMm} mm)
+                </span>
+              </button>
+            )}
+
+            {/* Compact Bóp Elip Toggle Switch (merged inside Cổ tròn) */}
+            <div className="flex items-center justify-between border-t border-[#1e2b3e] pt-2">
+              <span className="text-[10.5px] font-semibold text-slate-200">Bóp Elip</span>
+              <button
+                id="btn-toggle-oval-squeeze"
+                type="button"
+                onClick={() =>
+                  patch(
+                    isOvalOn
+                      ? buildDisableOvalPatch(feature, config)
+                      : buildEnableOvalPatch(feature, config)
+                  )
+                }
+                aria-pressed={isOvalOn}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  isOvalOn ? 'bg-sky-500' : 'bg-[#263244]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                    isOvalOn ? 'translate-x-4.5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Round readout when Bóp Elip is OFF */}
+            {!isOvalOn && (
+              <div
+                id="readout-round-dims"
+                className="flex items-center justify-between rounded bg-[#111a28] px-2 py-1 font-mono text-[10.5px] text-slate-200"
+              >
+                <span>
+                  Lỗ: <strong className="text-sky-300">Ø{fmtMm(res.holeDiameterMm)}</strong>
+                </span>
+                <span>
+                  Cổ: <strong className="text-emerald-300">Ø{fmtMm(res.collarDiameterMm)}</strong>
+                </span>
+              </div>
+            )}
+
+            {/* Streamlined Bóp Elip row: 1 single row (Cách mép A — 🔗 — Cách mép B) + 1 readout line */}
+            {isOvalOn && (
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-1.5">
+                  <div>
+                    <label
+                      htmlFor="input-oval-m1"
+                      className="mb-0.5 block text-[10px] text-slate-400"
+                    >
+                      Cách mép {squeezeAxisInfo.refALabel}
+                    </label>
+                    <NumericDraftInput
+                      id="input-oval-m1"
+                      value={feature.ovalMargin1Mm}
+                      min={-200}
+                      max={2000}
+                      step={5}
+                      onCommit={(v) =>
+                        patch(
+                          isSymLocked
+                            ? {
+                                ovalSizingMode: 'two_margins',
+                                ovalSymmetric: true,
+                                ovalMargin1Mm: v,
+                                ovalMargin2Mm: v,
+                              }
+                            : {
+                                ovalSizingMode: 'two_margins',
+                                ovalSymmetric: false,
+                                ovalMargin1Mm: v,
+                              }
+                        )
+                      }
+                      className="w-full rounded border border-[#243247] bg-[#111926] px-2 py-1 text-center font-mono text-xs font-semibold text-sky-200 outline-none focus:border-sky-400"
+                    />
+                  </div>
+                  <button
+                    id="btn-oval-sym-lock"
+                    type="button"
+                    onClick={() => {
+                      if (isSymLocked) {
+                        patch({ ovalSymmetric: false });
+                      } else {
+                        const avg =
+                          Math.round(((feature.ovalMargin1Mm + feature.ovalMargin2Mm) * 0.5) * 10) /
+                          10;
+                        patch({
+                          ovalSizingMode: 'two_margins',
+                          ovalSymmetric: true,
+                          ovalMargin1Mm: avg,
+                          ovalMargin2Mm: avg,
+                        });
+                      }
+                    }}
+                    aria-pressed={isSymLocked}
+                    title={
+                      isSymLocked
+                        ? 'Khóa đối xứng ĐANG BẬT (đồng bộ 2 mép) — Bấm để mở khóa đặt lệch'
+                        : 'Đang mở khóa đặt lệch 2 mép — Bấm để khóa đối xứng (căn giữa)'
+                    }
+                    className={`mb-0.5 flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
+                      isSymLocked
+                        ? 'border-sky-400/75 bg-sky-500/22 text-sky-200 hover:bg-sky-500/32'
+                        : 'border-[#26344a] bg-[#131d2c] text-slate-400 hover:border-sky-400/50 hover:text-slate-100'
+                    }`}
+                  >
+                    {isSymLocked ? (
+                      <Link2 className="h-3.5 w-3.5" />
+                    ) : (
+                      <Unlink2 className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  <div>
+                    <label
+                      htmlFor="input-oval-m2"
+                      className="mb-0.5 block text-[10px] text-slate-400"
+                    >
+                      Cách mép {squeezeAxisInfo.refBLabel}
+                    </label>
+                    <NumericDraftInput
+                      id="input-oval-m2"
+                      value={feature.ovalMargin2Mm}
+                      min={-200}
+                      max={2000}
+                      step={5}
+                      onCommit={(v) =>
+                        patch(
+                          isSymLocked
+                            ? {
+                                ovalSizingMode: 'two_margins',
+                                ovalSymmetric: true,
+                                ovalMargin1Mm: v,
+                                ovalMargin2Mm: v,
+                              }
+                            : {
+                                ovalSizingMode: 'two_margins',
+                                ovalSymmetric: false,
+                                ovalMargin2Mm: v,
+                              }
+                        )
+                      }
+                      className="w-full rounded border border-[#243247] bg-[#111926] px-2 py-1 text-center font-mono text-xs font-semibold text-sky-200 outline-none focus:border-sky-400"
+                    />
+                  </div>
+                </div>
+
+                {/* Single auto-calculated Oval info line */}
+                <div
+                  id="readout-oval-dims"
+                  className="flex items-center justify-between rounded bg-[#111a28] px-2 py-1 font-mono text-[10px] text-slate-200"
+                >
+                  <span className="font-sans text-slate-400">Sau bóp (Oval dẹt):</span>
+                  <strong className="text-sky-300">
+                    {fmtMm(res.ovalHoleBMm)} × {fmtMm(res.ovalHoleAMm)} mm
+                  </strong>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* 4. Position & Direct-Drag Snap Step Selector (10 / 20 / 50 / Tự do) */}
+      <div className="space-y-2 rounded-lg border border-[#223045] bg-[#0b111b] p-2.5">
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+            {isOvalOn && !frame.isEndCap ? 'Vị trí dọc ống' : 'Vị trí (từ mép lỗ)'}
+          </div>
+          <div className="inline-flex items-center gap-0.5 rounded bg-[#131d2c] p-0.5 text-[9.5px]">
+            <Move className="mx-1 h-2.5 w-2.5 text-sky-400" />
+            {FEATURE_DRAG_SNAP_STEPS.map((st) => {
+              const active = dragSnapStep === st;
+              return (
+                <button
+                  key={st}
+                  id={`btn-snap-${st}`}
+                  type="button"
+                  onClick={() => onChangeDragSnapStep(st)}
+                  title={st === 0 ? 'Kéo thả tự do (1 mm)' : `Kéo thả theo bước lưới ${st} mm`}
+                  className={`rounded px-1.5 py-0.5 font-mono font-semibold transition-colors ${
+                    active
+                      ? 'bg-sky-500/30 text-sky-100'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {st === 0 ? 'Tự do' : st}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Axis 1 (hidden only if end-cap oval is squeezed along axis1) */}
+        {!(isOvalOn && res.ovalSqueezeUserAxis === 'axis1') && (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[10px]">
+              <span className="text-slate-300">
+                Cách{' '}
+                <strong className="text-sky-200">
+                  {feature.axis1Ref === 'refA' ? frame.axis1.refALabel : frame.axis1.refBLabel}
+                </strong>
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  id="btn-flip-axis1-ref"
+                  type="button"
+                  onClick={() => patch(buildFlipRefPatch(feature, 'axis1', config))}
+                  className="inline-flex items-center gap-0.5 rounded bg-[#162234] px-1.5 py-0.5 text-[9.5px] font-medium text-sky-300 hover:bg-[#20324b]"
+                  title={`Đảo đo từ ${frame.axis1.refALabel} ↔ ${frame.axis1.refBLabel}`}
+                >
+                  <ArrowLeftRight className="h-2.5 w-2.5" />
+                  <span>
+                    {feature.axis1Ref === 'refA' ? frame.axis1.refBLabel : frame.axis1.refALabel}
+                  </span>
+                </button>
+                <button
+                  id="btn-center-axis1"
+                  type="button"
+                  onClick={() => patch({ axis1Centered: true })}
+                  className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                    feature.axis1Centered
+                      ? 'bg-sky-500/30 text-sky-100 ring-1 ring-sky-400/50'
+                      : 'bg-[#162234] text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Căn giữa
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <NumericDraftInput
+                id="input-feature-axis1-offset"
+                value={feature.axis1Ref === 'refA' ? res.marginAxis1A : res.marginAxis1B}
+                min={-500}
+                max={3000}
+                step={dragSnapStep || 10}
+                onCommit={(v) => patch({ axis1Centered: false, axis1OffsetMm: v })}
+                className="w-24 rounded border border-[#243247] bg-[#111926] px-2 py-1 text-center font-mono text-xs font-semibold text-slate-100 outline-none focus:border-sky-400"
+              />
+              <span className="font-mono text-[10px] text-slate-400">
+                mm • Đầu kia:{' '}
+                {fmtMm(feature.axis1Ref === 'refA' ? res.marginAxis1B : res.marginAxis1A)}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Axis 2 (NEVER duplicated when Bóp Elip already controls axis2 margins!) */}
+        {!(isOvalOn && res.ovalSqueezeUserAxis === 'axis2') && (
+          <div className="space-y-1 border-t border-[#1a2536] pt-2">
+            <div className="flex items-center justify-between text-[10px]">
+              <span className="text-slate-300">
+                Cách{' '}
+                <strong className="text-sky-200">
+                  {feature.axis2Ref === 'refA' ? frame.axis2.refALabel : frame.axis2.refBLabel}
+                </strong>
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  id="btn-flip-axis2-ref"
+                  type="button"
+                  onClick={() => patch(buildFlipRefPatch(feature, 'axis2', config))}
+                  className="inline-flex items-center gap-0.5 rounded bg-[#162234] px-1.5 py-0.5 text-[9.5px] font-medium text-sky-300 hover:bg-[#20324b]"
+                  title={`Đảo đo từ ${frame.axis2.refALabel} ↔ ${frame.axis2.refBLabel}`}
+                >
+                  <ArrowLeftRight className="h-2.5 w-2.5" />
+                  <span>
+                    {feature.axis2Ref === 'refA' ? frame.axis2.refBLabel : frame.axis2.refALabel}
+                  </span>
+                </button>
+                <button
+                  id="btn-center-axis2"
+                  type="button"
+                  onClick={() => patch({ axis2Centered: true })}
+                  className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                    feature.axis2Centered
+                      ? 'bg-sky-500/30 text-sky-100 ring-1 ring-sky-400/50'
+                      : 'bg-[#162234] text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Căn giữa
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <NumericDraftInput
+                id="input-feature-axis2-offset"
+                value={feature.axis2Ref === 'refA' ? res.marginAxis2A : res.marginAxis2B}
+                min={-500}
+                max={3000}
+                step={dragSnapStep || 5}
+                onCommit={(v) => patch({ axis2Centered: false, axis2OffsetMm: v })}
+                className="w-24 rounded border border-[#243247] bg-[#111926] px-2 py-1 text-center font-mono text-xs font-semibold text-slate-100 outline-none focus:border-sky-400"
+              />
+              <span className="font-mono text-[10px] text-slate-400">
+                mm • Cạnh kia:{' '}
+                {fmtMm(feature.axis2Ref === 'refA' ? res.marginAxis2B : res.marginAxis2A)}
+              </span>
+            </div>
+          </div>
+        )}
+
+        <p className="text-[9.5px] leading-snug text-slate-400">
+          Giữ chuột trái kéo trực tiếp cổ / lỗ đang chọn trên 3D hoặc 2D để trượt theo bước lưới.
+        </p>
+      </div>
+
+      {/* 5. Non-blocking Amber Warnings */}
+      {res.warnings.length > 0 && (
+        <div
+          id="feature-warnings-box"
+          className="space-y-1 rounded-lg border border-amber-500/45 bg-amber-500/12 p-2 text-[10.5px] leading-snug text-amber-200"
+        >
+          {res.warnings.map((w, idx) => (
+            <div key={idx} className="flex items-start gap-1.5">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span>{w.message}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 6. Attachment on Hole */}
+      <div className="space-y-2 border-t border-[#1e2b3e] pt-2.5">
+        <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+          Chi tiết gắn lên lỗ
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            id="btn-attach-none"
+            type="button"
+            onClick={() => patch({ attachmentType: 'none' })}
+            className={`rounded-lg border px-2 py-1.5 text-center text-[10.5px] font-semibold transition-colors ${
+              feature.attachmentType === 'none'
+                ? 'border-sky-400/75 bg-sky-500/20 text-sky-100'
+                : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50'
+            }`}
+          >
+            Chỉ trổ lỗ rỗng
+          </button>
+          <button
+            id="btn-attach-straight-collar"
+            type="button"
+            onClick={() => patch({ attachmentType: 'straight_collar' })}
+            className={`rounded-lg border px-2 py-1.5 text-center text-[10.5px] font-semibold transition-colors ${
+              feature.attachmentType === 'straight_collar'
+                ? 'border-sky-400/75 bg-sky-500/20 text-sky-100'
+                : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50'
+            }`}
+          >
+            Cổ trích thẳng rời
+          </button>
+          <button
+            type="button"
+            disabled
+            className="flex cursor-not-allowed items-center justify-between rounded-lg border border-[#1d2738] bg-[#0d1420] px-2 py-1 text-[10px] text-slate-500"
+          >
+            <span>Chân rẽ côn</span>
+            <span className="inline-flex items-center gap-0.5 text-[9px]">
+              <Lock className="h-2.5 w-2.5" />
+              Sau
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled
+            className="flex cursor-not-allowed items-center justify-between rounded-lg border border-[#1d2738] bg-[#0d1420] px-2 py-1 text-[10px] text-slate-500"
+          >
+            <span>Cửa thăm</span>
+            <span className="inline-flex items-center gap-0.5 text-[9px]">
+              <Lock className="h-2.5 w-2.5" />
+              Sau
+            </span>
+          </button>
+        </div>
+
+        {/* Straight Collar Configuration */}
+        {feature.attachmentType === 'straight_collar' && (
+          <div className="space-y-2.5 rounded-lg border border-[#223045] bg-[#0b111b] p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="input-collar-length"
+                className="text-[10.5px] font-medium text-slate-300"
+              >
+                Chiều dài cổ (L cổ)
+              </label>
+              <div className="flex items-center gap-1">
+                <NumericDraftInput
+                  id="input-collar-length"
+                  value={feature.collarLengthMm}
+                  min={20}
+                  max={1000}
+                  step={10}
+                  onCommit={(v) => patch({ collarLengthMm: v })}
+                  className="w-20 rounded border border-[#243247] bg-[#111926] px-2 py-1 text-center font-mono text-xs font-semibold text-sky-200 outline-none focus:border-sky-400"
+                />
+                <span className="font-mono text-[10px] text-slate-400">mm</span>
+              </div>
+            </div>
+
+            {/* Round & Oval Collar Controls */}
+            {isRoundFamily && (
+              <div className="space-y-2 border-t border-[#1b273a] pt-2">
+                <div className="rounded bg-[#111a28] px-2 py-1.5 text-[10px] leading-snug text-slate-300">
+                  Đầu gắn lỗ: <strong className="text-sky-200">Bẻ chân ra 10 mm</strong> áp mặt
+                  trong lòng ống (đút từ trong ra ngoài, không vấu răng cưa).
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[10.5px] font-semibold text-slate-200">Lăn gân cổ</div>
+                    <div className="text-[9.5px] text-slate-400">
+                      2 gân: sát thành ống &amp; cách miệng 20 mm
+                    </div>
+                  </div>
+                  <button
+                    id="btn-toggle-collar-beads"
+                    type="button"
+                    onClick={() => patch({ rollBeadsEnabled: !feature.rollBeadsEnabled })}
+                    aria-pressed={feature.rollBeadsEnabled}
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                      feature.rollBeadsEnabled ? 'bg-sky-500' : 'bg-[#263244]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                        feature.rollBeadsEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Square Collar Controls */}
+            {feature.holeType === 'rect' && (
+              <div className="space-y-2.5 border-t border-[#1b273a] pt-2">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                      Đầu gắn lỗ (Bẻ chân ra)
+                    </span>
+                    {hasRectOverrides && (
+                      <button
+                        type="button"
+                        onClick={() => patch({ rectBaseEdgeOverrides: {} })}
+                        className="inline-flex items-center gap-0.5 text-[9.5px] text-sky-300 hover:text-white"
+                      >
+                        <RotateCcw className="h-2.5 w-2.5" />
+                        <span>Tự động</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-slate-300">Bản rộng chân bẻ</span>
+                    <div className="flex items-center gap-1">
+                      <NumericDraftInput
+                        id="input-rect-base-flange"
+                        value={feature.rectBaseFlangeWidthMm}
+                        min={5}
+                        max={100}
+                        step={5}
+                        onCommit={(v) => patch({ rectBaseFlangeWidthMm: v })}
+                        className="w-16 rounded border border-[#243247] bg-[#111926] px-1.5 py-0.5 text-center font-mono text-[11px] font-semibold text-amber-200 outline-none focus:border-sky-400"
+                      />
+                      <span className="font-mono text-[10px] text-slate-400">mm</span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {COLLAR_SIDE_ORDER.map((sideId) => {
+                      const info = res.rectBaseSides[sideId];
+                      const isOut = info.mode === 'out';
+                      return (
+                        <button
+                          key={sideId}
+                          id={`btn-rect-base-side-${sideId}`}
+                          type="button"
+                          onClick={() =>
+                            patch({
+                              rectBaseEdgeOverrides: {
+                                ...feature.rectBaseEdgeOverrides,
+                                [sideId]: isOut ? 'straight' : 'out',
+                              },
+                            })
+                          }
+                          title={`Phía ${info.label} (cách biên ${fmtMm(info.marginMm)} mm) — Click để đổi Bẻ chân ra ↔ Để thẳng`}
+                          className={`flex items-center justify-between rounded border px-2 py-1 text-[10px] transition-colors ${
+                            isOut
+                              ? 'border-amber-500/45 bg-amber-500/12 text-amber-100'
+                              : 'border-sky-500/45 bg-sky-500/12 text-sky-100'
+                          }`}
+                        >
+                          <span className="truncate font-medium">{info.label}</span>
+                          <span className="font-mono text-[9.5px] font-bold">
+                            {isOut ? `Bẻ ${fmtMm(feature.rectBaseFlangeWidthMm)}` : 'Thẳng'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Outer Free End Connection (8 Core Types) */}
+                <div className="space-y-1.5 border-t border-[#1b273a] pt-2">
+                  <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                    Đầu tự do bên ngoài
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {COLLAR_OUTER_END_OPTIONS.map((opt) => {
+                      const active = outerConn.type === opt.type;
+                      return (
+                        <button
+                          key={opt.type}
+                          id={`btn-collar-end-${opt.type}`}
+                          type="button"
+                          onClick={() => selectOuterEndType(opt.type)}
+                          className={`flex items-center justify-between rounded border px-2 py-1 text-[10px] transition-colors ${
+                            active
+                              ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
+                              : 'border-[#233248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50'
+                          }`}
+                        >
+                          <span className="truncate font-semibold">{opt.label}</span>
+                          <span className="font-mono text-[9px] text-slate-400">{opt.badge}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {outerConn.type === 'tdc_tdf' && (
+                    <div className="flex items-center justify-between rounded bg-[#111a28] px-2 py-1 text-[10px]">
+                      <span className="text-slate-300">Vết V lõm cạnh tai (TDF)</span>
+                      <button
+                        type="button"
+                        onClick={() => updateRectOuterEnd({ showEndIndent: !outerConn.showEndIndent })}
+                        className={`rounded px-1.5 py-0.5 font-semibold ${
+                          outerConn.showEndIndent
+                            ? 'bg-sky-500/30 text-sky-100'
+                            : 'bg-[#1c293c] text-slate-400'
+                        }`}
+                      >
+                        {outerConn.showEndIndent ? 'BẬT' : 'TẮT'}
+                      </button>
+                    </div>
+                  )}
+
+                  {outerConn.type === 'plain' && (
+                    <div className="flex items-center justify-between rounded bg-[#111a28] px-2 py-1 text-[10px]">
+                      <span className="text-slate-300">Kéo dài thêm (+L thẳng)</span>
+                      <NumericDraftInput
+                        id="input-ff-collar-plain-ext"
+                        value={outerConn.plainExtensionMm}
+                        min={0}
+                        max={300}
+                        step={10}
+                        onCommit={(v) => updateRectOuterEnd({ plainExtensionMm: v })}
+                        className="w-16 rounded border border-[#243247] bg-[#0b111b] px-1 py-0.5 text-center font-mono text-[10.5px] text-sky-200 outline-none"
+                      />
+                    </div>
+                  )}
+
+                  {(outerConn.type === 'bich_v_out' || outerConn.type === 'bich_v_in') && (
+                    <div className="space-y-1.5 rounded bg-[#111a28] p-2 text-[10px]">
+                      <div className="grid grid-cols-4 gap-1">
+                        {(outerConn.type === 'bich_v_in' ? BICH_V_IN_SPECS : BICH_V_SPECS).map(
+                          (sp: BichVSpec) => (
+                            <button
+                              key={sp}
+                              type="button"
+                              onClick={() => updateRectOuterEnd({ bichVSpec: sp })}
+                              className={`rounded border py-0.5 font-mono text-[9.5px] font-semibold ${
+                                outerConn.bichVSpec === sp
+                                  ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
+                                  : 'border-[#233248] bg-[#141f30] text-slate-400'
+                              }`}
+                            >
+                              {sp.replace('x', '×')}
+                            </button>
+                          )
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-slate-400">Dày V:</span>
+                        <div className="flex gap-1">
+                          {BICH_V_THICKNESSES.map((th: BichVThickness) => (
+                            <button
+                              key={th}
+                              type="button"
+                              onClick={() => updateRectOuterEnd({ bichVThickness: th })}
+                              className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] ${
+                                outerConn.bichVThickness === th
+                                  ? 'bg-sky-500/30 text-sky-100'
+                                  : 'bg-[#1a2638] text-slate-400'
+                              }`}
+                            >
+                              {th}mm
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      {outerConn.type === 'bich_v_out' && outerConn.bichVSpec !== 'V80x30' && (
+                        <div className="grid grid-cols-2 gap-1">
+                          {(['standard', 'ei'] as const).map((st) => (
+                            <button
+                              key={st}
+                              type="button"
+                              onClick={() => updateRectOuterEnd({ bichVOutStyle: st })}
+                              className={`rounded py-0.5 font-semibold ${
+                                outerConn.bichVOutStyle === st
+                                  ? 'bg-amber-500/25 text-amber-100'
+                                  : 'bg-[#1a2638] text-slate-400'
+                              }`}
+                            >
+                              {st === 'standard' ? 'Thường (+8)' : 'Kiểu EI (+0)'}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {outerConn.type === 'bich_u' && (
+                    <div className="space-y-1.5 rounded bg-[#111a28] p-2 text-[10px]">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div>
+                          <div className="mb-0.5 text-[9.5px] text-slate-400">Cánh ôm (mm)</div>
+                          <NumericDraftInput
+                            id="input-ff-collar-bichu-wrap"
+                            value={outerConn.bichUWrapLeg}
+                            min={15}
+                            max={120}
+                            step={5}
+                            onCommit={(v) => updateRectOuterEnd({ bichUWrapLeg: v })}
+                            className="w-full rounded border border-[#243247] bg-[#0b111b] px-1 py-0.5 text-center font-mono text-[10.5px] text-sky-200 outline-none"
+                          />
+                        </div>
+                        <div>
+                          <div className="mb-0.5 text-[9.5px] text-slate-400">Mặt bích (mm)</div>
+                          <NumericDraftInput
+                            id="input-ff-collar-bichu-face"
+                            value={outerConn.bichUFlangeFace}
+                            min={15}
+                            max={120}
+                            step={5}
+                            onCommit={(v) => updateRectOuterEnd({ bichUFlangeFace: v })}
+                            className="w-full rounded border border-[#243247] bg-[#0b111b] px-1 py-0.5 text-center font-mono text-[10.5px] text-sky-200 outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[9.5px] text-slate-400">
+                          Gờ ngoài cố định {BICH_U_OUTER_LIP_MM} mm • Dày:
+                        </span>
+                        <div className="flex gap-1">
+                          {BICH_U_THICKNESSES.map((th: BichUThickness) => (
+                            <button
+                              key={th}
+                              type="button"
+                              onClick={() => updateRectOuterEnd({ bichUThickness: th })}
+                              className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] ${
+                                outerConn.bichUThickness === th
+                                  ? 'bg-sky-500/30 text-sky-100'
+                                  : 'bg-[#1a2638] text-slate-400'
+                              }`}
+                            >
+                              {th}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {outerConn.type === 'be_chan' && (
+                    <div className="space-y-1.5 rounded bg-[#111a28] p-2 text-[10px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-300">Bản bẻ chân F (mm)</span>
+                        <NumericDraftInput
+                          id="input-ff-collar-bechan-w"
+                          value={outerConn.beChanWidth}
+                          min={5}
+                          max={100}
+                          step={5}
+                          onCommit={(v) => updateRectOuterEnd({ beChanWidth: v })}
+                          className="w-16 rounded border border-[#243247] bg-[#0b111b] px-1 py-0.5 text-center font-mono text-[10.5px] text-amber-200 outline-none"
+                        />
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {BE_CHAN_PRESETS.slice(0, 3).map((pr) => (
+                          <button
+                            key={pr.id}
+                            type="button"
+                            onClick={() => updateRectOuterEnd({ beChanEdges: { ...pr.edges } })}
+                            className="rounded bg-[#1a2638] px-1.5 py-0.5 text-[9.5px] text-slate-300 hover:text-white"
+                          >
+                            {pr.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {WALL_ORDER.map((w) => {
+                          const curMode = outerConn.beChanEdges[w];
+                          const nextMode: BeChanEdgeMode =
+                            curMode === 'out' ? 'in' : curMode === 'in' ? 'straight' : 'out';
+                          return (
+                            <button
+                              key={w}
+                              type="button"
+                              onClick={() =>
+                                updateRectOuterEnd({
+                                  beChanEdges: { ...outerConn.beChanEdges, [w]: nextMode },
+                                })
+                              }
+                              className="flex justify-between rounded bg-[#162234] px-1.5 py-0.5 text-[9.5px] text-slate-200"
+                            >
+                              <span>{COLLAR_WALL_SHORT[w]}</span>
+                              <span className="text-amber-200">{BE_CHAN_MODE_LABELS[curMode]}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {outerConn.type === 'lcct' && (
+                    <div className="flex items-center justify-between rounded bg-[#111a28] px-2 py-1 text-[10px]">
+                      <span className="text-slate-300">Khung lưới LCCT</span>
+                      <button
+                        type="button"
+                        onClick={() => updateRectOuterEnd({ showLcctMesh: !outerConn.showLcctMesh })}
+                        className={`rounded px-1.5 py-0.5 font-semibold ${
+                          outerConn.showLcctMesh
+                            ? 'bg-sky-500/30 text-sky-100'
+                            : 'bg-[#1c293c] text-slate-400'
+                        }`}
+                      >
+                        {outerConn.showLcctMesh ? 'BẬT' : 'TẮT'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 7. Cutout Area Info + Delete Footer (no redundant Duplicate button) */}
+      <div className="flex items-center justify-between rounded-lg border border-[#1d2a3d] bg-[#0b111b] px-2.5 py-1.5 text-[10.5px] text-slate-300">
+        <span>Diện tích lỗ trừ S Phôi:</span>
+        <span className="font-mono font-semibold text-sky-300">
+          −{res.cutoutAreaM2.toFixed(4)} m²
+        </span>
+      </div>
+
+      <div className="border-t border-[#1e2b3e] pt-2">
+        <button
+          id="btn-inspector-delete-feature"
+          type="button"
+          onClick={() => onDeleteFeature(feature.id)}
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/12 px-2 py-1.5 text-[10.5px] font-semibold text-red-200 transition-colors hover:bg-red-500/22 hover:text-white"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          <span>Xóa lỗ trổ</span>
+        </button>
+      </div>
+    </div>
+  );
+}

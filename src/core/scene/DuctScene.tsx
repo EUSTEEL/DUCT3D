@@ -1,11 +1,16 @@
-import { useCallback, useEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { ContactShadows, Environment, Grid, Lightformer, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { MM_TO_M } from '../constants';
 import type { CameraPreset, DuctConfig, SelectionTarget } from '../types/duct';
-import { SceneContextMenuContext } from './sceneContext';
+import {
+  SceneContextMenuContext,
+  SceneDragTooltipContext,
+  SceneOrbitLockContext,
+  type SceneDragTooltipState,
+} from './sceneContext';
 
 export interface CameraCommand {
   preset: CameraPreset;
@@ -25,6 +30,7 @@ interface DuctSceneProps {
 interface CameraControllerProps {
   config: DuctConfig;
   cameraCommand: CameraCommand;
+  orbitControlsRef: MutableRefObject<OrbitControlsImpl | null>;
 }
 
 function computePresetPose(
@@ -93,9 +99,9 @@ function computePresetPose(
   }
 }
 
-function CameraRig({ config, cameraCommand }: CameraControllerProps) {
+function CameraRig({ config, cameraCommand, orbitControlsRef }: CameraControllerProps) {
   const { camera, scene } = useThree();
-  const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const controlsRef = orbitControlsRef;
   const animRef = useRef<{
     active: boolean;
     targetPos: THREE.Vector3;
@@ -138,7 +144,7 @@ function CameraRig({ config, cameraCommand }: CameraControllerProps) {
         controlsRef.current.update();
       }
     }
-  }, [camera]);
+  }, [camera, controlsRef]);
 
   // Trigger smooth camera move when user clicks a preset button or selects "Phóng to mảnh này"
   useEffect(() => {
@@ -175,7 +181,7 @@ function CameraRig({ config, cameraCommand }: CameraControllerProps) {
       targetPos: pose.pos,
       targetLook: pose.target,
     };
-  }, [cameraCommand, camera, scene]);
+  }, [cameraCommand, camera, scene, controlsRef]);
 
   useFrame((_, delta) => {
     if (!animRef.current.active || !controlsRef.current) return;
@@ -220,6 +226,15 @@ export function DuctScene({
   onOpenContextMenu,
   children,
 }: DuctSceneProps) {
+  const orbitControlsRef = useRef<OrbitControlsImpl | null>(null);
+  const [dragTooltip, setDragTooltip] = useState<SceneDragTooltipState | null>(null);
+
+  const handleSetOrbitLocked = useCallback((locked: boolean) => {
+    if (orbitControlsRef.current) {
+      orbitControlsRef.current.enabled = !locked;
+    }
+  }, []);
+
   const halfHM = (config.H / 2) * MM_TO_M;
   const explodeExtraM =
     config.freeMergeMode && (config.c1.type === 'end_cap' || config.c2.type === 'end_cap')
@@ -412,7 +427,11 @@ export function DuctScene({
 
         {/* 3D Product Parametric Model (pluggable per active product) */}
         <SceneContextMenuContext.Provider value={handleMeshRightPointerUp}>
-          {children}
+          <SceneOrbitLockContext.Provider value={handleSetOrbitLocked}>
+            <SceneDragTooltipContext.Provider value={setDragTooltip}>
+              {children}
+            </SceneDragTooltipContext.Provider>
+          </SceneOrbitLockContext.Provider>
         </SceneContextMenuContext.Provider>
 
         {/* Subtle Technical Floor Grid & Contact Shadows */}
@@ -442,8 +461,32 @@ export function DuctScene({
           color="#05080f"
         />
 
-        <CameraRig config={config} cameraCommand={cameraCommand} />
+        <CameraRig
+          config={config}
+          cameraCommand={cameraCommand}
+          orbitControlsRef={orbitControlsRef}
+        />
       </Canvas>
+
+      {/* Live numeric tooltip beside cursor during direct 3D hole/collar drag */}
+      {dragTooltip && (
+        <div
+          id="viewport-3d-drag-tooltip"
+          style={{
+            left: Math.max(
+              8,
+              Math.min(
+                dragTooltip.x + 14,
+                (typeof window !== 'undefined' ? window.innerWidth : 1280) - 210
+              )
+            ),
+            top: Math.max(8, dragTooltip.y - 34),
+          }}
+          className="pointer-events-none fixed z-50 whitespace-nowrap rounded-md border border-sky-400/75 bg-[#0b1320]/96 px-2.5 py-1 font-mono text-[11px] font-semibold text-sky-100 shadow-2xl backdrop-blur-md"
+        >
+          {dragTooltip.text}
+        </div>
+      )}
     </div>
   );
 }

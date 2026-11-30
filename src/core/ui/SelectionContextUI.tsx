@@ -1,8 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
-  CircleDot,
+  Circle,
   Copy,
   Crosshair,
   GitBranch,
@@ -11,6 +11,8 @@ import {
   RotateCcw,
   Scissors,
   Sliders,
+  Square,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -32,6 +34,7 @@ import {
 } from '../rules/endConnectionRules';
 import {
   FACE_LABELS,
+  FACE_SHORT_LABELS,
   FOLD_EDGE_DEFS,
   isBodyEdge,
   resolveFoldGraph,
@@ -48,6 +51,7 @@ import type {
   EdgeJoinMode,
   EndConnectionConfig,
   EndConnectionType,
+  FaceId,
   FoldEdgeId,
   SeamType,
   SelectionTarget,
@@ -62,6 +66,30 @@ import {
 } from '../types/duct';
 import type { FlatPatternDocument } from '../types/flatPattern2d';
 import { NumericDraftInput } from './NumericDraftInput';
+
+function formatFeatureSummary(
+  feat: NonNullable<DuctConfig['faceFeatures']>[number] | undefined
+): { badge: string; title: string; subtitle: string } {
+  if (!feat) {
+    return { badge: 'Lỗ trổ', title: 'Lỗ trổ / Cổ trích', subtitle: '' };
+  }
+  const faceShort = FACE_SHORT_LABELS[feat.face];
+  const shapeText =
+    feat.holeType === 'round'
+      ? `Tròn Ø${Math.round(feat.diameterMm)}`
+      : feat.holeType === 'oval'
+        ? `Elip D${Math.round(feat.diameterMm)}`
+        : `Vuông ${Math.round(feat.rectWidthMm)}×${Math.round(feat.rectLengthMm)}`;
+  const attText =
+    feat.attachmentType === 'straight_collar'
+      ? `Cổ L${Math.round(feat.collarLengthMm)}`
+      : 'Chỉ trổ lỗ';
+  return {
+    badge: `Mặt ${faceShort}`,
+    title: shapeText,
+    subtitle: attText,
+  };
+}
 
 const INTEGRAL_END_OPTIONS: { type: EndConnectionType; label: string; badge: string }[] = [
   { type: 'tdc_tdf', label: 'TDC/TDF', badge: '+48' },
@@ -104,6 +132,9 @@ export interface SelectionContextUIProps {
   onSetEdgeMode: (edgeId: FoldEdgeId, nextMode: EdgeJoinMode) => void;
   onSwapEdgeMerge: (mergeEdgeId: FoldEdgeId, splitEdgeId: FoldEdgeId) => void;
   onPatchConfig: (patch: Partial<DuctConfig>) => void;
+  onAddFaceFeature?: (face: FaceId, kind: 'rect' | 'round') => void;
+  onDeleteFaceFeature?: (featureId: string) => void;
+  renderFeatureInspector?: (featureId: string) => ReactNode;
 }
 
 export function SelectionContextUI({
@@ -125,6 +156,9 @@ export function SelectionContextUI({
   onSetEdgeMode,
   onSwapEdgeMerge,
   onPatchConfig,
+  onAddFaceFeature,
+  onDeleteFaceFeature,
+  renderFeatureInspector,
 }: SelectionContextUIProps) {
   // Close ContextMenu -> Floating Inspector -> Selection cleanly on Esc key
   useEffect(() => {
@@ -169,7 +203,7 @@ export function SelectionContextUI({
 
   // Clamp context menu coordinates inside current browser viewport
   const menuW = 286;
-  const menuH = 380;
+  const menuH = 480;
   const winW = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const winH = typeof window !== 'undefined' ? window.innerHeight : 800;
   const menuX = contextMenu ? Math.max(8, Math.min(contextMenu.x, winW - menuW - 8)) : 0;
@@ -183,12 +217,19 @@ export function SelectionContextUI({
           id="cad-context-menu"
           role="menu"
           style={{ left: menuX, top: menuY, width: menuW }}
-          className="fixed z-50 overflow-hidden rounded-xl border border-[#2d405c] bg-[#0f1724]/98 text-xs text-slate-100 shadow-2xl backdrop-blur-md"
+          className="cad-scroll fixed z-50 max-h-[calc(100vh-16px)] overflow-y-auto rounded-xl border border-[#2d405c] bg-[#0f1724]/98 text-xs text-slate-100 shadow-2xl backdrop-blur-md"
           onContextMenu={(e) => e.preventDefault()}
         >
           {contextMenu.target.kind === 'piece' && (() => {
             const code = contextMenu.target.partCode;
             const piece = blankPieces.find((p) => p.partCode === code);
+            const targetFace: FaceId =
+              contextMenu.target.face ??
+              (piece?.isEndCap
+                ? piece.endKey === 'c2'
+                  ? 'cap_c2'
+                  : 'cap_c1'
+                : piece?.walls?.[0] ?? 'top');
             const pieceSeams =
               piece && !piece.isEndCap
                 ? activeSeams.filter(
@@ -216,6 +257,40 @@ export function SelectionContextUI({
 
                 <div className="space-y-1 p-1.5">
                   <button
+                    id="ctx-add-face-feature-rect"
+                    type="button"
+                    onClick={() => {
+                      onAddFaceFeature?.(targetFace, 'rect');
+                      onCloseContextMenu();
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2.5 py-1.5 text-left text-[11.5px] font-semibold text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/24 hover:text-white"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Square className="h-3.5 w-3.5 text-sky-400" />
+                      <span>+ Thêm lỗ / cổ Vuông</span>
+                    </span>
+                    <span className="shrink-0 rounded bg-sky-500/25 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-100">
+                      {FACE_SHORT_LABELS[targetFace]}
+                    </span>
+                  </button>
+                  <button
+                    id="ctx-add-face-feature-round"
+                    type="button"
+                    onClick={() => {
+                      onAddFaceFeature?.(targetFace, 'round');
+                      onCloseContextMenu();
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2.5 py-1.5 text-left text-[11.5px] font-semibold text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/24 hover:text-white"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Circle className="h-3.5 w-3.5 text-sky-400" />
+                      <span>+ Thêm lỗ / cổ Tròn</span>
+                    </span>
+                    <span className="shrink-0 rounded bg-sky-500/25 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-100">
+                      {FACE_SHORT_LABELS[targetFace]}
+                    </span>
+                  </button>
+                  <button
                     id="ctx-focus-piece"
                     type="button"
                     onClick={() => {
@@ -232,7 +307,7 @@ export function SelectionContextUI({
                     id="ctx-open-piece-inspector"
                     type="button"
                     onClick={() => {
-                      onOpenInspector({ kind: 'piece', partCode: code });
+                      onOpenInspector({ kind: 'piece', partCode: code, face: targetFace });
                       onCloseContextMenu();
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium text-slate-200 transition-colors hover:bg-[#1c283b] hover:text-white"
@@ -321,22 +396,8 @@ export function SelectionContextUI({
                   </button>
                 </div>
 
-                {/* Disabled Coming-Soon Extension Placeholders */}
+                {/* Disabled Coming-Soon Extension Placeholder */}
                 <div className="space-y-0.5 bg-[#0b111b]/80 p-1.5">
-                  <button
-                    type="button"
-                    disabled
-                    className="flex w-full cursor-not-allowed items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[10.5px] text-slate-500"
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      <CircleDot className="h-3.5 w-3.5 opacity-60" />
-                      <span>+ Trổ lỗ / Chân rẽ mặt này</span>
-                    </span>
-                    <span className="inline-flex items-center gap-0.5 rounded bg-slate-800/80 px-1 py-0.5 text-[9px] text-slate-500">
-                      <Lock className="h-2.5 w-2.5" />
-                      Chặng sau
-                    </span>
-                  </button>
                   <button
                     type="button"
                     disabled
@@ -690,6 +751,55 @@ export function SelectionContextUI({
               </div>
             );
           })()}
+
+          {contextMenu.target.kind === 'feature' && (() => {
+            const featureId = contextMenu.target.featureId;
+            const feat = config.faceFeatures?.find((f) => f.id === featureId);
+            const sum = formatFeatureSummary(feat);
+            return (
+              <div className="divide-y divide-[#1e2b3e]">
+                <div className="flex items-center justify-between gap-2 bg-[#141f30] px-3 py-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="shrink-0 rounded bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
+                      {sum.badge}
+                    </span>
+                    <span className="truncate font-semibold text-slate-100">{sum.title}</span>
+                  </div>
+                  {sum.subtitle && (
+                    <span className="shrink-0 font-mono text-[10px] text-sky-300">
+                      {sum.subtitle}
+                    </span>
+                  )}
+                </div>
+                <div className="space-y-1 p-1.5">
+                  <button
+                    id="ctx-feature-edit"
+                    type="button"
+                    onClick={() => {
+                      onOpenInspector({ kind: 'feature', featureId });
+                      onCloseContextMenu();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium text-sky-200 transition-colors hover:bg-sky-500/18 hover:text-white"
+                  >
+                    <Sliders className="h-3.5 w-3.5 text-sky-400" />
+                    <span>Chỉnh lỗ / cổ</span>
+                  </button>
+                  <button
+                    id="ctx-feature-delete"
+                    type="button"
+                    onClick={() => {
+                      onDeleteFaceFeature?.(featureId);
+                      onCloseContextMenu();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium text-red-300 transition-colors hover:bg-red-500/18 hover:text-red-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-red-400" />
+                    <span>Xóa lỗ trổ</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -697,7 +807,7 @@ export function SelectionContextUI({
       {selection && inspectorOpen && (
         <div
           id="floating-inspector"
-          className="fixed top-14 right-3 z-40 flex max-h-[calc(100vh-5.5rem)] w-[312px] flex-col overflow-hidden rounded-xl border border-[#2d405c] bg-[#0f1622]/96 text-xs text-slate-100 shadow-2xl backdrop-blur-md"
+          className="fixed top-14 right-3 z-40 flex max-h-[calc(100vh-5.5rem)] w-[328px] flex-col overflow-hidden rounded-xl border border-[#2d405c] bg-[#0f1622]/96 text-xs text-slate-100 shadow-2xl backdrop-blur-md"
         >
           {/* Header */}
           <div className="flex items-center justify-between border-b border-[#202d40] bg-[#141e2e] px-3 py-2">
@@ -743,6 +853,20 @@ export function SelectionContextUI({
                   </span>
                 </>
               )}
+              {selection.kind === 'feature' && (() => {
+                const feat = config.faceFeatures?.find((f) => f.id === selection.featureId);
+                const sum = formatFeatureSummary(feat);
+                return (
+                  <>
+                    <span className="shrink-0 rounded bg-sky-500/25 px-1.5 py-0.5 text-[10.5px] font-bold text-sky-200">
+                      {sum.badge}
+                    </span>
+                    <span className="truncate font-semibold text-slate-100">
+                      {sum.title} {sum.subtitle ? `• ${sum.subtitle}` : ''}
+                    </span>
+                  </>
+                );
+              })()}
             </div>
             <button
               id="btn-close-inspector"
@@ -983,18 +1107,49 @@ export function SelectionContextUI({
                     </>
                   )}
 
-                  {/* Disabled Future Extensions */}
-                  <div className="space-y-1 border-t border-[#1e2b3e] pt-2">
-                    <button
-                      type="button"
-                      disabled
-                      className="flex w-full cursor-not-allowed items-center justify-between rounded-lg border border-[#1d2737] bg-[#0b111b]/60 px-2.5 py-1.5 text-[10.5px] text-slate-500"
-                    >
-                      <span>+ Trổ lỗ / Chân rẽ mặt này</span>
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px]">
-                        Chặng sau
-                      </span>
-                    </button>
+                  {/* Quick Add Hole / Collar (Cách A: Vuông | Tròn) + Future Insulation Placeholder */}
+                  <div className="space-y-1.5 border-t border-[#1e2b3e] pt-2">
+                    {(() => {
+                      const targetFace: FaceId =
+                        selection.face ??
+                        (piece.isEndCap
+                          ? piece.endKey === 'c2'
+                            ? 'cap_c2'
+                            : 'cap_c1'
+                          : piece.walls[0] ?? 'top');
+                      return (
+                        <div className="rounded-lg border border-sky-500/30 bg-sky-500/8 p-2">
+                          <div className="mb-1.5 flex items-center justify-between">
+                            <span className="text-[10.5px] font-semibold text-sky-200">
+                              + Thêm lỗ / cổ:
+                            </span>
+                            <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-100">
+                              Mặt {FACE_SHORT_LABELS[targetFace]}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              id="btn-inspector-add-rect"
+                              type="button"
+                              onClick={() => onAddFaceFeature?.(targetFace, 'rect')}
+                              className="inline-flex items-center justify-center gap-1 rounded-md border border-sky-400/50 bg-sky-500/18 px-2 py-1.5 text-[11px] font-semibold text-sky-100 transition-colors hover:bg-sky-500/30 hover:text-white"
+                            >
+                              <Square className="h-3 w-3" />
+                              <span>Vuông</span>
+                            </button>
+                            <button
+                              id="btn-inspector-add-round"
+                              type="button"
+                              onClick={() => onAddFaceFeature?.(targetFace, 'round')}
+                              className="inline-flex items-center justify-center gap-1 rounded-md border border-sky-400/50 bg-sky-500/18 px-2 py-1.5 text-[11px] font-semibold text-sky-100 transition-colors hover:bg-sky-500/30 hover:text-white"
+                            >
+                              <Circle className="h-3 w-3" />
+                              <span>Tròn</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                     <button
                       type="button"
                       disabled
@@ -1779,6 +1934,15 @@ export function SelectionContextUI({
                 </>
               );
             })()}
+
+            {/* FACE FEATURE INSPECTOR (Phase 8A — injected via pluggable slot) */}
+            {selection.kind === 'feature' && (
+              renderFeatureInspector ? (
+                renderFeatureInspector(selection.featureId)
+              ) : (
+                <p className="text-slate-400">Không tìm thấy lỗ trổ đã chọn.</p>
+              )
+            )}
           </div>
         </div>
       )}

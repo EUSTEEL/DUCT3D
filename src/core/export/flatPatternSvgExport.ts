@@ -1,5 +1,6 @@
 import type {
   Dimension2D,
+  EditableContour2D,
   FlatPatternDocument,
   Point2D,
   ZoneFillKind,
@@ -8,6 +9,49 @@ import type {
 export function pointsToPath(pts: readonly Point2D[]): string {
   if (pts.length === 0) return '';
   return `M ${pts.map((p) => `${p.x} ${p.y}`).join(' L ')} Z`;
+}
+
+/**
+ * Renders any structured EditableContour2D (including round & oval cutouts with analytic SVG arcs)
+ * into a crisp SVG path string (used by both FlatPattern2DViewer and Print/PDF).
+ */
+export function contourToSvgPath(contour: EditableContour2D): string {
+  const prim = contour.cutoutPrimitive;
+  if (prim) {
+    if (prim.kind === 'round' && prim.diameterMm && prim.diameterMm > 0) {
+      const r = prim.diameterMm * 0.5;
+      const xL = Number((prim.cx - r).toFixed(3));
+      const xR = Number((prim.cx + r).toFixed(3));
+      const cy = Number(prim.cy.toFixed(3));
+      const rr = Number(r.toFixed(3));
+      return `M ${xL} ${cy} A ${rr} ${rr} 0 1 1 ${xR} ${cy} A ${rr} ${rr} 0 1 1 ${xL} ${cy} Z`;
+    }
+    if (
+      prim.kind === 'oval' &&
+      prim.ovalBMm &&
+      prim.ovalStraightSMm !== undefined &&
+      prim.ovalStraightSMm > 0.05
+    ) {
+      const r = prim.ovalBMm * 0.5;
+      const halfS = prim.ovalStraightSMm * 0.5;
+      const ux = prim.majorDirX ?? 0;
+      const uy = prim.majorDirY ?? 1;
+      const vx = -uy;
+      const vy = ux;
+      const fmt = (n: number) => Number(n.toFixed(3));
+      const p0x = fmt(prim.cx + halfS * ux - r * vx);
+      const p0y = fmt(prim.cy + halfS * uy - r * vy);
+      const p1x = fmt(prim.cx + halfS * ux + r * vx);
+      const p1y = fmt(prim.cy + halfS * uy + r * vy);
+      const p2x = fmt(prim.cx - halfS * ux + r * vx);
+      const p2y = fmt(prim.cy - halfS * uy + r * vy);
+      const p3x = fmt(prim.cx - halfS * ux - r * vx);
+      const p3y = fmt(prim.cy - halfS * uy - r * vy);
+      const rr = fmt(r);
+      return `M ${p0x} ${p0y} A ${rr} ${rr} 0 0 1 ${p1x} ${p1y} L ${p2x} ${p2y} A ${rr} ${rr} 0 0 1 ${p3x} ${p3y} Z`;
+    }
+  }
+  return pointsToPath(contour.vertices);
 }
 
 export function escapeXml(str: string): string {
@@ -131,36 +175,53 @@ export function buildExportableSvgString(
       const dims = p.dimensions
         .map((d) => {
           const col = getDimColor(d.accent, true);
-          const fs = d.tier === 'total' ? 28 : 21;
+          const fs = d.tier === 'total' ? 28 : d.tier === 'hole' ? 16 : 21;
           const fw = d.tier === 'total' ? '700' : '600';
-          const tick = 8;
+          const tick = d.tier === 'hole' ? 5 : 8;
           if (d.axis === 'horizontal') {
             const yDim = d.anchor + d.offset;
-            const yExtEnd = yDim + (d.offset < 0 ? -12 : 12);
+            const yExtEnd = yDim + (d.offset < 0 ? -10 : 10);
             const midX = (d.start + d.end) * 0.5;
             return `
-              <g stroke="${col}" stroke-width="1.3">
-                <line x1="${d.start}" y1="${d.anchor}" x2="${d.start}" y2="${yExtEnd}" stroke-opacity="0.55" />
-                <line x1="${d.end}" y1="${d.anchor}" x2="${d.end}" y2="${yExtEnd}" stroke-opacity="0.55" />
+              <g stroke="${col}" stroke-width="${d.tier === 'hole' ? '1.0' : '1.3'}">
+                ${Math.abs(d.offset) >= 2 ? `<line x1="${d.start}" y1="${d.anchor}" x2="${d.start}" y2="${yExtEnd}" stroke-opacity="0.55" />
+                <line x1="${d.end}" y1="${d.anchor}" x2="${d.end}" y2="${yExtEnd}" stroke-opacity="0.55" />` : ''}
                 <line x1="${d.start}" y1="${yDim}" x2="${d.end}" y2="${yDim}" />
                 <line x1="${d.start - tick}" y1="${yDim + tick}" x2="${d.start + tick}" y2="${yDim - tick}" />
                 <line x1="${d.end - tick}" y1="${yDim + tick}" x2="${d.end + tick}" y2="${yDim - tick}" />
               </g>
-              <text x="${midX}" y="${yDim - 8}" text-anchor="middle" fill="${col}" font-family="ui-monospace, monospace" font-size="${fs}" font-weight="${fw}">${escapeXml(d.label)}</text>`;
+              <text x="${midX}" y="${yDim - 6}" text-anchor="middle" fill="${col}" font-family="ui-monospace, monospace" font-size="${fs}" font-weight="${fw}">${escapeXml(d.label)}</text>`;
           } else {
             const xDim = d.anchor + d.offset;
-            const xExtEnd = xDim + (d.offset < 0 ? -12 : 12);
+            const xExtEnd = xDim + (d.offset < 0 ? -10 : 10);
             const midY = (d.start + d.end) * 0.5;
+            const textX = d.offset > 0 ? xDim + 18 : xDim - 10;
             return `
-              <g stroke="${col}" stroke-width="1.3">
-                <line x1="${d.anchor}" y1="${d.start}" x2="${xExtEnd}" y2="${d.start}" stroke-opacity="0.55" />
-                <line x1="${d.anchor}" y1="${d.end}" x2="${xExtEnd}" y2="${d.end}" stroke-opacity="0.55" />
+              <g stroke="${col}" stroke-width="${d.tier === 'hole' ? '1.0' : '1.3'}">
+                ${Math.abs(d.offset) >= 2 ? `<line x1="${d.anchor}" y1="${d.start}" x2="${xExtEnd}" y2="${d.start}" stroke-opacity="0.55" />
+                <line x1="${d.anchor}" y1="${d.end}" x2="${xExtEnd}" y2="${d.end}" stroke-opacity="0.55" />` : ''}
                 <line x1="${xDim}" y1="${d.start}" x2="${xDim}" y2="${d.end}" />
                 <line x1="${xDim - tick}" y1="${d.start + tick}" x2="${xDim + tick}" y2="${d.start - tick}" />
                 <line x1="${xDim - tick}" y1="${d.end + tick}" x2="${xDim + tick}" y2="${d.end - tick}" />
               </g>
-              <text x="${xDim - 10}" y="${midY}" text-anchor="middle" transform="rotate(-90 ${xDim - 10} ${midY})" fill="${col}" font-family="ui-monospace, monospace" font-size="${fs}" font-weight="${fw}">${escapeXml(d.label)}</text>`;
+              <text x="${textX}" y="${midY}" text-anchor="middle" transform="rotate(-90 ${textX} ${midY})" fill="${col}" font-family="ui-monospace, monospace" font-size="${fs}" font-weight="${fw}">${escapeXml(d.label)}</text>`;
           }
+        })
+        .join('\n');
+
+      const innerCutoutsSvg = (p.innerContours ?? [])
+        .map((ic) => {
+          const dStr = contourToSvgPath(ic);
+          const prim = ic.cutoutPrimitive;
+          const cross = prim
+            ? `<line x1="${prim.cx - 12}" y1="${prim.cy}" x2="${prim.cx + 12}" y2="${prim.cy}" stroke="#64748b" stroke-width="1" stroke-dasharray="4 3" />
+               <line x1="${prim.cx}" y1="${prim.cy - 12}" x2="${prim.cx}" y2="${prim.cy + 12}" stroke="#64748b" stroke-width="1" stroke-dasharray="4 3" />`
+            : '';
+          const lbl =
+            prim && ic.label
+              ? `<text x="${prim.cx}" y="${prim.cy + 24}" text-anchor="middle" fill="#0369a1" font-family="ui-monospace, monospace" font-size="16" font-weight="700">${escapeXml(ic.label)}</text>`
+              : '';
+          return `<path d="${dStr}" fill="#ffffff" stroke="#0f172a" stroke-width="2.4" />${cross}${lbl}`;
         })
         .join('\n');
 
@@ -219,6 +280,7 @@ export function buildExportableSvgString(
           ${bends}
           ${ribs}
           <path d="${cutD}" fill="none" stroke="${p.hasOverlap2D ? '#ea580c' : '#0f172a'}" stroke-width="2.6" stroke-linejoin="miter" />
+          ${innerCutoutsSvg}
           ${sheetGuide}
           ${wallLbls}
           <g transform="translate(${p.centerLabelPos.x}, ${p.centerLabelPos.y})">

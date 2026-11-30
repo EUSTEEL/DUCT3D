@@ -243,26 +243,119 @@ export function buildExportableDxfString(doc: FlatPatternDocument): string {
       outerLoop.forEach((p) => trackPt(p.x, p.y));
     }
 
-    // Optional interior cutouts (holes / branches in future stages), also on Layer CUT
-    const holeLoops: Point2D[][] = [];
+    // Optional interior cutouts (holes / collars) on Layer CUT:
+    // - Round: closed 2-vertex LWPOLYLINE with bulge = 1 (2 smooth 180° arcs)
+    // - Oval (Type 1): closed 4-vertex LWPOLYLINE with bulge = 1, 0, 1, 0
+    // - Rect / polygon: closed minimal LWPOLYLINE
     if (piece.innerContours && piece.innerContours.length > 0) {
       for (const ic of piece.innerContours) {
-        holeLoops.push(ic.vertices.map((v) => ({ x: v.x, y: v.y })));
+        const prim = ic.cutoutPrimitive;
+        if (prim && prim.kind === 'round') {
+          const cadC = toCad({ x: prim.cx, y: prim.cy });
+          const r = roundCoord((prim.diameterMm ?? prim.widthMm) * 0.5);
+          if (r >= 1) {
+            dxf.addLWPolyline(
+              [
+                { point: point2d(roundCoord(cadC.x - r), cadC.y), bulge: 1 },
+                { point: point2d(roundCoord(cadC.x + r), cadC.y), bulge: 1 },
+              ],
+              {
+                flags: LWPolylineFlags.Closed,
+                layerName: 'CUT',
+              }
+            );
+            trackPt(cadC.x - r, cadC.y - r);
+            trackPt(cadC.x + r, cadC.y + r);
+          }
+        } else if (prim && prim.kind === 'oval') {
+          const cadC = toCad({ x: prim.cx, y: prim.cy });
+          const r = (prim.ovalBMm ?? Math.min(prim.widthMm, prim.heightMm)) * 0.5;
+          const halfS = (prim.ovalStraightSMm ?? 0) * 0.5;
+          if (r >= 1) {
+            if (halfS <= 0.05) {
+              dxf.addLWPolyline(
+                [
+                  { point: point2d(roundCoord(cadC.x - r), cadC.y), bulge: 1 },
+                  { point: point2d(roundCoord(cadC.x + r), cadC.y), bulge: 1 },
+                ],
+                {
+                  flags: LWPolylineFlags.Closed,
+                  layerName: 'CUT',
+                }
+              );
+              trackPt(cadC.x - r, cadC.y - r);
+              trackPt(cadC.x + r, cadC.y + r);
+            } else {
+              // Convert major axis unit vector from SVG Y-down -> CAD Y-up (negate Y)
+              const rawUx = prim.majorDirX ?? 0;
+              const rawUy = -(prim.majorDirY ?? 1);
+              const uLen = Math.hypot(rawUx, rawUy) || 1;
+              const ux = rawUx / uLen;
+              const uy = rawUy / uLen;
+              // Right-handed CCW normal in CAD Y-up
+              const vx = -uy;
+              const vy = ux;
+              const v0 = point2d(
+                roundCoord(cadC.x + halfS * ux - r * vx),
+                roundCoord(cadC.y + halfS * uy - r * vy)
+              );
+              const v1 = point2d(
+                roundCoord(cadC.x + halfS * ux + r * vx),
+                roundCoord(cadC.y + halfS * uy + r * vy)
+              );
+              const v2 = point2d(
+                roundCoord(cadC.x - halfS * ux + r * vx),
+                roundCoord(cadC.y - halfS * uy + r * vy)
+              );
+              const v3 = point2d(
+                roundCoord(cadC.x - halfS * ux - r * vx),
+                roundCoord(cadC.y - halfS * uy - r * vy)
+              );
+              dxf.addLWPolyline(
+                [
+                  { point: v0, bulge: 1 },
+                  { point: v1, bulge: 0 },
+                  { point: v2, bulge: 1 },
+                  { point: v3, bulge: 0 },
+                ],
+                {
+                  flags: LWPolylineFlags.Closed,
+                  layerName: 'CUT',
+                }
+              );
+              trackPt(v0.x, v0.y);
+              trackPt(v1.x, v1.y);
+              trackPt(v2.x, v2.y);
+              trackPt(v3.x, v3.y);
+            }
+          }
+        } else {
+          const cleanHole = cleanClosedLoop(ic.vertices.map((v) => toCad({ x: v.x, y: v.y })));
+          if (cleanHole.length >= 3) {
+            dxf.addLWPolyline(
+              cleanHole.map((v) => ({ point: point2d(v.x, v.y) })),
+              {
+                flags: LWPolylineFlags.Closed,
+                layerName: 'CUT',
+              }
+            );
+            cleanHole.forEach((p) => trackPt(p.x, p.y));
+          }
+        }
       }
     } else if (piece.innerHoles) {
-      holeLoops.push(...piece.innerHoles);
-    }
-    for (const hole of holeLoops) {
-      const cleanHole = cleanClosedLoop(hole.map(toCad));
-      if (cleanHole.length >= 3) {
-        dxf.addLWPolyline(
-          cleanHole.map((v) => ({ point: point2d(v.x, v.y) })),
-          {
-            flags: LWPolylineFlags.Closed,
-            layerName: 'CUT',
-          }
-        );
-        cleanHole.forEach((p) => trackPt(p.x, p.y));
+      for (const hole of piece.innerHoles) {
+        const cleanHole = cleanClosedLoop(hole.map(toCad));
+        if (cleanHole.length >= 3) {
+          dxf.addLWPolyline(
+            cleanHole.map((v) => ({ point: point2d(v.x, v.y) })),
+            {
+              flags: LWPolylineFlags.Closed,
+              layerName: 'CUT',
+            }
+          );
+          cleanHole.forEach((p) => trackPt(p.x, p.y));
+        }
       }
     }
 
@@ -358,6 +451,91 @@ export function buildExportableDxfString(doc: FlatPatternDocument): string {
 
         trackPt(dimX, ay1);
         trackPt(midX, ay2);
+      }
+    }
+
+    // 3. Layer DIM (Hole Cutout Size & Edge Position Dimensions — clean native DXF DIMENSION entities)
+    const holeDims: Dimension2D[] = piece.dimensions.filter(
+      (d) => d.tier === 'hole' && Math.abs(d.end - d.start) >= 8
+    );
+    const holeTick = 4.0;
+    const holeTxtH = 12;
+    for (const d of holeDims) {
+      const blockName = `*D${dimBlockCounter++}`;
+      const dimBlock = dxf.document.blocks.addBlock(blockName, dxf.document.objects, false);
+      dimBlock.flags = BlockFlags.AnonymousBlock;
+      dimBlock.setLayerName('0');
+
+      if (d.axis === 'horizontal') {
+        const ax1 = roundCoord(x0 + Math.min(d.start, d.end));
+        const ax2 = roundCoord(x0 + Math.max(d.start, d.end));
+        const spanMm = roundCoord(Math.abs(ax2 - ax1));
+        const anchorY = roundCoord(y0 + (h - d.anchor));
+        const dimY = roundCoord(y0 + (h - (d.anchor + d.offset)));
+        const dirY = d.offset <= 0 ? 1 : -1;
+        const midX = roundCoord((ax1 + ax2) * 0.5);
+        const midY = roundCoord(dimY + dirY * 10);
+
+        if (Math.abs(d.offset) >= 2) {
+          dimBlock.addLine(point3d(ax1, anchorY, 0), point3d(ax1, roundCoord(dimY + dirY * 4), 0), { layerName: 'DIM' });
+          dimBlock.addLine(point3d(ax2, anchorY, 0), point3d(ax2, roundCoord(dimY + dirY * 4), 0), { layerName: 'DIM' });
+        }
+        dimBlock.addLine(point3d(ax1, dimY, 0), point3d(ax2, dimY, 0), { layerName: 'DIM' });
+        dimBlock.addLine(point3d(ax1 - holeTick, dimY - holeTick, 0), point3d(ax1 + holeTick, dimY + holeTick, 0), { layerName: 'DIM' });
+        dimBlock.addLine(point3d(ax2 - holeTick, dimY - holeTick, 0), point3d(ax2 + holeTick, dimY + holeTick, 0), { layerName: 'DIM' });
+        dimBlock.addMText(point3d(midX, midY, 0), holeTxtH, d.label.startsWith('Ø') ? d.label : fmtDimVal(spanMm), {
+          layerName: 'DIM',
+          attachmentPoint: MTextAttachmentPoint.MiddleCenter,
+          rotation: 0,
+          width: 0,
+        });
+
+        dxf.addLinearDim(point3d(ax1, anchorY, 0), point3d(ax2, anchorY, 0), {
+          layerName: 'DIM',
+          blockName,
+          definitionPoint: point3d(ax2, dimY, 0),
+          middlePoint: point3d(midX, midY, 0),
+          angle: 0,
+          styleName: 'Standard',
+          ActualMeasurement: spanMm,
+          text: d.label.startsWith('Ø') ? '%%C<>' : '',
+        });
+        trackPt(midX, midY);
+      } else {
+        const ay1 = roundCoord(y0 + (h - Math.max(d.start, d.end)));
+        const ay2 = roundCoord(y0 + (h - Math.min(d.start, d.end)));
+        const spanMm = roundCoord(Math.abs(ay2 - ay1));
+        const anchorX = roundCoord(x0 + d.anchor);
+        const dimX = roundCoord(x0 + d.anchor + d.offset);
+        const dirX = d.offset >= 0 ? 1 : -1;
+        const midX = roundCoord(dimX + dirX * 10);
+        const midY = roundCoord((ay1 + ay2) * 0.5);
+
+        if (Math.abs(d.offset) >= 2) {
+          dimBlock.addLine(point3d(anchorX, ay1, 0), point3d(roundCoord(dimX + dirX * 4), ay1, 0), { layerName: 'DIM' });
+          dimBlock.addLine(point3d(anchorX, ay2, 0), point3d(roundCoord(dimX + dirX * 4), ay2, 0), { layerName: 'DIM' });
+        }
+        dimBlock.addLine(point3d(dimX, ay1, 0), point3d(dimX, ay2, 0), { layerName: 'DIM' });
+        dimBlock.addLine(point3d(dimX - holeTick, ay1 - holeTick, 0), point3d(dimX + holeTick, ay1 + holeTick, 0), { layerName: 'DIM' });
+        dimBlock.addLine(point3d(dimX - holeTick, ay2 - holeTick, 0), point3d(dimX + holeTick, ay2 + holeTick, 0), { layerName: 'DIM' });
+        dimBlock.addMText(point3d(midX, midY, 0), holeTxtH, fmtDimVal(spanMm), {
+          layerName: 'DIM',
+          attachmentPoint: MTextAttachmentPoint.MiddleCenter,
+          rotation: 90,
+          width: 0,
+        });
+
+        dxf.addLinearDim(point3d(anchorX, ay1, 0), point3d(anchorX, ay2, 0), {
+          layerName: 'DIM',
+          blockName,
+          definitionPoint: point3d(dimX, ay2, 0),
+          middlePoint: point3d(midX, midY, 0),
+          angle: 90,
+          styleName: 'Standard',
+          ActualMeasurement: spanMm,
+          text: '',
+        });
+        trackPt(midX, midY);
       }
     }
   }

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, PanelLeftOpen, Sliders, Undo2, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, Move, PanelLeftOpen, Sliders, Undo2, X } from 'lucide-react';
 import {
   buildFreeMergePresetEdges,
+  FACE_SHORT_LABELS,
   FOLD_EDGE_DEFS,
   getDefaultEdgeStatesForSplitMode,
   validateSetEdgeToBend,
@@ -27,6 +28,7 @@ import type {
   DuctConfig,
   EdgeJoinMode,
   EndConnectionConfig,
+  FaceId,
   FoldEdgeId,
   FreeMergeNotice,
   SeamType,
@@ -43,6 +45,16 @@ import { SelectionContextUI } from './core/ui/SelectionContextUI';
 import { TopToolbar } from './core/ui/TopToolbar';
 import { ViewportOverlays } from './core/ui/ViewportOverlays';
 import { WorkshopSettingsModal } from './core/ui/WorkshopSettingsModal';
+import {
+  computeDraggedFeaturePatch,
+  createDefaultFaceFeature,
+  FaceFeatureInspector,
+  FEATURE_DRAG_SNAP_STEPS,
+  resolveFaceFeature,
+  type CreationHoleKind,
+  type FaceFeatureItem,
+  type FeatureDragSnapStep,
+} from './addons/face-features';
 import {
   BlankAnalysisTab,
   buildStraightDuctFlatPattern,
@@ -66,6 +78,7 @@ export function App() {
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [freeMergeNotice, setFreeMergeNotice] = useState<FreeMergeNotice | null>(null);
+  const [dragSnapStep, setDragSnapStep] = useState<FeatureDragSnapStep>(10);
   const [focusPartRequest, setFocusPartRequest] = useState<{ partCode: string; seq: number } | null>(
     null
   );
@@ -73,6 +86,19 @@ export function App() {
     preset: 'iso',
     seq: 0,
   });
+
+  const configRef = useRef<DuctConfig>(config);
+  useEffect(() => {
+    configRef.current = config;
+  }, [config]);
+
+  const drag2DRef = useRef<{
+    featureId: string;
+    startItem: FaceFeatureItem;
+    startCenterX: number;
+    startCenterZ: number;
+    lastKey: string;
+  } | null>(null);
 
   const activeProduct = useMemo(() => getProductById(activeProductId), [activeProductId]);
 
@@ -521,6 +547,99 @@ export function App() {
     setInspectorOpen(false);
   }, []);
 
+  // Phase 8A: Face Features (Cutout Holes & Detached Straight Collars) CRUD & 2D drag handlers
+  const handleAddFaceFeature = useCallback(
+    (face: FaceId, kind: CreationHoleKind = 'round') => {
+      const cur = configRef.current;
+      const created = createDefaultFaceFeature(face, cur.W, cur.H, cur.L, kind, cur);
+      setConfig((prev) => ({
+        ...prev,
+        faceFeatures: [...(prev.faceFeatures ?? []), created],
+      }));
+      setContextMenu(null);
+      setSelection({ kind: 'feature', featureId: created.id });
+      setInspectorOpen(true);
+    },
+    []
+  );
+
+  const handleUpdateFaceFeature = useCallback(
+    (featureId: string, patch: Partial<FaceFeatureItem>) => {
+      setConfig((prev) => ({
+        ...prev,
+        faceFeatures: (prev.faceFeatures ?? []).map((f) =>
+          f.id === featureId ? { ...f, ...patch } : f
+        ),
+      }));
+    },
+    []
+  );
+
+  const handleDragFeature2D = useCallback(
+    (
+      featureId: string,
+      deltaLocalXMm: number,
+      deltaLocalZMm: number,
+      phase: 'start' | 'move' | 'end'
+    ): string | null => {
+      if (phase === 'end') {
+        drag2DRef.current = null;
+        return null;
+      }
+      const curCfg = configRef.current;
+      if (phase === 'start') {
+        const startItem = curCfg.faceFeatures?.find((f) => f.id === featureId);
+        if (!startItem) {
+          drag2DRef.current = null;
+          return null;
+        }
+        const startRes = resolveFaceFeature(startItem, curCfg);
+        drag2DRef.current = {
+          featureId,
+          startItem,
+          startCenterX: startRes.centerX,
+          startCenterZ: startRes.centerZ,
+          lastKey: '',
+        };
+        return null;
+      }
+
+      const snap = drag2DRef.current;
+      if (!snap || snap.featureId !== featureId) return null;
+      const liveItem =
+        curCfg.faceFeatures?.find((f) => f.id === featureId) ?? snap.startItem;
+      const dragRes = computeDraggedFeaturePatch(
+        liveItem,
+        curCfg,
+        snap.startCenterX + deltaLocalXMm,
+        snap.startCenterZ + deltaLocalZMm,
+        dragSnapStep
+      );
+      const key = `${dragRes.margin1A}:${dragRes.margin2A}`;
+      if (dragRes.changed && key !== snap.lastKey) {
+        snap.lastKey = key;
+        handleUpdateFaceFeature(featureId, dragRes.patch);
+      }
+      return dragRes.tooltipText;
+    },
+    [dragSnapStep, handleUpdateFaceFeature]
+  );
+
+  const handleDeleteFaceFeature = useCallback((featureId: string) => {
+    setConfig((prev) => ({
+      ...prev,
+      faceFeatures: (prev.faceFeatures ?? []).filter((f) => f.id !== featureId),
+    }));
+    setSelection((prev) => {
+      if (prev?.kind === 'feature' && prev.featureId === featureId) {
+        setInspectorOpen(false);
+        return null;
+      }
+      return prev;
+    });
+    setContextMenu(null);
+  }, []);
+
   const effectiveViewportMode: ViewportMode =
     !activeProduct.capabilities.flatPatternSupported && viewportMode !== '3d' ? '3d' : viewportMode;
   const show3D = effectiveViewportMode === '3d' || effectiveViewportMode === 'split';
@@ -536,7 +655,22 @@ export function App() {
         ? { prefix: 'Đang chọn:', code: END_LABELS[selection.endKey] }
         : selection.kind === 'seam'
           ? { prefix: 'Đang chọn mí:', code: CORNER_SHORT_LABELS[selection.cornerId] }
-          : { prefix: 'Đang chọn cạnh:', code: FOLD_EDGE_DEFS[selection.edgeId].shortLabel }
+          : selection.kind === 'edge'
+            ? { prefix: 'Đang chọn cạnh:', code: FOLD_EDGE_DEFS[selection.edgeId].shortLabel }
+            : (() => {
+                const feat = config.faceFeatures?.find((f) => f.id === selection.featureId);
+                if (!feat) return { prefix: 'Đang chọn:', code: 'Lỗ trổ' };
+                const shape =
+                  feat.holeType === 'round'
+                    ? `Tròn Ø${Math.round(feat.diameterMm)}`
+                    : feat.holeType === 'oval'
+                      ? `Elip D${Math.round(feat.diameterMm)}`
+                      : `Vuông ${Math.round(feat.rectWidthMm)}×${Math.round(feat.rectLengthMm)}`;
+                return {
+                  prefix: 'Đang chọn lỗ:',
+                  code: `${shape} (${FACE_SHORT_LABELS[feat.face]})`,
+                };
+              })()
     : null;
 
   return (
@@ -566,6 +700,8 @@ export function App() {
               onSetEdgeMode={handleSetEdgeMode}
               onApplyFreeMergePreset={handleApplyFreeMergePreset}
               onSwapSeams={handleSwapSeams}
+              onAddFaceFeature={handleAddFaceFeature}
+              onDeleteFaceFeature={handleDeleteFaceFeature}
             />
           }
           lsxContent={
@@ -671,6 +807,8 @@ export function App() {
                 config={config}
                 ribPitchMm={workshopSettings.ribPitchMm}
                 selection={selection}
+                dragSnapStep={dragSnapStep}
+                onUpdateFaceFeature={handleUpdateFaceFeature}
                 onSelectTarget={handleSelectTarget}
                 onOpenInspector={handleOpenInspector}
               />
@@ -681,6 +819,8 @@ export function App() {
                 sidebarOpen={sidebarOpen}
                 selection={selection}
                 inspectorOpen={inspectorOpen}
+                dragSnapStep={dragSnapStep}
+                onChangeDragSnapStep={setDragSnapStep}
                 onClearSelection={() => handleSelectTarget(null)}
                 onOpenInspector={handleOpenInspector}
                 onExpandSidebar={() => setSidebarOpen(true)}
@@ -700,6 +840,7 @@ export function App() {
                 onSelectTarget={handleSelectTarget}
                 onOpenInspector={handleOpenInspector}
                 onOpenContextMenu={handleOpenContextMenu}
+                onDragFeature2D={handleDragFeature2D}
                 focusPartRequest={focusPartRequest}
                 dxfSupported={activeProduct.capabilities.dxfSupported}
                 compact={isSplit}
@@ -747,6 +888,34 @@ export function App() {
                           </button>
                         </div>
                       )}
+                      {selection?.kind === 'feature' && (
+                        <div
+                          id="pill-drag-snap-bar"
+                          className="inline-flex items-center gap-0.5 rounded-lg border border-[#2a3b55] bg-[#0e1522]/92 px-1.5 py-1 text-[10.5px] text-slate-300 shadow-lg backdrop-blur-md"
+                          title="Giữ chuột trái kéo trực tiếp lỗ đang chọn trên mặt trải 2D"
+                        >
+                          <Move className="mr-0.5 h-3 w-3 text-sky-400" />
+                          <span className="mr-1 hidden sm:inline">Bước kéo:</span>
+                          {FEATURE_DRAG_SNAP_STEPS.map((st) => {
+                            const active = dragSnapStep === st;
+                            return (
+                              <button
+                                key={st}
+                                id={`btn-pill-snap-${st}`}
+                                type="button"
+                                onClick={() => setDragSnapStep(st)}
+                                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                                  active
+                                    ? 'bg-sky-500/30 text-sky-100'
+                                    : 'text-slate-400 hover:bg-[#1a2538] hover:text-slate-100'
+                                }`}
+                              >
+                                {st === 0 ? 'Tự do' : st}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </>
                   ) : null
                 }
@@ -776,6 +945,24 @@ export function App() {
         onSetEdgeMode={handleSetEdgeMode}
         onSwapEdgeMerge={handleSwapEdgeMerge}
         onPatchConfig={handlePatchConfig}
+        onAddFaceFeature={handleAddFaceFeature}
+        onDeleteFaceFeature={handleDeleteFaceFeature}
+        renderFeatureInspector={(featureId) => {
+          const feat = config.faceFeatures?.find((f) => f.id === featureId);
+          if (!feat) {
+            return <p className="text-slate-400">Lỗ trổ này không còn tồn tại.</p>;
+          }
+          return (
+            <FaceFeatureInspector
+              feature={feat}
+              config={config}
+              dragSnapStep={dragSnapStep}
+              onChangeDragSnapStep={setDragSnapStep}
+              onUpdateFeature={handleUpdateFaceFeature}
+              onDeleteFeature={handleDeleteFaceFeature}
+            />
+          );
+        }}
       />
 
       {/* Workshop / Machine Settings Popup Modal */}

@@ -1,12 +1,22 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
+import {
+  computeDraggedFeaturePatch,
+  resolveFaceFeature,
+  type FaceFeatureItem,
+  type FeatureDragSnapStep,
+} from '../../addons/face-features';
 import { MM_TO_M } from '../../core/constants';
 import type { AccessoryKind, BuiltFaceLabel } from '../../core/flanges/endConnectionBuilder';
 import { createFaceLabelTexture } from '../../core/materials/faceLabelTexture';
 import { createDuctMaterialSet, type DuctMaterialSet } from '../../core/materials/galvanizedMaterial';
-import { useSceneContextMenu } from '../../core/scene/sceneContext';
-import type { DuctConfig, FoldEdgeId, SelectionTarget } from '../../core/types/duct';
+import {
+  useSceneContextMenu,
+  useSceneDragTooltip,
+  useSceneOrbitLock,
+} from '../../core/scene/sceneContext';
+import type { DuctConfig, FaceId, FoldEdgeId, SelectionTarget } from '../../core/types/duct';
 import {
   buildUnfoldableDuctRig,
   disposeUnfoldableDuctRig,
@@ -43,6 +53,7 @@ function applyRigTransforms(
   wallHingeMap: Map<string, { group: THREE.Group; node: WallRigNode; pieceId: string }>,
   detailHingeMap: Map<string, { group: THREE.Group; node: HingeSegmentNode; pieceId: string }>,
   accessoryMap: Map<string, THREE.Group>,
+  collarMap: Map<string, THREE.Group>,
   weldGroup: THREE.Group | null
 ): void {
   const poseByPiece = new Map<string, ReturnType<typeof evaluatePieceRuntimePose>>();
@@ -113,6 +124,51 @@ function applyRigTransforms(
     );
   }
 
+  // 60fps detached Straight Collars: sync with host piece explode, slide outward along face normal & fade 1 -> 0.28 during 0->30% unfold
+  for (const collar of rig.collars) {
+    const grp = collarMap.get(collar.id);
+    if (!grp) continue;
+    let hostDxM = 0;
+    let hostDyM = 0;
+    let hostDzM = 0;
+    const keepWithHost = 1 - detRetract;
+
+    const ownerPieceId = rig.faceToPieceId[collar.face];
+    if (ownerPieceId) {
+      const ownerPiece = rig.pieces.find((p) => p.id === ownerPieceId);
+      const pose = poseByPiece.get(ownerPieceId);
+      if (ownerPiece && pose) {
+        hostDxM = (pose.positionM[0] - ownerPiece.foldedCenterMm[0] * MM_TO_M) * keepWithHost;
+        hostDyM = (pose.positionM[1] - ownerPiece.foldedCenterMm[1] * MM_TO_M) * keepWithHost;
+        hostDzM = (pose.positionM[2] - ownerPiece.foldedCenterMm[2] * MM_TO_M) * keepWithHost;
+      }
+    } else if (collar.face === 'cap_c1' || collar.face === 'cap_c2') {
+      const endKey = collar.face === 'cap_c1' ? 'c1' : 'c2';
+      const capAcc = rig.accessories.find((a) => a.kind === 'end_cap' && a.endKey === endKey);
+      if (capAcc?.kinematics) {
+        const k = capAcc.kinematics;
+        const capAx =
+          ((1 - seamLock) * k.unseamedAxialMm + explodeRatio * k.explodeAxialMm) * keepWithHost;
+        hostDzM = k.endSign * capAx * MM_TO_M;
+      }
+    }
+
+    const slideMm =
+      explodeRatio * collar.explodeOutwardMm * keepWithHost +
+      detRetract * collar.unfoldOutwardMm;
+    grp.position.set(
+      collar.basePositionM[0] + hostDxM + collar.outwardNormalWorld[0] * slideMm * MM_TO_M,
+      collar.basePositionM[1] + hostDyM + collar.outwardNormalWorld[1] * slideMm * MM_TO_M,
+      collar.basePositionM[2] + hostDzM + collar.outwardNormalWorld[2] * slideMm * MM_TO_M
+    );
+    grp.quaternion.set(
+      collar.baseQuaternion[0],
+      collar.baseQuaternion[1],
+      collar.baseQuaternion[2],
+      collar.baseQuaternion[3]
+    );
+  }
+
   const accMats: THREE.MeshStandardMaterial[] = [
     materialSet.bracketRealistic,
     materialSet.bracketTechnical,
@@ -144,6 +200,8 @@ interface DuctAssemblyProps {
   config: DuctConfig;
   ribPitchMm: number;
   selection: SelectionTarget;
+  dragSnapStep?: FeatureDragSnapStep;
+  onUpdateFaceFeature?: (featureId: string, patch: Partial<FaceFeatureItem>) => void;
   onSelectTarget: (target: SelectionTarget) => void;
   onOpenInspector: (target: NonNullable<SelectionTarget>) => void;
   onContextMenuTarget?: (e: ThreeEvent<PointerEvent>, target: NonNullable<SelectionTarget>) => void;
@@ -151,6 +209,7 @@ interface DuctAssemblyProps {
 
 interface InnerFaceDecalProps {
   label: BuiltFaceLabel;
+  face?: FaceId;
   selected: boolean;
   opacity?: number;
   onClickTarget: (e: ThreeEvent<MouseEvent>, target: NonNullable<SelectionTarget>) => void;
@@ -160,6 +219,7 @@ interface InnerFaceDecalProps {
 
 function InnerFaceDecal({
   label,
+  face,
   selected,
   opacity = 1,
   onClickTarget,
@@ -177,7 +237,11 @@ function InnerFaceDecal({
     };
   }, [texture]);
 
-  const target: NonNullable<SelectionTarget> = { kind: 'piece', partCode: label.partCode };
+  const target: NonNullable<SelectionTarget> = {
+    kind: 'piece',
+    partCode: label.partCode,
+    ...(face ? { face } : {}),
+  };
 
   return (
     <mesh
@@ -304,6 +368,8 @@ interface WallBranchProps {
   onClickTarget: (e: ThreeEvent<MouseEvent>, target: NonNullable<SelectionTarget>) => void;
   onDoubleClickTarget: (e: ThreeEvent<MouseEvent>, target: NonNullable<SelectionTarget>) => void;
   onContextTarget: (e: ThreeEvent<PointerEvent>, target: NonNullable<SelectionTarget>) => void;
+  onFeaturePointerDown: (e: ThreeEvent<PointerEvent>, featureId: string) => void;
+  onFeatureHover: (featureId: string | null) => void;
 }
 
 function WallBranch({
@@ -321,8 +387,14 @@ function WallBranch({
   onClickTarget,
   onDoubleClickTarget,
   onContextTarget,
+  onFeaturePointerDown,
+  onFeatureHover,
 }: WallBranchProps) {
-  const pieceTarget: NonNullable<SelectionTarget> = { kind: 'piece', partCode };
+  const pieceTarget: NonNullable<SelectionTarget> = {
+    kind: 'piece',
+    partCode,
+    face: node.face,
+  };
   const wallMaterials = isSelected ? pieceSelectedMaterials : activeMaterials;
 
   const wallBody = (
@@ -341,12 +413,61 @@ function WallBranch({
       {showFaceLabels && (
         <InnerFaceDecal
           label={node.faceLabel}
+          face={node.face}
           selected={isSelected}
           onClickTarget={onClickTarget}
           onDoubleClickTarget={onDoubleClickTarget}
           onContextTarget={onContextTarget}
         />
       )}
+
+      {/* Interactive hit & selection-rim meshes for holes punched directly into this face (Phase 8A) */}
+      {node.holeInteractives.map((hi) => {
+        const featTarget: NonNullable<SelectionTarget> = {
+          kind: 'feature',
+          featureId: hi.featureId,
+        };
+        const isFeatSel =
+          selection?.kind === 'feature' && selection.featureId === hi.featureId;
+        return (
+          <group key={`hole-${hi.featureId}`} name={`hole-${hi.featureId}`}>
+            <mesh
+              geometry={hi.hitGeometry}
+              onPointerDown={(e) => onFeaturePointerDown(e, hi.featureId)}
+              onPointerOver={(e) => {
+                if (isFeatSel) {
+                  e.stopPropagation();
+                  onFeatureHover(hi.featureId);
+                }
+              }}
+              onPointerOut={() => {
+                if (isFeatSel) onFeatureHover(null);
+              }}
+              onClick={(e) => onClickTarget(e, featTarget)}
+              onDoubleClick={(e) => onDoubleClickTarget(e, featTarget)}
+              onPointerUp={(e) => onContextTarget(e, featTarget)}
+            >
+              <meshBasicMaterial
+                transparent
+                opacity={0}
+                depthWrite={false}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+            {isFeatSel && (
+              <mesh geometry={hi.highlightRimGeometry} renderOrder={5}>
+                <meshBasicMaterial
+                  color="#38bdf8"
+                  transparent
+                  opacity={0.9}
+                  side={THREE.DoubleSide}
+                  depthWrite={false}
+                />
+              </mesh>
+            )}
+          </group>
+        );
+      })}
 
       {/* Integral seams & end flanges hinged directly onto this face */}
       {node.flangeHinges.map((hinge) => (
@@ -385,6 +506,8 @@ function WallBranch({
           onClickTarget={onClickTarget}
           onDoubleClickTarget={onDoubleClickTarget}
           onContextTarget={onContextTarget}
+          onFeaturePointerDown={onFeaturePointerDown}
+          onFeatureHover={onFeatureHover}
         />
       ))}
     </>
@@ -489,11 +612,16 @@ export function DuctAssembly({
   config,
   ribPitchMm,
   selection,
+  dragSnapStep = 10,
+  onUpdateFaceFeature,
   onSelectTarget,
   onOpenInspector,
   onContextMenuTarget: onContextMenuTargetProp,
 }: DuctAssemblyProps) {
   const sceneContextMenu = useSceneContextMenu();
+  const setOrbitLocked = useSceneOrbitLock();
+  const setDragTooltip = useSceneDragTooltip();
+  const { camera, gl } = useThree();
   const onContextMenuTarget = onContextMenuTargetProp ?? sceneContextMenu;
   const [hoveredEdgeId, setHoveredEdgeId] = useState<FoldEdgeId | null>(null);
   const materialSet = useMemo(() => createDuctMaterialSet(), []);
@@ -520,6 +648,7 @@ export function DuctAssembly({
     c2,
     stiffenerRibs,
     showFaceLabels,
+    faceFeatures,
   } = config;
 
   // Build static hierarchical pivot rig ONCE per structural config change —
@@ -547,6 +676,7 @@ export function DuctAssembly({
       stiffenerRibs,
       showFaceLabels,
       materialMode: 'realistic',
+      faceFeatures,
     };
     return buildUnfoldableDuctRig(geomConfig, ribPitchMm);
   }, [
@@ -565,6 +695,7 @@ export function DuctAssembly({
     c2,
     stiffenerRibs,
     showFaceLabels,
+    faceFeatures,
     ribPitchMm,
   ]);
 
@@ -581,8 +712,13 @@ export function DuctAssembly({
       ? materialSet.inoxMaterials
       : materialSet.galvanizedMaterials;
 
-  // Dedicated cloned materials for detached End Cap accessory so 0->30% opacity fade NEVER affects body pieces
+  // Dedicated cloned materials for detached End Cap & Straight Collars so 0->30% opacity fade NEVER affects body pieces
   const endCapMaterials = useMemo(
+    () => activeMaterials.map((m) => m.clone()),
+    [activeMaterials]
+  );
+
+  const collarMaterials = useMemo(
     () => activeMaterials.map((m) => m.clone()),
     [activeMaterials]
   );
@@ -610,6 +746,14 @@ export function DuctAssembly({
         cloneMaterialWithSelectionGlow(m, '#38bdf8', isTech ? 0.22 : 0.22)
       ),
     [endCapMaterials, isTech]
+  );
+
+  const collarSelectedMaterials = useMemo(
+    () =>
+      collarMaterials.map((m) =>
+        cloneMaterialWithSelectionGlow(m, '#38bdf8', isTech ? 0.26 : 0.28)
+      ),
+    [collarMaterials, isTech]
   );
 
   const weldBeadMat = isTech
@@ -652,11 +796,13 @@ export function DuctAssembly({
   const extraFadeMaterials = useMemo(
     () => [
       ...endCapSelectedMaterials,
+      ...collarMaterials,
+      ...collarSelectedMaterials,
       selectedAccessoryMats.bracket,
       selectedAccessoryMats.structural_flange,
       selectedAccessoryMats.lcct_frame,
     ],
-    [endCapSelectedMaterials, selectedAccessoryMats]
+    [endCapSelectedMaterials, collarMaterials, collarSelectedMaterials, selectedAccessoryMats]
   );
 
   useEffect(() => {
@@ -664,6 +810,12 @@ export function DuctAssembly({
       endCapMaterials.forEach((m) => m.dispose());
     };
   }, [endCapMaterials]);
+
+  useEffect(() => {
+    return () => {
+      collarMaterials.forEach((m) => m.dispose());
+    };
+  }, [collarMaterials]);
 
   useEffect(() => {
     return () => {
@@ -682,6 +834,12 @@ export function DuctAssembly({
       endCapSelectedMaterials.forEach((m) => m.dispose());
     };
   }, [endCapSelectedMaterials]);
+
+  useEffect(() => {
+    return () => {
+      collarSelectedMaterials.forEach((m) => m.dispose());
+    };
+  }, [collarSelectedMaterials]);
 
   useEffect(() => {
     return () => {
@@ -770,6 +928,7 @@ export function DuctAssembly({
     Map<string, { group: THREE.Group; node: HingeSegmentNode; pieceId: string }>
   >(new Map());
   const accessoryRefs = useRef<Map<string, THREE.Group>>(new Map());
+  const collarRefs = useRef<Map<string, THREE.Group>>(new Map());
   const weldGroupRef = useRef<THREE.Group | null>(null);
 
   const targetSeamLock = config.seamState === 'seamed' ? 1 : 0;
@@ -828,6 +987,7 @@ export function DuctAssembly({
       wallHingeRefs.current,
       detailHingeRefs.current,
       accessoryRefs.current,
+      collarRefs.current,
       weldGroupRef.current
     );
     const detRetract = evaluateAccessoryRetractFactor(st.unfoldRatio);
@@ -867,6 +1027,7 @@ export function DuctAssembly({
         wallHingeRefs.current,
         detailHingeRefs.current,
         accessoryRefs.current,
+        collarRefs.current,
         weldGroupRef.current
       );
       const detRetract = evaluateAccessoryRetractFactor(st.unfoldRatio);
@@ -874,11 +1035,195 @@ export function DuctAssembly({
     }
   });
 
+  // Sync live refs cleanly inside effects for window pointer listeners during 3D drag
+  const configRef = useRef(config);
+  const rigRef = useRef(rig);
+  const selectionRef = useRef(selection);
+  const dragSnapStepRef = useRef<FeatureDragSnapStep>(dragSnapStep);
+  const onUpdateFeatureRef = useRef(onUpdateFaceFeature);
+  const suppressNextClickRef = useRef(false);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+  const [dragCursor, setDragCursor] = useState<'grab' | 'grabbing' | ''>('');
+
+  useEffect(() => {
+    const canvasEl = gl.domElement;
+    if (dragCursor) {
+      canvasEl.style.setProperty('cursor', dragCursor);
+    } else {
+      canvasEl.style.removeProperty('cursor');
+    }
+    return () => {
+      canvasEl.style.removeProperty('cursor');
+    };
+  }, [gl, dragCursor]);
+
+  useEffect(() => {
+    configRef.current = config;
+    rigRef.current = rig;
+    selectionRef.current = selection;
+    dragSnapStepRef.current = dragSnapStep;
+    onUpdateFeatureRef.current = onUpdateFaceFeature;
+  }, [config, rig, selection, dragSnapStep, onUpdateFaceFeature]);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
+    };
+  }, []);
+
+  const handleFeatureHover = useCallback((featureId: string | null) => {
+    if (activeDragCleanupRef.current) return;
+    const cfg = configRef.current;
+    const sel = selectionRef.current;
+    const canDrag =
+      featureId !== null &&
+      sel?.kind === 'feature' &&
+      sel.featureId === featureId &&
+      cfg.unfoldProgress < 2 &&
+      cfg.explode < 2 &&
+      Boolean(onUpdateFeatureRef.current);
+    setDragCursor(canDrag ? 'grab' : '');
+  }, []);
+
+  const handleSelectedFeaturePointerDown = useCallback(
+    (e: ThreeEvent<PointerEvent>, featureId: string) => {
+      if (e.nativeEvent.button !== 0) return;
+      const sel = selectionRef.current;
+      if (sel?.kind !== 'feature' || sel.featureId !== featureId) return;
+      const cfg = configRef.current;
+      if (cfg.unfoldProgress >= 2 || cfg.explode >= 2) return;
+      if (!onUpdateFeatureRef.current) return;
+      const startItem = cfg.faceFeatures?.find((f) => f.id === featureId);
+      if (!startItem) return;
+
+      const axes = rigRef.current.faceWorldAxes[startItem.face];
+      if (!axes) return;
+
+      // Synchronously stop propagation & lock OrbitControls BEFORE camera controls start rotating
+      e.stopPropagation();
+      activeDragCleanupRef.current?.();
+      setOrbitLocked(true);
+
+      const startRes = resolveFaceFeature(startItem, cfg);
+      const ex = new THREE.Vector3(axes.ex[0], axes.ex[1], axes.ex[2]);
+      const ey = new THREE.Vector3(axes.ey[0], axes.ey[1], axes.ey[2]);
+      const ez = new THREE.Vector3(axes.ez[0], axes.ez[1], axes.ez[2]);
+      const startHitWorld = e.point.clone();
+      const dragPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(ey, startHitWorld);
+
+      const startClientX = e.nativeEvent.clientX;
+      const startClientY = e.nativeEvent.clientY;
+      let didMove = false;
+      let lastKey = '';
+      let rafId: number | null = null;
+      let pendingPatch: Partial<FaceFeatureItem> | null = null;
+
+      const raycaster = new THREE.Raycaster();
+      const ndc = new THREE.Vector2();
+      const hitPt = new THREE.Vector3();
+      const deltaW = new THREE.Vector3();
+
+      const flushPending = () => {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (pendingPatch) {
+          const patchToApply = pendingPatch;
+          pendingPatch = null;
+          onUpdateFeatureRef.current?.(featureId, patchToApply);
+        }
+      };
+
+      const onWindowMove = (ev: PointerEvent) => {
+        if (!didMove) {
+          if (Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY) < 3) return;
+          didMove = true;
+          setDragCursor('grabbing');
+        }
+        const rect = gl.domElement.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        ndc.set(
+          ((ev.clientX - rect.left) / rect.width) * 2 - 1,
+          -((ev.clientY - rect.top) / rect.height) * 2 + 1
+        );
+        raycaster.setFromCamera(ndc, camera);
+        if (!raycaster.ray.intersectPlane(dragPlane, hitPt)) return;
+
+        deltaW.subVectors(hitPt, startHitWorld);
+        const dLocalX = deltaW.dot(ex) / MM_TO_M;
+        const dLocalZ = deltaW.dot(ez) / MM_TO_M;
+        const step = dragSnapStepRef.current;
+        const currentItem =
+          configRef.current.faceFeatures?.find((f) => f.id === featureId) ?? startItem;
+        const dragRes = computeDraggedFeaturePatch(
+          currentItem,
+          configRef.current,
+          startRes.centerX + dLocalX,
+          startRes.centerZ + dLocalZ,
+          step
+        );
+
+        setDragTooltip({ x: ev.clientX, y: ev.clientY, text: dragRes.tooltipText });
+
+        const key = `${dragRes.margin1A}:${dragRes.margin2A}`;
+        if (dragRes.changed && key !== lastKey) {
+          lastKey = key;
+          if (step === 0) {
+            pendingPatch = dragRes.patch;
+            if (rafId === null) {
+              rafId = requestAnimationFrame(() => {
+                rafId = null;
+                if (pendingPatch) {
+                  const p = pendingPatch;
+                  pendingPatch = null;
+                  onUpdateFeatureRef.current?.(featureId, p);
+                }
+              });
+            }
+          } else {
+            onUpdateFeatureRef.current?.(featureId, dragRes.patch);
+          }
+        }
+      };
+
+      const cleanup = () => {
+        flushPending();
+        window.removeEventListener('pointermove', onWindowMove);
+        window.removeEventListener('pointerup', onWindowUp);
+        window.removeEventListener('pointercancel', onWindowUp);
+        activeDragCleanupRef.current = null;
+        setDragCursor('');
+        setOrbitLocked(false);
+        setDragTooltip(null);
+      };
+
+      const onWindowUp = () => {
+        const moved = didMove;
+        cleanup();
+        if (moved) {
+          suppressNextClickRef.current = true;
+          window.setTimeout(() => {
+            suppressNextClickRef.current = false;
+          }, 60);
+        }
+      };
+
+      activeDragCleanupRef.current = cleanup;
+      window.addEventListener('pointermove', onWindowMove);
+      window.addEventListener('pointerup', onWindowUp);
+      window.addEventListener('pointercancel', onWindowUp);
+    },
+    [camera, gl, setDragTooltip, setOrbitLocked]
+  );
+
   // Single-click ONLY selects & highlights (does NOT open Floating Inspector, does NOT toggle off so dblclick works smoothly)
   const handleClickTarget = (
     e: ThreeEvent<MouseEvent>,
     target: NonNullable<SelectionTarget>
   ) => {
+    if (suppressNextClickRef.current) return;
     if (e.delta > 4) return;
     e.stopPropagation();
     onSelectTarget(target);
@@ -889,6 +1234,7 @@ export function DuctAssembly({
     e: ThreeEvent<MouseEvent>,
     target: NonNullable<SelectionTarget>
   ) => {
+    if (suppressNextClickRef.current) return;
     if (e.delta > 4) return;
     e.stopPropagation();
     onOpenInspector(target);
@@ -943,6 +1289,8 @@ export function DuctAssembly({
               onClickTarget={handleClickTarget}
               onDoubleClickTarget={handleDoubleClickTarget}
               onContextTarget={onContextMenuTarget}
+              onFeaturePointerDown={handleSelectedFeaturePointerDown}
+              onFeatureHover={handleFeatureHover}
             />
           </group>
         );
@@ -996,11 +1344,21 @@ export function DuctAssembly({
           acc.endKey && selection?.kind === 'end' && selection.endKey === acc.endKey
         );
         const isAccHighlighted = isPieceSelected || isEndSelected;
+        const capFace: FaceId | undefined =
+          acc.kind === 'end_cap' && acc.endKey
+            ? acc.endKey === 'c1'
+              ? 'cap_c1'
+              : 'cap_c2'
+            : undefined;
         const accTarget: NonNullable<SelectionTarget> | null = acc.partCode
-          ? { kind: 'piece', partCode: acc.partCode }
+          ? { kind: 'piece', partCode: acc.partCode, ...(capFace ? { face: capFace } : {}) }
           : acc.endKey
             ? { kind: 'end', endKey: acc.endKey }
             : null;
+        const detachedHoleGroup =
+          acc.kind === 'end_cap'
+            ? rig.detachedCapHoleInteractives.find((g) => g.accId === acc.id)
+            : undefined;
 
         return (
           <group
@@ -1029,6 +1387,7 @@ export function DuctAssembly({
                 <InnerFaceDecal
                   key={lbl.id}
                   label={lbl}
+                  face={capFace}
                   selected={isPieceSelected}
                   opacity={detFadeOpacity}
                   onClickTarget={handleClickTarget}
@@ -1036,6 +1395,130 @@ export function DuctAssembly({
                   onContextTarget={onContextMenuTarget}
                 />
               ))}
+            {detachedHoleGroup && (
+              <group
+                position={detachedHoleGroup.originM}
+                quaternion={detachedHoleGroup.quaternion}
+              >
+                {detachedHoleGroup.interactives.map((hi) => {
+                  const featTarget: NonNullable<SelectionTarget> = {
+                    kind: 'feature',
+                    featureId: hi.featureId,
+                  };
+                  const isFeatSel =
+                    selection?.kind === 'feature' && selection.featureId === hi.featureId;
+                  return (
+                    <group key={`detached-hole-${hi.featureId}`} name={`hole-${hi.featureId}`}>
+                      <mesh
+                        geometry={hi.hitGeometry}
+                        onPointerDown={(e) => handleSelectedFeaturePointerDown(e, hi.featureId)}
+                        onPointerOver={(e) => {
+                          if (isFeatSel) {
+                            e.stopPropagation();
+                            handleFeatureHover(hi.featureId);
+                          }
+                        }}
+                        onPointerOut={() => {
+                          if (isFeatSel) handleFeatureHover(null);
+                        }}
+                        onClick={(e) => handleClickTarget(e, featTarget)}
+                        onDoubleClick={(e) => handleDoubleClickTarget(e, featTarget)}
+                        onPointerUp={(e) => onContextMenuTarget(e, featTarget)}
+                      >
+                        <meshBasicMaterial
+                          transparent
+                          opacity={0}
+                          depthWrite={false}
+                          side={THREE.DoubleSide}
+                        />
+                      </mesh>
+                      {isFeatSel && (
+                        <mesh geometry={hi.highlightRimGeometry} renderOrder={5}>
+                          <meshBasicMaterial
+                            color="#38bdf8"
+                            transparent
+                            opacity={0.9 * detFadeOpacity}
+                            side={THREE.DoubleSide}
+                            depthWrite={false}
+                          />
+                        </mesh>
+                      )}
+                    </group>
+                  );
+                })}
+              </group>
+            )}
+          </group>
+        );
+      })}
+
+      {/* Phase 8A: Detached Straight Collars (Round / Oval / Square with 8 outer end types) */}
+      {rig.collars.map((collar) => {
+        const featTarget: NonNullable<SelectionTarget> = {
+          kind: 'feature',
+          featureId: collar.featureId,
+        };
+        const isCollarSelected =
+          selection?.kind === 'feature' && selection.featureId === collar.featureId;
+        return (
+          <group
+            key={collar.id}
+            name={collar.id}
+            position={collar.basePositionM}
+            quaternion={collar.baseQuaternion}
+            ref={(el) => {
+              if (el) collarRefs.current.set(collar.id, el);
+              else collarRefs.current.delete(collar.id);
+            }}
+          >
+            <mesh
+              geometry={collar.geometry}
+              material={isCollarSelected ? collarSelectedMaterials : collarMaterials}
+              castShadow={config.unfoldProgress < 5}
+              receiveShadow
+              onPointerDown={(e) => handleSelectedFeaturePointerDown(e, collar.featureId)}
+              onPointerOver={(e) => {
+                if (isCollarSelected) {
+                  e.stopPropagation();
+                  handleFeatureHover(collar.featureId);
+                }
+              }}
+              onPointerOut={() => {
+                if (isCollarSelected) handleFeatureHover(null);
+              }}
+              onClick={(e) => handleClickTarget(e, featTarget)}
+              onDoubleClick={(e) => handleDoubleClickTarget(e, featTarget)}
+              onPointerUp={(e) => onContextMenuTarget(e, featTarget)}
+            />
+            {collar.edgesGeometry && (
+              <lineSegments geometry={collar.edgesGeometry} material={accessoryEdgeMaterial} />
+            )}
+            {collar.subAccessories.map((sa) => (
+              <group key={sa.id} name={sa.id}>
+                <mesh
+                  geometry={sa.geometry}
+                  material={getAccessoryMaterial(sa.kind, isCollarSelected)}
+                  castShadow={sa.kind !== 'lcct_mesh' && config.unfoldProgress < 5}
+                  receiveShadow
+                  onPointerDown={(e) => handleSelectedFeaturePointerDown(e, collar.featureId)}
+                  onPointerOver={(e) => {
+                    if (isCollarSelected) {
+                      e.stopPropagation();
+                      handleFeatureHover(collar.featureId);
+                    }
+                  }}
+                  onPointerOut={() => {
+                    if (isCollarSelected) handleFeatureHover(null);
+                  }}
+                  onClick={(e) => handleClickTarget(e, featTarget)}
+                  onDoubleClick={(e) => handleDoubleClickTarget(e, featTarget)}
+                  onPointerUp={(e) => onContextMenuTarget(e, featTarget)}
+                />
+                {sa.edgesGeometry && (
+                  <lineSegments geometry={sa.edgesGeometry} material={accessoryEdgeMaterial} />
+                )}
+              </group>
+            ))}
           </group>
         );
       })}

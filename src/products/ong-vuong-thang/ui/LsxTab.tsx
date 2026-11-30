@@ -104,6 +104,7 @@ export function LsxTab({ config, workshopSettings, onApplyConfig }: LsxTabProps)
         showFaceLabels: config.showFaceLabels,
         c1: config.c1,
         c2: config.c2,
+        faceFeatures: config.faceFeatures ?? [],
       },
       null,
       2
@@ -161,6 +162,9 @@ export function LsxTab({ config, workshopSettings, onApplyConfig }: LsxTabProps)
       }
       if (obj.c2 && typeof obj.c2 === 'object' && typeof obj.c2.type === 'string') {
         patch.c2 = createDefaultEndConnection(obj.c2.type, obj.c2);
+      }
+      if (Array.isArray(obj.faceFeatures)) {
+        patch.faceFeatures = obj.faceFeatures;
       }
 
       onApplyConfig(patch);

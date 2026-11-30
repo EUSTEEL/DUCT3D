@@ -35,12 +35,18 @@ import type {
   WallId,
   WorkshopSettings,
 } from '../../core/types/duct';
+import {
+  clipRibLinesAgainstHoles2D,
+  projectFaceHolesToPiece2D,
+  resolveFeaturesForFace,
+} from '../../addons/face-features';
 import type {
   Callout2D,
   Dimension2D,
   EditableContour2D,
   EditableSegment2D,
   EditableVertex2D,
+  FaceHitZone2D,
   FlatPatternDocument,
   FlatPatternPiece,
   InteractiveEdge2D,
@@ -904,7 +910,7 @@ function buildLinearBodyFlatPiece(
   }
 
   const ribLayout = computeRibLayout(L, stiffenerRibs, settings.ribPitchMm);
-  const ribLines: Line2D[] = [];
+  let ribLines: Line2D[] = [];
   const ribEdgePad = 14;
   if (ribLayout.count > 0) {
     const yMid = yBodyTop + L / 2;
@@ -918,6 +924,38 @@ function buildLinearBodyFlatPiece(
     }
   }
 
+  // Phase 8A: Project punched cutouts on each wall in this piece, clip ribs, and subtract cutout area
+  const faceHitZones: FaceHitZone2D[] = [];
+  const innerContours: EditableContour2D[] = [];
+  const holeDimensions: Dimension2D[] = [];
+  let cutoutAreaM2 = 0;
+  let cutoutCount = 0;
+  for (let i = 0; i < walls.length; i++) {
+    const w = walls[i];
+    const wx0 = wallX0[i];
+    const wx1 = wallX1[i];
+    faceHitZones.push({ face: w, x: wx0, y: yBodyTop, w: wx1 - wx0, h: L });
+    const wallFeatures = resolveFeaturesForFace(config, w);
+    if (wallFeatures.length > 0) {
+      const wallMidX = (wx0 + wx1) * 0.5;
+      const bodyMidY = yBodyTop + L * 0.5;
+      const proj = projectFaceHolesToPiece2D(
+        wallFeatures,
+        (lx, lz) => ({ x: wallMidX + lx, y: bodyMidY + lz }),
+        { minX: wx0, maxX: wx1, minY: yBodyTop, maxY: yBodyBot }
+      );
+      innerContours.push(...proj.innerContours);
+      holeDimensions.push(...proj.dimensions);
+      for (const rf of wallFeatures) {
+        cutoutAreaM2 += rf.cutoutAreaM2;
+        cutoutCount++;
+      }
+    }
+  }
+  if (innerContours.length > 0) {
+    ribLines = clipRibLinesAgainstHoles2D(ribLines, innerContours);
+  }
+
   const wallLabels: WallRegionLabel2D[] = walls.map((w, i) => ({
     x: (wallX0[i] + wallX1[i]) * 0.5,
     y: yBodyTop + Math.min(72, L * 0.14),
@@ -925,7 +963,8 @@ function buildLinearBodyFlatPiece(
     subtext: `${getWallLength(w, W, H)}`,
   }));
 
-  const areaM2 = (devW / 1000) * (blankL / 1000);
+  const grossAreaM2 = (devW / 1000) * (blankL / 1000);
+  const areaM2 = Math.max(0, grossAreaM2 - cutoutAreaM2);
   const limitCheck = evaluateSheetLimit(
     devW,
     blankL,
@@ -1015,6 +1054,7 @@ function buildLinearBodyFlatPiece(
       accent: 'sky',
     });
   }
+  dimensions.push(...holeDimensions);
 
   const callouts: Callout2D[] = [...topRes.extraCallouts, ...botRes.extraCallouts];
   const c2Badge = getEndNotchBadge(c2, 'C2');
@@ -1041,7 +1081,7 @@ function buildLinearBodyFlatPiece(
     id: comp.id,
     partCode: comp.partCode,
     name: comp.name,
-    subtitle: `${fmtMm(devW)} × ${fmtMm(blankL)} mm • ${areaM2.toFixed(2)} m² • ${bendCount} đường chấn`,
+    subtitle: `${fmtMm(devW)} × ${fmtMm(blankL)} mm • ${areaM2.toFixed(2)} m² • ${bendCount} đường chấn${cutoutCount > 0 ? ` • ${cutoutCount} lỗ` : ''}`,
     isEndCap: false,
     leftCornerId: startCorner,
     rightCornerId: endCorner,
@@ -1050,16 +1090,20 @@ function buildLinearBodyFlatPiece(
     widthMm: devW,
     heightMm: blankL,
     areaM2,
+    cutoutAreaM2: cutoutCount > 0 ? cutoutAreaM2 : undefined,
+    cutoutCount: cutoutCount > 0 ? cutoutCount : undefined,
     bendCount,
     originX: 0,
     originY: 0,
     outerContour,
+    innerContours: innerContours.length > 0 ? innerContours : undefined,
     cutPolygon,
     zoneFills,
     bendLines,
     foldLines,
     ribLines,
     interactiveEdges,
+    faceHitZones,
     wallLabels,
     dimensions,
     callouts,
@@ -1188,7 +1232,7 @@ function buildDetachedEndCapFlatPiece(
   const ribAlongX = W >= H;
   const spanPerp = ribAlongX ? H : W;
   const ribLayout = computeRibLayout(spanPerp, stiffenerRibs, settings.ribPitchMm);
-  const ribLines: Line2D[] = [];
+  let ribLines: Line2D[] = [];
   const pad = 18;
   for (const offset of ribLayout.zPositionsMm) {
     if (ribAlongX) {
@@ -1200,7 +1244,27 @@ function buildDetachedEndCapFlatPiece(
     }
   }
 
-  const areaM2 = (devW / 1000) * (blankL / 1000);
+  // Phase 8A: Project punched cutouts on detached End Cap, clip ribs, and subtract cutout area
+  const capFace: FaceId = endKey === 'c1' ? 'cap_c1' : 'cap_c2';
+  const faceHitZones: FaceHitZone2D[] = [{ face: capFace, x: x0, y: y0, w: W, h: H }];
+  const capFeatures = resolveFeaturesForFace(config, capFace);
+  const capProj = projectFaceHolesToPiece2D(
+    capFeatures,
+    (lx, lz) => ({
+      x: x0 + W * 0.5 + lx,
+      y: endKey === 'c1' ? y0 + H * 0.5 - lz : y0 + H * 0.5 + lz,
+    }),
+    { minX: x0, maxX: x1, minY: y0, maxY: y1 }
+  );
+  const innerContours = capProj.innerContours;
+  if (innerContours.length > 0) {
+    ribLines = clipRibLinesAgainstHoles2D(ribLines, innerContours);
+  }
+  const cutoutAreaM2 = capFeatures.reduce((sum, rf) => sum + rf.cutoutAreaM2, 0);
+  const cutoutCount = capFeatures.length;
+
+  const grossAreaM2 = (devW / 1000) * (blankL / 1000);
+  const areaM2 = Math.max(0, grossAreaM2 - cutoutAreaM2);
   const rollCheckSpanMm = ribAlongX ? blankL : devW;
   const limitCheck = evaluateSheetLimit(
     devW,
@@ -1234,6 +1298,7 @@ function buildDetachedEndCapFlatPiece(
       accent: 'sky',
     });
   }
+  dimensions.push(...capProj.dimensions);
 
   const bendCount = [tA, bA, lA, rA].filter((a) => a > 0).length;
   const pittsCount = [tSeam, bSeam, lSeam, rSeam].filter((s) => s === 'pittsburgh').length;
@@ -1251,22 +1316,26 @@ function buildDetachedEndCapFlatPiece(
     id: comp.id,
     partCode: comp.partCode,
     name: comp.name,
-    subtitle: `${fmtMm(devW)} × ${fmtMm(blankL)} mm • ${areaM2.toFixed(2)} m² • ${bendCount} cạnh bẻ`,
+    subtitle: `${fmtMm(devW)} × ${fmtMm(blankL)} mm • ${areaM2.toFixed(2)} m² • ${bendCount} cạnh bẻ${cutoutCount > 0 ? ` • ${cutoutCount} lỗ` : ''}`,
     isEndCap: true,
     endKey,
     widthMm: devW,
     heightMm: blankL,
     areaM2,
+    cutoutAreaM2: cutoutCount > 0 ? cutoutAreaM2 : undefined,
+    cutoutCount: cutoutCount > 0 ? cutoutCount : undefined,
     bendCount,
     originX: 0,
     originY: 0,
     outerContour,
+    innerContours: innerContours.length > 0 ? innerContours : undefined,
     cutPolygon,
     zoneFills,
     bendLines: [],
     foldLines,
     ribLines,
     interactiveEdges,
+    faceHitZones,
     wallLabels: [
       {
         x: x0 + W * 0.5,
@@ -1878,7 +1947,7 @@ function buildMergedTreeFlatPiece(
   const zoneFills: ZoneFill2D[] = rawZones.map((z) => ({ kind: z.kind, points: z.points.map(shiftPt) }));
   const foldLines = rawFolds.map(shiftLine);
   const bendLines = rawBends.map(shiftLine);
-  const ribLines = rawRibs.map(shiftLine);
+  let ribLines = rawRibs.map(shiftLine);
   const interactiveEdges: InteractiveEdge2D[] = rawInteractive.map((e) => ({
     ...e,
     x1: e.x1 - minX,
@@ -1897,10 +1966,42 @@ function buildMergedTreeFlatPiece(
     y: r.y - minY,
   }));
 
+  // Phase 8A: Project holes onto every rotated/placed face of the Euler-Tour free-merge net!
+  const faceHitZones: FaceHitZone2D[] = [];
+  const innerContours: EditableContour2D[] = [];
+  const holeDimensions: Dimension2D[] = [];
+  let cutoutAreaM2 = 0;
+  let cutoutCount = 0;
+  for (const pf of placedList) {
+    const fMinX = pf.minX - minX;
+    const fMaxX = pf.maxX - minX;
+    const fMinY = pf.minY - minY;
+    const fMaxY = pf.maxY - minY;
+    faceHitZones.push({ face: pf.face, x: fMinX, y: fMinY, w: fMaxX - fMinX, h: fMaxY - fMinY });
+    const faceFeatures = resolveFeaturesForFace(config, pf.face);
+    if (faceFeatures.length > 0) {
+      const proj = projectFaceHolesToPiece2D(
+        faceFeatures,
+        (lx, lz) => shiftPt(pf.to2D(lx, lz)),
+        { minX: fMinX, maxX: fMaxX, minY: fMinY, maxY: fMaxY }
+      );
+      innerContours.push(...proj.innerContours);
+      holeDimensions.push(...proj.dimensions);
+      for (const rf of faceFeatures) {
+        cutoutAreaM2 += rf.cutoutAreaM2;
+        cutoutCount++;
+      }
+    }
+  }
+  if (innerContours.length > 0) {
+    ribLines = clipRibLinesAgainstHoles2D(ribLines, innerContours);
+  }
+
   const rootPlaced = placedMap.get(comp.rootFace) ?? placedList[0];
   const centerLabelPos = shiftPt({ x: rootPlaced.cx, y: rootPlaced.cy });
 
-  const areaM2 = (widthMm / 1000) * (heightMm / 1000);
+  const grossAreaM2 = (widthMm / 1000) * (heightMm / 1000);
+  const areaM2 = Math.max(0, grossAreaM2 - cutoutAreaM2);
   const hasOverlap2D = overlapRects.length > 0;
   const overlapWarning = hasOverlap2D
     ? `Chồng đè mặt khi trải phẳng 2D (${overlapRects.map((r) => r.label).join(', ')}) — Không thể cắt Laser liền mảnh!`
@@ -1961,6 +2062,7 @@ function buildMergedTreeFlatPiece(
       });
     }
   }
+  dimensions.push(...holeDimensions);
 
   const callouts: Callout2D[] = [
     {
@@ -1976,22 +2078,26 @@ function buildMergedTreeFlatPiece(
     id: comp.id,
     partCode: comp.partCode,
     name: comp.name,
-    subtitle: `${fmtMm(widthMm)} × ${fmtMm(heightMm)} mm • ${areaM2.toFixed(2)} m² • ${comp.bendCount} đường chấn`,
+    subtitle: `${fmtMm(widthMm)} × ${fmtMm(heightMm)} mm • ${areaM2.toFixed(2)} m² • ${comp.bendCount} đường chấn${cutoutCount > 0 ? ` • ${cutoutCount} lỗ` : ''}`,
     isEndCap: false,
     isMergedTree: true,
     widthMm,
     heightMm,
     areaM2,
+    cutoutAreaM2: cutoutCount > 0 ? cutoutAreaM2 : undefined,
+    cutoutCount: cutoutCount > 0 ? cutoutCount : undefined,
     bendCount: comp.bendCount,
     originX: 0,
     originY: 0,
     outerContour,
+    innerContours: innerContours.length > 0 ? innerContours : undefined,
     cutPolygon,
     zoneFills,
     bendLines,
     foldLines,
     ribLines,
     interactiveEdges,
+    faceHitZones,
     wallLabels,
     dimensions,
     callouts,
@@ -2066,6 +2172,7 @@ export function buildStraightDuctFlatPattern(
   }
 
   const totalAreaM2 = pieces.reduce((sum, p) => sum + p.areaM2, 0);
+  const totalCutoutAreaM2 = pieces.reduce((sum, p) => sum + (p.cutoutAreaM2 ?? 0), 0);
   const matLabel = SHEET_MATERIAL_LABELS[config.sheetMaterial];
   const c1Short = END_CONNECTION_SHORT_LABELS[config.c1.type];
   const c2Short = END_CONNECTION_SHORT_LABELS[config.c2.type];
@@ -2076,7 +2183,7 @@ export function buildStraightDuctFlatPattern(
 
   return {
     title: `Trải phẳng 2D — Ống thẳng ${config.W} × ${config.H} × L${config.L} mm`,
-    specSummary: `${matLabel} ${config.thickness} mm (Khổ ${sheetWidthMm}×${sheetLengthMm} mm) • ${endsStr} • ${pieces.length} mảnh • Tổng S phôi: ${totalAreaM2.toFixed(2)} m²`,
+    specSummary: `${matLabel} ${config.thickness} mm (Khổ ${sheetWidthMm}×${sheetLengthMm} mm) • ${endsStr} • ${pieces.length} mảnh • Tổng S phôi: ${totalAreaM2.toFixed(2)} m²${totalCutoutAreaM2 > 0 ? ` (đã trừ lỗ −${totalCutoutAreaM2.toFixed(3)} m²)` : ''}`,
     materialLabel: matLabel,
     thicknessMm: config.thickness,
     sheetWidthMm,
@@ -2084,6 +2191,7 @@ export function buildStraightDuctFlatPattern(
     rollFormerLimitMm: settings.rollFormerLimitMm,
     ribPitchMm: settings.ribPitchMm,
     totalAreaM2,
+    totalCutoutAreaM2: totalCutoutAreaM2 > 0 ? totalCutoutAreaM2 : undefined,
     pieces,
     bounds: {
       minX: 0,

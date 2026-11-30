@@ -33,6 +33,7 @@ import { getActiveSheetDimensions } from '../../../core/rules/workshopSettings';
 import type {
   DuctConfig,
   EdgeJoinMode,
+  FaceId,
   FoldEdgeId,
   SeamType,
   SelectionTarget,
@@ -42,6 +43,7 @@ import type {
   WorkshopSettings,
 } from '../../../core/types/duct';
 import { NumericDraftInput } from '../../../core/ui/NumericDraftInput';
+import { FaceFeatureAccordion, type CreationHoleKind } from '../../../addons/face-features';
 
 interface ParamsTabProps {
   config: DuctConfig;
@@ -59,6 +61,8 @@ interface ParamsTabProps {
   onSetEdgeMode: (edgeId: FoldEdgeId, nextMode: EdgeJoinMode) => void;
   onApplyFreeMergePreset: (preset: FreeMergePresetId) => void;
   onSwapSeams: () => void;
+  onAddFaceFeature: (face: FaceId, kind: CreationHoleKind) => void;
+  onDeleteFaceFeature: (featureId: string) => void;
 }
 
 const STEP_PRESETS = [10, 50, 100] as const;
@@ -223,6 +227,8 @@ export function ParamsTab({
   onSetEdgeMode,
   onApplyFreeMergePreset,
   onSwapSeams,
+  onAddFaceFeature,
+  onDeleteFaceFeature,
 }: ParamsTabProps) {
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [dimStep, setDimStep] = useState<number>(50);
@@ -917,6 +923,18 @@ export function ParamsTab({
           </div>
         )}
       </section>
+
+      {/* Phase 8A: Compact Collapsible Lỗ trổ & Cổ trích (N) Accordion (default closed when 0) */}
+      <FaceFeatureAccordion
+        config={config}
+        selection={selection}
+        onAddFeature={onAddFaceFeature}
+        onSelectFeature={(featureId) => onSelectTarget({ kind: 'feature', featureId })}
+        onOpenFeatureInspector={(featureId) =>
+          onOpenInspector({ kind: 'feature', featureId })
+        }
+        onDeleteFeature={onDeleteFaceFeature}
+      />
 
       {/* Straight Stiffener Ribs Summary */}
       <section className="space-y-1.5 border-t border-[#1e2838] pt-3">

@@ -231,6 +231,7 @@ export const DEFAULT_DUCT_CONFIG: DuctConfig = {
   stiffenerRibs: true,
   showFaceLabels: true,
   materialMode: 'realistic',
+  faceFeatures: [],
 };
 
 /**
@@ -618,6 +619,8 @@ export function calculateBlankAnalysis(
 
   return graph.components.map((comp) => {
     const flatPiece = flatPieceMap.get(comp.id);
+    const cutoutAreaM2 = flatPiece?.cutoutAreaM2 ?? 0;
+    const cutoutCount = flatPiece?.cutoutCount ?? 0;
 
     // 1. Standalone detached End Cap panel
     if (comp.isPureEndCap && comp.endCapKey) {
@@ -630,7 +633,8 @@ export function calculateBlankAnalysis(
 
       const capW = flatPiece ? Math.round(flatPiece.widthMm * 10) / 10 : config.W + leftA + rightA;
       const capH = flatPiece ? Math.round(flatPiece.heightMm * 10) / 10 : config.H + topA + botA;
-      const areaM2 = (capW / 1000) * (capH / 1000);
+      const grossAreaM2 = (capW / 1000) * (capH / 1000);
+      const areaM2 = Math.max(0, grossAreaM2 - cutoutAreaM2);
       const lapW = conn.endCapWeldOverlapWidth;
       const { cutOrientation, cutNote } = evaluateCutOrientation(capW, capH, sheetW, sheetL);
       const bendCount = (['top', 'bottom', 'left', 'right'] as WallId[]).filter(
@@ -660,6 +664,8 @@ export function calculateBlankAnalysis(
         blankLength: capH,
         bendCount,
         areaM2,
+        cutoutAreaM2: cutoutCount > 0 ? cutoutAreaM2 : undefined,
+        cutoutCount: cutoutCount > 0 ? cutoutCount : undefined,
         cutOrientation,
         cutNote,
       };
@@ -684,7 +690,8 @@ export function calculateBlankAnalysis(
       const wallSpanSum = walls.reduce((sum, w) => sum + getWallLength(w, config.W, config.H), 0);
       const developedWidth = flatPiece ? Math.round(flatPiece.widthMm * 10) / 10 : wallSpanSum + startEdge.allowance + endEdge.allowance;
       const bendCount = comp.bendCount;
-      const areaM2 = (developedWidth / 1000) * (blankLength / 1000);
+      const grossAreaM2 = (developedWidth / 1000) * (blankLength / 1000);
+      const areaM2 = Math.max(0, grossAreaM2 - cutoutAreaM2);
       const { cutOrientation, cutNote } = evaluateCutOrientation(developedWidth, blankLength, sheetW, sheetL);
 
       return {
@@ -708,6 +715,8 @@ export function calculateBlankAnalysis(
         blankLength,
         bendCount,
         areaM2,
+        cutoutAreaM2: cutoutCount > 0 ? cutoutAreaM2 : undefined,
+        cutoutCount: cutoutCount > 0 ? cutoutCount : undefined,
         cutOrientation,
         cutNote,
       };
@@ -724,7 +733,8 @@ export function calculateBlankAnalysis(
     const blankLength = flatPiece
       ? Math.round(flatPiece.heightMm * 10) / 10
       : config.L + capExtraH + 55;
-    const areaM2 = (developedWidth / 1000) * (blankLength / 1000);
+    const grossAreaM2 = (developedWidth / 1000) * (blankLength / 1000);
+    const areaM2 = Math.max(0, grossAreaM2 - cutoutAreaM2);
     const { cutOrientation, cutNote } = evaluateCutOrientation(developedWidth, blankLength, sheetW, sheetL);
 
     return {
@@ -749,6 +759,8 @@ export function calculateBlankAnalysis(
       blankLength,
       bendCount: comp.bendCount,
       areaM2,
+      cutoutAreaM2: cutoutCount > 0 ? cutoutAreaM2 : undefined,
+      cutoutCount: cutoutCount > 0 ? cutoutCount : undefined,
       cutOrientation,
       cutNote,
       hasOverlap2D: flatPiece?.hasOverlap2D,

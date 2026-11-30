@@ -1506,9 +1506,29 @@ function buildLcctScreen(
   ];
 }
 
+export type EndCapCutoutPlateBuilder = (
+  endKey: 'c1' | 'c2',
+  capW: number,
+  capH: number,
+  t: number,
+  ribCenters: number[],
+  ribAlongX: boolean
+) => { geometry: THREE.BufferGeometry; safeLabelXZ?: [number, number] } | null;
+
+/** Returns exact axial outward offset (mm) of a detached End Cap's inner face from ±L/2 */
+export function getDetachedEndCapInnerOffsetMm(conn: EndConnectionConfig, t: number): number {
+  const gap = Math.max(0.24, t * 0.28);
+  const hasAnyPitts = (['top', 'bottom', 'left', 'right'] as WallId[]).some(
+    (w) => getEndCapEdgeSeam(conn, w) === 'pittsburgh'
+  );
+  const dzOuter = hasAnyPitts ? 2.5 * t + 2 * gap : t + gap;
+  return dzOuter - t;
+}
+
 /**
  * Builds removable End Cap panel (`1-B`, `1-E`, `1-F`...):
  * - Flat sheet cover with optional straight embossed ribs (synced to stiffenerRibs & ribPitchMm, NO X-ribs!)
+ * - Optional dependency-inverted cutout plate (Phase 8A holes punched straight through detached end caps!)
  * - Per-edge configurable seam: Mí đơn (+7 mm vát 8° ~1 mm), Hàn chập (7–25 mm gập ôm ngoài), hoặc Hàn đấu đầu (0–0)
  * - Stamped inner-face partCode label facing into the duct interior!
  */
@@ -1520,7 +1540,8 @@ function buildEndCapPanel(
   seamLockProgress: number,
   explodeRatio: number,
   ribPitchMm = 210,
-  overridePartCode?: string
+  overridePartCode?: string,
+  customEndCapPlateBuilder?: EndCapCutoutPlateBuilder
 ): BuiltAccessoryMesh {
   const { W, H, L, thickness: t, stiffenerRibs } = config;
   const gap = Math.max(0.24, t * 0.28);
@@ -1556,69 +1577,102 @@ function buildEndCapPanel(
   const spanAlong = ribAlongX ? capW : capH;
   const ribCenters = computeRibLayout(spanPerp, stiffenerRibs, ribPitchMm).zPositionsMm;
 
-  const smoothstep = (e0: number, e1: number, x: number) => {
-    const u = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
-    return u * u * (3 - 2 * u);
-  };
-  const evalCapRibH = (x: number, y: number): number => {
-    if (ribCenters.length === 0) return 0;
-    const coordPerp = ribAlongX ? y : x;
-    const coordAlong = (ribAlongX ? x : y) + spanAlong / 2;
-    let hz = 0;
-    for (const rc of ribCenters) {
-      const dist = Math.abs(coordPerp - rc);
-      if (dist < 7.0) {
-        hz = Math.max(hz, dist <= 2.0 ? 2.6 : 2.6 * (1 - (dist - 2.0) / 5.0));
-      }
-    }
-    if (hz <= 1e-4) return 0;
-    const margin = Math.min(28, spanAlong * 0.14);
-    const ramp = Math.min(18, spanAlong * 0.09);
-    return hz * smoothstep(margin, margin + ramp, coordAlong) * smoothstep(margin, margin + ramp, spanAlong - coordAlong);
-  };
+  const bodyBuf = zoneBuffers[0];
+  let safeLabelX = 0;
+  let safeLabelY = 0;
 
-  const makeBreaks = (halfS: number, alongRib: boolean): number[] => {
-    const pts = new Set<number>([-halfS, halfS]);
-    if (ribCenters.length > 0) {
-      if (alongRib) {
-        const margin = Math.min(28, halfS * 2 * 0.14);
-        const ramp = Math.min(18, halfS * 2 * 0.09);
-        for (const p of [-halfS + margin, -halfS + margin + ramp, halfS - margin - ramp, halfS - margin]) {
-          if (p > -halfS + 1 && p < halfS - 1) pts.add(p);
-        }
+  const customBuilt = customEndCapPlateBuilder
+    ? customEndCapPlateBuilder(endKey, capW, capH, t, ribCenters, ribAlongX)
+    : null;
+
+  if (customBuilt) {
+    // Transform face-local cutout panel geometry (in meters) directly into world cap coordinates (meters)
+    const g = customBuilt.geometry;
+    const pos = g.getAttribute('position');
+    const uv = g.getAttribute('uv');
+    const zInnerM = (z0 + endSign * dzInner) * MM_TO_M;
+    for (let i = 0; i < pos.count; i++) {
+      const lx = pos.getX(i);
+      const ly = pos.getY(i);
+      const lz = pos.getZ(i);
+      if (endSign === 1) {
+        // cap_c1: ex=(+1,0,0), ey=(0,0,-1), ez=(0,+1,0)
+        bodyBuf.positions.push(lx, lz, zInnerM - ly);
       } else {
-        for (const rc of ribCenters) {
-          for (const d of [-7, -2, 2, 7]) {
-            if (rc + d > -halfS + 1 && rc + d < halfS - 1) pts.add(rc + d);
+        // cap_c2: ex=(+1,0,0), ey=(0,0,+1), ez=(0,-1,0)
+        bodyBuf.positions.push(lx, -lz, zInnerM + ly);
+      }
+      bodyBuf.uvs.push(uv ? uv.getX(i) : 0, uv ? uv.getY(i) : 0);
+    }
+    if (customBuilt.safeLabelXZ) {
+      safeLabelX = customBuilt.safeLabelXZ[0];
+      safeLabelY = endSign === 1 ? customBuilt.safeLabelXZ[1] : -customBuilt.safeLabelXZ[1];
+    }
+    g.dispose();
+  } else {
+    const smoothstep = (e0: number, e1: number, x: number) => {
+      const u = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return u * u * (3 - 2 * u);
+    };
+    const evalCapRibH = (x: number, y: number): number => {
+      if (ribCenters.length === 0) return 0;
+      const coordPerp = ribAlongX ? y : x;
+      const coordAlong = (ribAlongX ? x : y) + spanAlong / 2;
+      let hz = 0;
+      for (const rc of ribCenters) {
+        const dist = Math.abs(coordPerp - rc);
+        if (dist < 7.0) {
+          hz = Math.max(hz, dist <= 2.0 ? 2.6 : 2.6 * (1 - (dist - 2.0) / 5.0));
+        }
+      }
+      if (hz <= 1e-4) return 0;
+      const margin = Math.min(28, spanAlong * 0.14);
+      const ramp = Math.min(18, spanAlong * 0.09);
+      return hz * smoothstep(margin, margin + ramp, coordAlong) * smoothstep(margin, margin + ramp, spanAlong - coordAlong);
+    };
+
+    const makeBreaks = (halfS: number, alongRib: boolean): number[] => {
+      const pts = new Set<number>([-halfS, halfS]);
+      if (ribCenters.length > 0) {
+        if (alongRib) {
+          const margin = Math.min(28, halfS * 2 * 0.14);
+          const ramp = Math.min(18, halfS * 2 * 0.09);
+          for (const p of [-halfS + margin, -halfS + margin + ramp, halfS - margin - ramp, halfS - margin]) {
+            if (p > -halfS + 1 && p < halfS - 1) pts.add(p);
+          }
+        } else {
+          for (const rc of ribCenters) {
+            for (const d of [-7, -2, 2, 7]) {
+              if (rc + d > -halfS + 1 && rc + d < halfS - 1) pts.add(rc + d);
+            }
           }
         }
       }
-    }
-    return Array.from(pts).sort((a, b) => a - b);
-  };
+      return Array.from(pts).sort((a, b) => a - b);
+    };
 
-  const xs = makeBreaks(hw, ribAlongX);
-  const ys = makeBreaks(hh, !ribAlongX);
-  const bodyBuf = zoneBuffers[0];
+    const xs = makeBreaks(hw, ribAlongX);
+    const ys = makeBreaks(hh, !ribAlongX);
 
-  for (let ix = 0; ix < xs.length - 1; ix++) {
-    for (let iy = 0; iy < ys.length - 1; iy++) {
-      const x0 = xs[ix], x1 = xs[ix + 1], y0 = ys[iy], y1 = ys[iy + 1];
-      const h00 = evalCapRibH(x0, y0), h10 = evalCapRibH(x1, y0), h11 = evalCapRibH(x1, y1), h01 = evalCapRibH(x0, y1);
-      const u0 = (x0 + hw) * uvScale, u1 = (x1 + hw) * uvScale;
-      const v0 = (y0 + hh) * uvScale, v1 = (y1 + hh) * uvScale;
+    for (let ix = 0; ix < xs.length - 1; ix++) {
+      for (let iy = 0; iy < ys.length - 1; iy++) {
+        const x0 = xs[ix], x1 = xs[ix + 1], y0 = ys[iy], y1 = ys[iy + 1];
+        const h00 = evalCapRibH(x0, y0), h10 = evalCapRibH(x1, y0), h11 = evalCapRibH(x1, y1), h01 = evalCapRibH(x0, y1);
+        const u0 = (x0 + hw) * uvScale, u1 = (x1 + hw) * uvScale;
+        const v0 = (y0 + hh) * uvScale, v1 = (y1 + hh) * uvScale;
 
-      const zo00 = z0 + endSign * (dzOuter + h00), zo10 = z0 + endSign * (dzOuter + h10);
-      const zo11 = z0 + endSign * (dzOuter + h11), zo01 = z0 + endSign * (dzOuter + h01);
-      const zi00 = z0 + endSign * (dzInner + h00), zi10 = z0 + endSign * (dzInner + h10);
-      const zi11 = z0 + endSign * (dzInner + h11), zi01 = z0 + endSign * (dzInner + h01);
+        const zo00 = z0 + endSign * (dzOuter + h00), zo10 = z0 + endSign * (dzOuter + h10);
+        const zo11 = z0 + endSign * (dzOuter + h11), zo01 = z0 + endSign * (dzOuter + h01);
+        const zi00 = z0 + endSign * (dzInner + h00), zi10 = z0 + endSign * (dzInner + h10);
+        const zi11 = z0 + endSign * (dzInner + h11), zi01 = z0 + endSign * (dzInner + h01);
 
-      if (endSign === 1) {
-        pushQuad(bodyBuf, [x0, y0, zo00], [u0, v0], [x1, y0, zo10], [u1, v0], [x1, y1, zo11], [u1, v1], [x0, y1, zo01], [u0, v1]);
-        pushQuad(bodyBuf, [x0, y0, zi00], [u0, v0], [x0, y1, zi01], [u0, v1], [x1, y1, zi11], [u1, v1], [x1, y0, zi10], [u1, v0]);
-      } else {
-        pushQuad(bodyBuf, [x0, y0, zo00], [u0, v0], [x0, y1, zo01], [u0, v1], [x1, y1, zo11], [u1, v1], [x1, y0, zo10], [u1, v0]);
-        pushQuad(bodyBuf, [x0, y0, zi00], [u0, v0], [x1, y0, zi10], [u1, v0], [x1, y1, zi11], [u1, v1], [x0, y1, zi01], [u0, v1]);
+        if (endSign === 1) {
+          pushQuad(bodyBuf, [x0, y0, zo00], [u0, v0], [x1, y0, zo10], [u1, v0], [x1, y1, zo11], [u1, v1], [x0, y1, zo01], [u0, v1]);
+          pushQuad(bodyBuf, [x0, y0, zi00], [u0, v0], [x0, y1, zi01], [u0, v1], [x1, y1, zi11], [u1, v1], [x1, y0, zi10], [u1, v0]);
+        } else {
+          pushQuad(bodyBuf, [x0, y0, zo00], [u0, v0], [x0, y1, zo01], [u0, v1], [x1, y1, zo11], [u1, v1], [x1, y0, zo10], [u1, v0]);
+          pushQuad(bodyBuf, [x0, y0, zi00], [u0, v0], [x1, y0, zi10], [u1, v0], [x1, y1, zi11], [u1, v1], [x0, y1, zi01], [u0, v1]);
+        }
       }
     }
   }
@@ -1688,7 +1742,7 @@ function buildEndCapPanel(
     id: `${endKey}-cap-label`,
     partCode,
     pieceId: `${endKey}-end-cap-panel`,
-    position: [0, 0, labelZ * MM_TO_M],
+    position: [safeLabelX * MM_TO_M, safeLabelY * MM_TO_M, labelZ * MM_TO_M],
     rotation: endSign === 1 ? [0, Math.PI, 0] : [0, 0, 0],
     sizeM: [labelW * MM_TO_M, labelH * MM_TO_M],
   };
@@ -1723,7 +1777,8 @@ export function buildAllEndAccessories(
   seamLockProgress: number,
   explodeRatio: number,
   ribPitchMm = 210,
-  foldGraph?: ResolvedFoldGraph
+  foldGraph?: ResolvedFoldGraph,
+  customEndCapPlateBuilder?: EndCapCutoutPlateBuilder
 ): BuiltAccessoryMesh[] {
   const { W, H, L, thickness: t, c1, c2 } = config;
   const graph = foldGraph ?? resolveFoldGraph(config);
@@ -1765,7 +1820,8 @@ export function buildAllEndAccessories(
               seamLockProgress,
               explodeRatio,
               ribPitchMm,
-              comp?.partCode
+              comp?.partCode,
+              customEndCapPlateBuilder
             )
           );
         }

@@ -2,10 +2,22 @@ import * as THREE from 'three';
 import { MM_TO_M, TDC_GROOVE_DEPTH_MM } from '../../core/constants';
 import {
   buildAllEndAccessories,
+  getDetachedEndCapInnerOffsetMm,
   type BuiltAccessoryMesh,
   type BuiltFaceLabel,
+  type EndCapCutoutPlateBuilder,
   type ExtendedMaterialZone,
 } from '../../core/flanges/endConnectionBuilder';
+import {
+  buildCollarAttachment3D,
+  buildCutoutRectPanelGeometry,
+  buildFaceHoleInteractive3D,
+  findSafeFaceLabelXZ,
+  resolveAllFaceFeatures,
+  resolveFeaturesForFace,
+  type BuiltCollarAttachment3D,
+  type BuiltFaceHoleInteractive3D,
+} from '../../addons/face-features';
 import {
   FOLD_EDGE_DEFS,
   getCapEdgeId,
@@ -97,10 +109,20 @@ export interface WallRigNode {
   geometry: THREE.BufferGeometry;
   edgesGeometry: THREE.EdgesGeometry;
   faceLabel: BuiltFaceLabel;
+  /** Interactive hit & selection-rim meshes for holes punched into this face (Phase 8A) */
+  holeInteractives: BuiltFaceHoleInteractive3D[];
   /** Integral seams & end flanges attached as live rotating child hinges */
   flangeHinges: HingeSegmentNode[];
   /** Adjacent faces belonging to the same continuous sheet piece */
   childWalls: WallRigNode[];
+}
+
+export interface DetachedCapHoleGroup3D {
+  accId: string;
+  endKey: 'c1' | 'c2';
+  originM: [number, number, number];
+  quaternion: [number, number, number, number];
+  interactives: BuiltFaceHoleInteractive3D[];
 }
 
 export interface PieceRig {
@@ -144,6 +166,21 @@ export interface UnfoldableDuctRig {
   pieces: PieceRig[];
   weldBeads: BuiltWeldBeadRig[];
   accessories: BuiltAccessoryMesh[];
+  /** Detached Straight Collar 3D attachments animated at 60fps during explode & unfold (Phase 8A) */
+  collars: BuiltCollarAttachment3D[];
+  /** Interactive hole hit/highlight groups mounted onto detached End Cap accessories (Phase 8A) */
+  detachedCapHoleInteractives: DetachedCapHoleGroup3D[];
+  /** Fast face -> owning PieceRig id lookup for syncing collar explode motion */
+  faceToPieceId: Partial<Record<FaceId, string>>;
+  /** Folded world-space unit basis vectors per face for direct 3D hole/collar dragging */
+  faceWorldAxes: Record<
+    FaceId,
+    {
+      ex: [number, number, number];
+      ey: [number, number, number];
+      ez: [number, number, number];
+    }
+  >;
   edgeHitStrips: EdgeHitStrip3D[];
   foldGraph: ResolvedFoldGraph;
   /** Metadata cached for zero-allocation runtime pose evaluation */
@@ -1383,6 +1420,10 @@ function buildFaceRigNode(
   let geometry: THREE.BufferGeometry;
   let faceLabel: BuiltFaceLabel;
   const flangeHinges: HingeSegmentNode[] = [];
+  const faceFeatures = resolveFeaturesForFace(config, face);
+  const holeInteractives: BuiltFaceHoleInteractive3D[] = faceFeatures
+    .map((rf) => buildFaceHoleInteractive3D(rf, t))
+    .filter((h): h is BuiltFaceHoleInteractive3D => h !== null);
 
   if (isBodyWall(face)) {
     const span = basis.dimX;
@@ -1401,14 +1442,19 @@ function buildFaceRigNode(
     const c2EdgeZone: ExtendedMaterialZone | null =
       c2.type === 'end_cap' && foldGraph.edges[getCapEdgeId('c2', face)]?.mode === 'bend' ? 3 : null;
 
-    geometry = buildRectPanelGeometry(span, L, t, bodyRibZPositions, true, {
+    const wallEdgeZones = {
       negX: zoneForBodyEdge(startEdge),
       posX: zoneForBodyEdge(endEdge),
       negZ: c2EdgeZone,
       posZ: c1EdgeZone,
-    });
+    };
 
-    // Inner face label stamped cleanly at (0, +0.55 mm, labelZ) facing +Y (MẶT ĐÁNH DẤU!)
+    geometry =
+      faceFeatures.length > 0
+        ? buildCutoutRectPanelGeometry(span, L, t, bodyRibZPositions, true, wallEdgeZones, faceFeatures)
+        : buildRectPanelGeometry(span, L, t, bodyRibZPositions, true, wallEdgeZones);
+
+    // Inner face label stamped cleanly at (safeX, +0.55 mm, safeZ) facing +Y (MẶT ĐÁNH DẤU!)
     let labelZ = 0;
     let baySpanZ = L - 24;
     if (bodyRibZPositions.length > 0) {
@@ -1427,11 +1473,15 @@ function buildFaceRigNode(
     const maxH = Math.min(baySpanZ * 0.62, 86);
     const labelW = Math.max(46, Math.min(maxW, maxH * 2.15));
     const labelH = Math.max(24, labelW * 0.46);
+    const [safeLX, safeLZ] =
+      faceFeatures.length > 0
+        ? findSafeFaceLabelXZ(span, L, 0, labelZ, labelW, labelH, faceFeatures)
+        : [0, labelZ];
     faceLabel = {
       id: `${nodeId}-lbl`,
       partCode: comp.partCode,
       pieceId: comp.id,
-      position: [0, 0.55 * MM_TO_M, labelZ * MM_TO_M],
+      position: [safeLX * MM_TO_M, 0.55 * MM_TO_M, safeLZ * MM_TO_M],
       rotation: [-Math.PI / 2, 0, 0],
       sizeM: [labelW * MM_TO_M, labelH * MM_TO_M],
     };
@@ -1465,20 +1515,29 @@ function buildFaceRigNode(
       return e.seamType === 'pittsburgh' ? 2 : 4;
     };
 
-    geometry = buildRectPanelGeometry(W, H, t, capRibLayout.zPositionsMm, ribAlongX, {
+    const capEdgeZones = {
       negX: edgeZoneForWall('left'),
       posX: edgeZoneForWall('right'),
       posZ: edgeZoneForWall(endKey === 'c1' ? 'top' : 'bottom'),
       negZ: edgeZoneForWall(endKey === 'c1' ? 'bottom' : 'top'),
-    });
+    };
+
+    geometry =
+      faceFeatures.length > 0
+        ? buildCutoutRectPanelGeometry(W, H, t, capRibLayout.zPositionsMm, ribAlongX, capEdgeZones, faceFeatures)
+        : buildRectPanelGeometry(W, H, t, capRibLayout.zPositionsMm, ribAlongX, capEdgeZones);
 
     const labelW = Math.max(52, Math.min(165, Math.min(W, H) * 0.42));
     const labelH = Math.max(26, labelW * 0.46);
+    const [safeLX, safeLZ] =
+      faceFeatures.length > 0
+        ? findSafeFaceLabelXZ(W, H, 0, 0, labelW, labelH, faceFeatures)
+        : [0, 0];
     faceLabel = {
       id: `${nodeId}-lbl`,
       partCode: comp.partCode,
       pieceId: comp.id,
-      position: [0, 0.55 * MM_TO_M, 0],
+      position: [safeLX * MM_TO_M, 0.55 * MM_TO_M, safeLZ * MM_TO_M],
       rotation: [-Math.PI / 2, 0, 0],
       sizeM: [labelW * MM_TO_M, labelH * MM_TO_M],
     };
@@ -1537,6 +1596,7 @@ function buildFaceRigNode(
     geometry,
     edgesGeometry: new THREE.EdgesGeometry(geometry, 22),
     faceLabel,
+    holeInteractives,
     flangeHinges,
     childWalls,
   };
@@ -1792,7 +1852,127 @@ export function buildUnfoldableDuctRig(
   });
 
   const weldBeads = buildRigWeldBeads(foldGraph, W, H, L, t);
-  const accessories = buildAllEndAccessories(config, 1, 0, ribPitchMm, foldGraph);
+
+  // Phase 8A: Dependency-inverted cutout plate builder for detached End Caps (`cap_c1` / `cap_c2`)
+  const customEndCapPlateBuilder: EndCapCutoutPlateBuilder = (
+    endKey,
+    capW,
+    capH,
+    thick,
+    ribCenters,
+    ribAlongX
+  ) => {
+    const capFace: FaceId = endKey === 'c1' ? 'cap_c1' : 'cap_c2';
+    const capFeatures = resolveFeaturesForFace(config, capFace);
+    if (capFeatures.length === 0) return null;
+    const labelW = Math.max(60, Math.min(180, Math.min(W, H) * 0.42));
+    const labelH = labelW * 0.46;
+    const geometry = buildCutoutRectPanelGeometry(
+      capW,
+      capH,
+      thick,
+      ribCenters,
+      ribAlongX,
+      { negX: null, posX: null, negZ: null, posZ: null },
+      capFeatures
+    );
+    const safeLabelXZ = findSafeFaceLabelXZ(W, H, 0, 0, labelW, labelH, capFeatures);
+    return { geometry, safeLabelXZ };
+  };
+
+  const accessories = buildAllEndAccessories(
+    config,
+    1,
+    0,
+    ribPitchMm,
+    foldGraph,
+    customEndCapPlateBuilder
+  );
+
+  // Build interactive hit/highlight groups for holes punched into detached End Caps
+  const detachedCapHoleInteractives: DetachedCapHoleGroup3D[] = [];
+  for (const acc of accessories) {
+    if (acc.kind !== 'end_cap' || !acc.endKey) continue;
+    const capFace: FaceId = acc.endKey === 'c1' ? 'cap_c1' : 'cap_c2';
+    const capFeatures = resolveFeaturesForFace(config, capFace);
+    if (capFeatures.length === 0) continue;
+    const interactives = capFeatures
+      .map((rf) => buildFaceHoleInteractive3D(rf, t))
+      .filter((h): h is BuiltFaceHoleInteractive3D => h !== null);
+    if (interactives.length === 0) continue;
+    const base = getFaceBasis3D(capFace, W, H, L);
+    const dzInner = getDetachedEndCapInnerOffsetMm(config[acc.endKey], t);
+    const quat = basisToQuaternion(base);
+    detachedCapHoleInteractives.push({
+      accId: acc.id,
+      endKey: acc.endKey,
+      originM: [
+        (base.origin.x - base.ey.x * dzInner) * MM_TO_M,
+        (base.origin.y - base.ey.y * dzInner) * MM_TO_M,
+        (base.origin.z - base.ey.z * dzInner) * MM_TO_M,
+      ],
+      quaternion: [quat.x, quat.y, quat.z, quat.w],
+      interactives,
+    });
+  }
+
+  // Build fast face -> PieceRig id lookup
+  const faceToPieceId: Partial<Record<FaceId, string>> = {};
+  for (const p of pieces) {
+    for (const f of p.faces) {
+      faceToPieceId[f] = p.id;
+    }
+  }
+
+  // Phase 8A: Build all detached 3D Straight Collar attachments (Round, Oval & Square)
+  const allResolvedFeatures = resolveAllFaceFeatures(config);
+  const collars: BuiltCollarAttachment3D[] = [];
+  for (const rf of allResolvedFeatures) {
+    if (rf.item.attachmentType !== 'straight_collar') continue;
+    const base = getFaceBasis3D(rf.item.face, W, H, L);
+    // If mounted on a detached End Cap, shift collar base outward by dzInner so 10 mm flange hugs inner cap surface!
+    let extraOutMm = 0;
+    if (rf.item.face === 'cap_c1' || rf.item.face === 'cap_c2') {
+      const comp = foldGraph.faceToComponent.get(rf.item.face);
+      if (!comp || comp.isPureEndCap) {
+        extraOutMm = getDetachedEndCapInnerOffsetMm(
+          rf.item.face === 'cap_c1' ? config.c1 : config.c2,
+          t
+        );
+      }
+    }
+    const shiftedBasis =
+      extraOutMm > 0
+        ? {
+            ...base,
+            origin: {
+              x: base.origin.x - base.ey.x * extraOutMm,
+              y: base.origin.y - base.ey.y * extraOutMm,
+              z: base.origin.z - base.ey.z * extraOutMm,
+            },
+          }
+        : base;
+    const built = buildCollarAttachment3D(rf, config, shiftedBasis);
+    if (built) collars.push(built);
+  }
+
+  const makeFaceAxes = (f: FaceId) => {
+    const b = getFaceBasis3D(f, W, H, L);
+    return {
+      ex: [b.ex.x, b.ex.y, b.ex.z] as [number, number, number],
+      ey: [b.ey.x, b.ey.y, b.ey.z] as [number, number, number],
+      ez: [b.ez.x, b.ez.y, b.ez.z] as [number, number, number],
+    };
+  };
+  const faceWorldAxes: UnfoldableDuctRig['faceWorldAxes'] = {
+    top: makeFaceAxes('top'),
+    bottom: makeFaceAxes('bottom'),
+    left: makeFaceAxes('left'),
+    right: makeFaceAxes('right'),
+    cap_c1: makeFaceAxes('cap_c1'),
+    cap_c2: makeFaceAxes('cap_c2'),
+  };
+
   const edgeHitStrips = buildEdgeHitStrips(foldGraph, W, H, L, t);
 
   const trEdge = foldGraph.edges.TR;
@@ -1801,6 +1981,10 @@ export function buildUnfoldableDuctRig(
     pieces,
     weldBeads,
     accessories,
+    collars,
+    detachedCapHoleInteractives,
+    faceToPieceId,
+    faceWorldAxes,
     edgeHitStrips,
     foldGraph,
     W,
@@ -1823,6 +2007,10 @@ export function disposeUnfoldableDuctRig(rig: UnfoldableDuctRig): void {
   const disposeWall = (w: WallRigNode) => {
     w.geometry.dispose();
     w.edgesGeometry.dispose();
+    w.holeInteractives.forEach((hi) => {
+      hi.hitGeometry.dispose();
+      hi.highlightRimGeometry.dispose();
+    });
     w.flangeHinges.forEach(disposeHinge);
     w.childWalls.forEach(disposeWall);
   };
@@ -1831,6 +2019,20 @@ export function disposeUnfoldableDuctRig(rig: UnfoldableDuctRig): void {
   rig.accessories.forEach((a) => {
     a.geometry.dispose();
     a.edgesGeometry?.dispose();
+  });
+  rig.detachedCapHoleInteractives.forEach((grp) => {
+    grp.interactives.forEach((hi) => {
+      hi.hitGeometry.dispose();
+      hi.highlightRimGeometry.dispose();
+    });
+  });
+  rig.collars.forEach((c) => {
+    c.geometry.dispose();
+    c.edgesGeometry?.dispose();
+    c.subAccessories.forEach((sa) => {
+      sa.geometry.dispose();
+      sa.edgesGeometry?.dispose();
+    });
   });
 }
 

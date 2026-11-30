@@ -113,3 +113,23 @@ Giữ nguyên ID nội bộ trong mã nguồn (`'TL'`, `'TR'`, `'BR'`, `'BL'`, `
   - `Cạnh tiếp giáp bịt Kết nối 1` / `Kết nối 2`: **`Kết nối 1 – Trên`**, **`Kết nối 1 – Dưới`**, **`Kết nối 1 – Trái`**, **`Kết nối 1 – Phải`** (tương tự cho `Kết nối 2`).
 - **Từ khóa bị cấm tuyệt đối trên toàn bộ giao diện (kể cả Menu sản phẩm):**
   - `SVG`, `kg`, `cửa gió`, `van gió`, `Hàn chồng`, `xước mịn`, `xước mờ`.
+
+---
+
+## 5. Quy trình Preview & Phát hành bắt buộc (GitHub Pages)
+
+> **Nguyên tắc:** Không dùng `localhost` và không xuất file HTML cục bộ cho người dùng kiểm thử. Mọi bản xem thử đều phải chạy trực tiếp qua đường dẫn preview riêng trên GitHub Pages mà không ảnh hưởng trang công khai chính.
+
+1. **Bước 1 — Đẩy bản xem thử (`preview/`):**
+   - Sau **MỌI** lần thêm tính năng hoặc sửa code, luôn chạy `npm run build` (`tsc -b && vite build`, đảm bảo **0 lỗi**) rồi build bản preview với base path riêng (`npx vite build --base=/DUCT3D/preview/`).
+   - Chỉ đẩy kết quả build vào thư mục `preview/` trên nhánh `gh-pages` để xem tại **`https://eusteel.github.io/DUCT3D/preview/`**.
+   - **Tuyệt đối KHÔNG** ghi đè trang công khai chính (`https://eusteel.github.io/DUCT3D/`) và **KHÔNG** commit/push lên nhánh `main` ở bước này.
+   - Tự kiểm tra lại link trả về HTTP 200 và nạp đúng bundle mới trước khi gửi đường dẫn cho người dùng.
+2. **Bước 2 — Chờ người dùng nghiệm thu:**
+   - **Dừng chờ** người dùng mở link xem thử (`https://eusteel.github.io/DUCT3D/preview/`) và xác nhận **"Đạt / Chốt"**.
+3. **Bước 3 — Phát hành chính thức & dọn dẹp (chỉ khi đã được duyệt):**
+   - Cập nhật `SYNC_FOR_GEMINI.md`.
+   - Commit & push mã nguồn lên nhánh `main`.
+   - Build cập nhật trang công khai chính **`https://eusteel.github.io/DUCT3D/`** (trên nhánh `gh-pages`).
+   - Xóa sạch thư mục `preview/` trên nhánh `gh-pages` (đưa link preview về `404`).
+

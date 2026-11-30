@@ -48,6 +48,8 @@ export function BlankAnalysisTab({
   const blankLength = config.L + c1Allow + c2Allow;
 
   const totalArea = pieces.reduce((sum, p) => sum + p.areaM2, 0);
+  const totalCutoutArea = pieces.reduce((sum, p) => sum + (p.cutoutAreaM2 ?? 0), 0);
+  const totalCutoutCount = pieces.reduce((sum, p) => sum + (p.cutoutCount ?? 0), 0);
   const anyExceeds = pieces.some((p) => p.cutOrientation === 'can_noi_c');
   const anyOverlap2D = pieces.some((p) => p.hasOverlap2D);
   const anyRollFormer =
@@ -78,6 +80,14 @@ export function BlankAnalysisTab({
                 ? `${pieces.length - endCapCount} thân + ${endCapCount} bịt đầu`
                 : `${pieces.length} mảnh thân ống`}
           </div>
+          {totalCutoutCount > 0 && (
+            <div
+              id="kpi-cutout-deduction"
+              className="mt-1 font-mono text-[9.5px] leading-tight font-medium text-emerald-300"
+            >
+              Đã trừ lỗ khoét (−{totalCutoutArea.toFixed(3)} m²)
+            </div>
+          )}
         </div>
         <div
           id="kpi-sheet-width"
@@ -318,6 +328,14 @@ export function BlankAnalysisTab({
                         </span>
                       </div>
                     </>
+                  )}
+                  {p.cutoutCount && p.cutoutCount > 0 && p.cutoutAreaM2 !== undefined && (
+                    <div className="flex justify-between text-emerald-300/90">
+                      <span>Đã trừ lỗ khoét ({p.cutoutCount} lỗ):</span>
+                      <span className="font-mono font-medium">
+                        −{p.cutoutAreaM2.toFixed(3)} m²
+                      </span>
+                    </div>
                   )}
                   <div className="flex justify-between border-t border-[#1f2938] pt-1">
                     <span>Diện tích:</span>

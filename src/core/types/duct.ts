@@ -1,3 +1,5 @@
+import type { FaceFeatureItem } from '../../addons/face-features/types';
+
 export type SheetMaterialType = 'galvanized' | 'inox';
 
 export type GalvanizedThickness = 0.58 | 0.75 | 0.95 | 1.15 | 1.2 | 1.5;
@@ -147,6 +149,8 @@ export interface DuctConfig {
   stiffenerRibs: boolean; // Gân tăng cứng thẳng
   showFaceLabels: boolean; // Nhãn mặt đánh dấu trong lòng ống (1-A, 1-B, 1-C...) — mặc định BẬT
   materialMode: MaterialMode; // Vật liệu thật (Tôn Mạ Kẽm / Inox) ↔ Tô màu kỹ thuật
+  /** Phân hệ 8 — Danh sách Lỗ trổ & Cổ trích gắn trên các mặt ống */
+  faceFeatures?: FaceFeatureItem[];
 }
 
 export interface ResolvedCornerSeam {
@@ -169,10 +173,11 @@ export interface WorkshopSettings {
 }
 
 export type SelectionTarget =
-  | { kind: 'piece'; partCode: string }
+  | { kind: 'piece'; partCode: string; face?: FaceId }
   | { kind: 'end'; endKey: 'c1' | 'c2' }
   | { kind: 'seam'; cornerId: CornerId }
   | { kind: 'edge'; edgeId: FoldEdgeId }
+  | { kind: 'feature'; featureId: string }
   | null;
 
 export interface ContextMenuState {
@@ -228,7 +233,11 @@ export interface PieceBlankInfo {
   developedWidth: number; // mm (total flat blank width across X)
   blankLength: number; // mm (total flat blank height across Y)
   bendCount: number; // number of 90° internal bends
-  areaM2: number; // m²
+  areaM2: number; // m² (net area after subtracting face cutouts)
+  /** Total area of punched holes subtracted from this piece (m²) */
+  cutoutAreaM2?: number;
+  /** Number of cutouts located on this piece */
+  cutoutCount?: number;
   cutOrientation: 'ngang_chuan' | 'doc_6000' | 'can_noi_c';
   cutNote: string;
   hasOverlap2D?: boolean;

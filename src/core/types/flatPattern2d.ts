@@ -5,7 +5,7 @@
  * while fittings without 2D unfolding simply disable the 2D toggle.
  */
 
-import type { EdgeJoinMode, FoldEdgeId } from './duct';
+import type { EdgeJoinMode, FaceId, FoldEdgeId } from './duct';
 
 export interface Point2D {
   x: number; // mm
@@ -21,6 +21,8 @@ export type VertexFeatureTag =
   | 'bend_notch'
   | 'flange_tip'
   | 'seam_corner'
+  | 'cutout_corner'
+  | 'cutout_arc'
   | 'custom';
 
 export interface EditableVertex2D {
@@ -28,6 +30,8 @@ export interface EditableVertex2D {
   x: number; // mm (piece-local)
   y: number; // mm (piece-local)
   tag?: VertexFeatureTag;
+  /** Optional DXF/CAD arc bulge (in SVG Y-down space; negated when projected to CAD Y-up) */
+  bulge?: number;
 }
 
 export type SegmentFeatureKind =
@@ -48,6 +52,26 @@ export interface EditableSegment2D {
 }
 
 /**
+ * Exact analytic 2D cutout metadata (in piece-local SVG Y-down mm coordinates)
+ * so 2D viewer, Print/PDF, and DXF exporter render razor-sharp circles & ovals (bulge = 1)
+ * with zero polygon faceting.
+ */
+export interface CutoutPrimitive2D {
+  kind: 'rect' | 'round' | 'oval';
+  cx: number;
+  cy: number;
+  widthMm: number;
+  heightMm: number;
+  diameterMm?: number;
+  ovalBMm?: number;
+  ovalAMm?: number;
+  ovalStraightSMm?: number;
+  /** Unit vector along oval major axis in piece-local 2D SVG coordinates */
+  majorDirX?: number;
+  majorDirY?: number;
+}
+
+/**
  * Open structured 2D contour representation (editable vertices + segments)
  * instead of baked SVG path strings — enabling future interactive 2D bevel/notch
  * editing and basic CAD drawing tools directly on the 2D blueprint.
@@ -57,6 +81,17 @@ export interface EditableContour2D {
   closed: boolean;
   vertices: EditableVertex2D[];
   segments: EditableSegment2D[];
+  /** Optional link back to a Phase 8 face feature item for 2D direct selection */
+  featureId?: string;
+  /** Optional concise cutout label rendered on 2D blueprint (excluded from DXF) */
+  label?: string;
+  /** Optional yellow warning indicator on 2D blueprint */
+  hasWarning?: boolean;
+  /** Optional exact analytic cutout shape for crisp arcs & bulge=1 DXF export */
+  cutoutPrimitive?: CutoutPrimitive2D;
+  /** Optional unit vectors mapping face-local (+X, +Z) into piece-local 2D SVG space (for accurate 2D dragging on rotated nets) */
+  faceUnitX?: Point2D;
+  faceUnitZ?: Point2D;
 }
 
 export interface Line2D {
@@ -103,10 +138,18 @@ export interface Dimension2D {
   offset: number;
   /** Formatted text label (e.g. '2038', '+31', 'W=500', 'L=1100') */
   label: string;
-  /** 'total' = bold primary dimension; 'segment' = chain breakdown; 'detail' = rib/notch callout */
-  tier: 'total' | 'segment' | 'detail';
+  /** 'total' = bold primary dimension; 'segment' = chain breakdown; 'detail' = rib/notch callout; 'hole' = cutout size/position */
+  tier: 'total' | 'segment' | 'detail' | 'hole';
   /** Optional accent color hint */
   accent?: 'default' | 'sky' | 'amber' | 'red' | 'blue';
+}
+
+export interface FaceHitZone2D {
+  face: FaceId;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 export interface Callout2D {
@@ -162,6 +205,10 @@ export interface FlatPatternPiece {
   widthMm: number; // X span (developedWidth)
   heightMm: number; // Y span (blankLength)
   areaM2: number;
+  /** Area subtracted by punched cutouts on this piece (m²) */
+  cutoutAreaM2?: number;
+  /** Number of punched cutouts on this piece */
+  cutoutCount?: number;
   bendCount: number;
   /** Placement origin on the global 2D nesting canvas (mm) */
   originX: number;
@@ -184,6 +231,8 @@ export interface FlatPatternPiece {
   ribLines: Line2D[];
   /** Interactive shared edges (bends & seams) clickable/right-clickable directly on 2D */
   interactiveEdges?: InteractiveEdge2D[];
+  /** Interactive per-face hit regions for accurate right-click '+ Trổ lỗ / Cổ trích mặt này' on 2D */
+  faceHitZones?: FaceHitZone2D[];
   /** Wall face watermarks inside multi-wall pieces (TRÊN, TRÁI, DƯỚI, PHẢI, BỊT C1...) */
   wallLabels: WallRegionLabel2D[];
   /** Mechanical extension & dimension lines */
@@ -212,6 +261,8 @@ export interface FlatPatternDocument {
   rollFormerLimitMm: number; // e.g., 1900 mm
   ribPitchMm: number; // e.g., 210 mm
   totalAreaM2: number;
+  /** Total punched cutout area subtracted across all pieces (m²) */
+  totalCutoutAreaM2?: number;
   pieces: FlatPatternPiece[];
   /** Global bounding box of all laid-out pieces including dimension gutters (mm) */
   bounds: {
