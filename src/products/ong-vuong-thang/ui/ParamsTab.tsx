@@ -43,7 +43,7 @@ import type {
   WorkshopSettings,
 } from '../../../core/types/duct';
 import { NumericDraftInput } from '../../../core/ui/NumericDraftInput';
-import { FaceFeatureAccordion, type CreationHoleKind } from '../../../addons/face-features';
+import { FaceFeatureAccordion, type CreationFeatureKind } from '../../../addons/face-features';
 
 interface ParamsTabProps {
   config: DuctConfig;
@@ -61,8 +61,9 @@ interface ParamsTabProps {
   onSetEdgeMode: (edgeId: FoldEdgeId, nextMode: EdgeJoinMode) => void;
   onApplyFreeMergePreset: (preset: FreeMergePresetId) => void;
   onSwapSeams: () => void;
-  onAddFaceFeature: (face: FaceId, kind: CreationHoleKind) => void;
+  onAddFaceFeature: (face: FaceId, kind: CreationFeatureKind) => void;
   onDeleteFaceFeature: (featureId: string) => void;
+  onClearAllFaceFeatures: () => void;
 }
 
 const STEP_PRESETS = [10, 50, 100] as const;
@@ -229,6 +230,7 @@ export function ParamsTab({
   onSwapSeams,
   onAddFaceFeature,
   onDeleteFaceFeature,
+  onClearAllFaceFeatures,
 }: ParamsTabProps) {
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [dimStep, setDimStep] = useState<number>(50);
@@ -934,6 +936,7 @@ export function ParamsTab({
           onOpenInspector({ kind: 'feature', featureId })
         }
         onDeleteFeature={onDeleteFaceFeature}
+        onClearAllFeatures={onClearAllFaceFeatures}
       />
 
       {/* Straight Stiffener Ribs Summary */}

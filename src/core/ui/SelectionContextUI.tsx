@@ -67,13 +67,54 @@ import {
 import type { FlatPatternDocument } from '../types/flatPattern2d';
 import { NumericDraftInput } from './NumericDraftInput';
 
+type AddFaceFeatureKind =
+  | 'rect'
+  | 'round'
+  | 'inspection_hatch'
+  | 'access_door'
+  | 'threaded_nipple'
+  | 'hanging_lug';
+
 function formatFeatureSummary(
   feat: NonNullable<DuctConfig['faceFeatures']>[number] | undefined
 ): { badge: string; title: string; subtitle: string } {
   if (!feat) {
-    return { badge: 'Lỗ trổ', title: 'Lỗ trổ / Cổ trích', subtitle: '' };
+    return { badge: 'Phụ kiện', title: 'Lỗ trổ / Phụ kiện mặt', subtitle: '' };
   }
   const faceShort = FACE_SHORT_LABELS[feat.face];
+  const cat = feat.featureCategory ?? 'hole_collar';
+  if (cat === 'inspection_hatch') {
+    return {
+      badge: `Mặt ${faceShort}`,
+      title: `Nắp thăm ${Math.round(feat.rectWidthMm)}×${Math.round(feat.rectLengthMm)}`,
+      subtitle: 'Hộp 30 • Tai chuồn',
+    };
+  }
+  if (cat === 'access_door') {
+    const isEI = feat.accessDoorVariant === 'ei_fire';
+    return {
+      badge: `Mặt ${faceShort}`,
+      title: `${isEI ? 'Cửa thăm EI' : 'Cửa thăm tôn'} ${Math.round(feat.rectWidthMm)}×${Math.round(feat.rectLengthMm)}`,
+      subtitle: 'Lắp chìm',
+    };
+  }
+  if (cat === 'threaded_nipple') {
+    return {
+      badge: `Mặt ${faceShort}`,
+      title: `Ống ren chờ D${Math.round(feat.diameterMm)}`,
+      subtitle: `L${Math.round(feat.nippleLengthMm ?? 50)}`,
+    };
+  }
+  if (cat === 'hanging_lug') {
+    const style = feat.lugStyle === 'u_bracket' ? 'U' : 'V';
+    const w = Math.round(feat.lugWidthMm ?? 50);
+    const b = Math.round(feat.lugBaseLegMm ?? 50);
+    return {
+      badge: `Mặt ${faceShort}`,
+      title: `Tai treo ${style} ${w}×${b}`,
+      subtitle: `D${feat.lugHoleDiameterMm ?? 12} • Không khoét`,
+    };
+  }
   const shapeText =
     feat.holeType === 'round'
       ? `Tròn Ø${Math.round(feat.diameterMm)}`
@@ -132,7 +173,7 @@ export interface SelectionContextUIProps {
   onSetEdgeMode: (edgeId: FoldEdgeId, nextMode: EdgeJoinMode) => void;
   onSwapEdgeMerge: (mergeEdgeId: FoldEdgeId, splitEdgeId: FoldEdgeId) => void;
   onPatchConfig: (patch: Partial<DuctConfig>) => void;
-  onAddFaceFeature?: (face: FaceId, kind: 'rect' | 'round') => void;
+  onAddFaceFeature?: (face: FaceId, kind: AddFaceFeatureKind) => void;
   onDeleteFaceFeature?: (featureId: string) => void;
   renderFeatureInspector?: (featureId: string) => ReactNode;
 }
@@ -256,40 +297,88 @@ export function SelectionContextUI({
                 </div>
 
                 <div className="space-y-1 p-1.5">
-                  <button
-                    id="ctx-add-face-feature-rect"
-                    type="button"
-                    onClick={() => {
-                      onAddFaceFeature?.(targetFace, 'rect');
-                      onCloseContextMenu();
-                    }}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2.5 py-1.5 text-left text-[11.5px] font-semibold text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/24 hover:text-white"
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      <Square className="h-3.5 w-3.5 text-sky-400" />
-                      <span>+ Thêm lỗ / cổ Vuông</span>
-                    </span>
-                    <span className="shrink-0 rounded bg-sky-500/25 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-100">
-                      {FACE_SHORT_LABELS[targetFace]}
-                    </span>
-                  </button>
-                  <button
-                    id="ctx-add-face-feature-round"
-                    type="button"
-                    onClick={() => {
-                      onAddFaceFeature?.(targetFace, 'round');
-                      onCloseContextMenu();
-                    }}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2.5 py-1.5 text-left text-[11.5px] font-semibold text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/24 hover:text-white"
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      <Circle className="h-3.5 w-3.5 text-sky-400" />
-                      <span>+ Thêm lỗ / cổ Tròn</span>
-                    </span>
-                    <span className="shrink-0 rounded bg-sky-500/25 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-100">
-                      {FACE_SHORT_LABELS[targetFace]}
-                    </span>
-                  </button>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      id="ctx-add-face-feature-rect"
+                      type="button"
+                      onClick={() => {
+                        onAddFaceFeature?.(targetFace, 'rect');
+                        onCloseContextMenu();
+                      }}
+                      className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2 py-1.5 text-[11px] font-semibold text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/24 hover:text-white"
+                    >
+                      <Square className="h-3 w-3 text-sky-400" />
+                      <span>+ Vuông</span>
+                    </button>
+                    <button
+                      id="ctx-add-face-feature-round"
+                      type="button"
+                      onClick={() => {
+                        onAddFaceFeature?.(targetFace, 'round');
+                        onCloseContextMenu();
+                      }}
+                      className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2 py-1.5 text-[11px] font-semibold text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/24 hover:text-white"
+                    >
+                      <Circle className="h-3 w-3 text-sky-400" />
+                      <span>+ Tròn</span>
+                    </button>
+                  </div>
+                  <div className="rounded-lg border border-[#1f2e44] bg-[#0c1320] p-1">
+                    <div className="mb-1 flex items-center justify-between px-1">
+                      <span className="text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+                        Phụ kiện gắn mặt
+                      </span>
+                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-200">
+                        {FACE_SHORT_LABELS[targetFace]}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        id="ctx-add-face-feature-hatch"
+                        type="button"
+                        onClick={() => {
+                          onAddFaceFeature?.(targetFace, 'inspection_hatch');
+                          onCloseContextMenu();
+                        }}
+                        className="rounded border border-[#243248] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/15 hover:text-white"
+                      >
+                        Nắp thăm
+                      </button>
+                      <button
+                        id="ctx-add-face-feature-door"
+                        type="button"
+                        onClick={() => {
+                          onAddFaceFeature?.(targetFace, 'access_door');
+                          onCloseContextMenu();
+                        }}
+                        className="rounded border border-[#243248] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/15 hover:text-white"
+                      >
+                        Cửa thăm
+                      </button>
+                      <button
+                        id="ctx-add-face-feature-nipple"
+                        type="button"
+                        onClick={() => {
+                          onAddFaceFeature?.(targetFace, 'threaded_nipple');
+                          onCloseContextMenu();
+                        }}
+                        className="rounded border border-[#243248] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/15 hover:text-white"
+                      >
+                        Ống ren chờ
+                      </button>
+                      <button
+                        id="ctx-add-face-feature-lug"
+                        type="button"
+                        onClick={() => {
+                          onAddFaceFeature?.(targetFace, 'hanging_lug');
+                          onCloseContextMenu();
+                        }}
+                        className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-center text-[10.5px] font-medium text-emerald-200 transition-colors hover:border-emerald-400/60 hover:bg-emerald-500/20 hover:text-white"
+                      >
+                        Tai treo
+                      </button>
+                    </div>
+                  </div>
                   <button
                     id="ctx-focus-piece"
                     type="button"
@@ -782,7 +871,7 @@ export function SelectionContextUI({
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium text-sky-200 transition-colors hover:bg-sky-500/18 hover:text-white"
                   >
                     <Sliders className="h-3.5 w-3.5 text-sky-400" />
-                    <span>Chỉnh lỗ / cổ</span>
+                    <span>Chỉnh thông số</span>
                   </button>
                   <button
                     id="ctx-feature-delete"
@@ -794,7 +883,7 @@ export function SelectionContextUI({
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium text-red-300 transition-colors hover:bg-red-500/18 hover:text-red-100"
                   >
                     <Trash2 className="h-3.5 w-3.5 text-red-400" />
-                    <span>Xóa lỗ trổ</span>
+                    <span>Xóa</span>
                   </button>
                 </div>
               </div>
@@ -1118,8 +1207,8 @@ export function SelectionContextUI({
                             : 'cap_c1'
                           : piece.walls[0] ?? 'top');
                       return (
-                        <div className="rounded-lg border border-sky-500/30 bg-sky-500/8 p-2">
-                          <div className="mb-1.5 flex items-center justify-between">
+                        <div className="space-y-2 rounded-lg border border-sky-500/30 bg-sky-500/8 p-2">
+                          <div className="flex items-center justify-between">
                             <span className="text-[10.5px] font-semibold text-sky-200">
                               + Thêm lỗ / cổ:
                             </span>
@@ -1146,6 +1235,45 @@ export function SelectionContextUI({
                               <Circle className="h-3 w-3" />
                               <span>Tròn</span>
                             </button>
+                          </div>
+                          <div className="border-t border-sky-500/20 pt-1.5">
+                            <div className="mb-1 text-[10px] font-semibold text-slate-300">
+                              Phụ kiện gắn mặt:
+                            </div>
+                            <div className="grid grid-cols-2 gap-1">
+                              <button
+                                id="btn-inspector-add-hatch"
+                                type="button"
+                                onClick={() => onAddFaceFeature?.(targetFace, 'inspection_hatch')}
+                                className="rounded border border-[#283a54] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/18 hover:text-white"
+                              >
+                                Nắp thăm
+                              </button>
+                              <button
+                                id="btn-inspector-add-door"
+                                type="button"
+                                onClick={() => onAddFaceFeature?.(targetFace, 'access_door')}
+                                className="rounded border border-[#283a54] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/18 hover:text-white"
+                              >
+                                Cửa thăm
+                              </button>
+                              <button
+                                id="btn-inspector-add-nipple"
+                                type="button"
+                                onClick={() => onAddFaceFeature?.(targetFace, 'threaded_nipple')}
+                                className="rounded border border-[#283a54] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/18 hover:text-white"
+                              >
+                                Ống ren chờ
+                              </button>
+                              <button
+                                id="btn-inspector-add-lug"
+                                type="button"
+                                onClick={() => onAddFaceFeature?.(targetFace, 'hanging_lug')}
+                                className="rounded border border-emerald-500/35 bg-emerald-500/12 px-2 py-1 text-center text-[10.5px] font-semibold text-emerald-200 transition-colors hover:border-emerald-400/65 hover:bg-emerald-500/22 hover:text-white"
+                              >
+                                Tai treo
+                              </button>
+                            </div>
                           </div>
                         </div>
                       );

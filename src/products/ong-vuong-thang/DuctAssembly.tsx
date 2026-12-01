@@ -4,8 +4,10 @@ import * as THREE from 'three';
 import {
   computeDraggedFeaturePatch,
   resolveFaceFeature,
+  type BuiltFeatureAnimatedPart,
   type FaceFeatureItem,
   type FeatureDragSnapStep,
+  type FeatureMeshMaterialKind,
 } from '../../addons/face-features';
 import { MM_TO_M } from '../../core/constants';
 import type { AccessoryKind, BuiltFaceLabel } from '../../core/flanges/endConnectionBuilder';
@@ -39,21 +41,33 @@ function cloneMaterialWithSelectionGlow(
   return cloned;
 }
 
+const _tmpAssemblyInv = new THREE.Matrix4();
+const _tmpFaceLocal = new THREE.Matrix4();
+const _tmpFacePos = new THREE.Vector3();
+const _tmpFaceQuat = new THREE.Quaternion();
+const _tmpFaceScale = new THREE.Vector3();
+const _tmpOutNormal = new THREE.Vector3();
+
 function applyRigTransforms(
   rig: UnfoldableDuctRig,
   materialSet: DuctMaterialSet,
   endCapMaterials: THREE.MeshStandardMaterial[],
   extraFadeMaterials: THREE.MeshStandardMaterial[],
+  collarFadeMaterials: THREE.MeshStandardMaterial[],
   accessoryEdgeMaterial: THREE.LineBasicMaterial,
+  collarEdgeMaterial: THREE.LineBasicMaterial,
   baseEdgeOpacity: number,
   seamLock: number,
   explodeRatio: number,
   unfoldRatio: number,
+  assemblyRoot: THREE.Group | null,
   pieceRootMap: Map<string, THREE.Group>,
+  faceGroupMap: Map<FaceId, THREE.Group>,
   wallHingeMap: Map<string, { group: THREE.Group; node: WallRigNode; pieceId: string }>,
   detailHingeMap: Map<string, { group: THREE.Group; node: HingeSegmentNode; pieceId: string }>,
   accessoryMap: Map<string, THREE.Group>,
   collarMap: Map<string, THREE.Group>,
+  animatedPartMap: Map<string, { group: THREE.Group; part: BuiltFeatureAnimatedPart }>,
   weldGroup: THREE.Group | null
 ): void {
   const poseByPiece = new Map<string, ReturnType<typeof evaluatePieceRuntimePose>>();
@@ -124,42 +138,54 @@ function applyRigTransforms(
     );
   }
 
-  // 60fps detached Straight Collars: sync with host piece explode, slide outward along face normal & fade 1 -> 0.28 during 0->30% unfold
+  // Phase 8A + 8B face-mounted accessories:
+  // - On Mở phôi 3D (unfold > 0): rapidly fade 1 -> 0 in 0% -> 8% and HIDE completely (visible = false) so flat blank is 100% clean!
+  // - On Tách mảnh (explode > 0): follow host face's exact live pose/orientation (even on 1-piece O-duct opening!) and slide cleanly outward along live face normal!
+  const collarFadeProgress = Math.min(1, Math.max(0, unfoldRatio / 0.08));
+  const collarVisible = unfoldRatio < 0.08;
+  const collarOpacity = 1 - collarFadeProgress;
+  const collarTranslucent = collarFadeProgress > 0.005;
+
+  let hasLiveAssemblyInv = false;
+  if (collarVisible && rig.collars.length > 0 && assemblyRoot) {
+    assemblyRoot.updateMatrixWorld(true);
+    _tmpAssemblyInv.copy(assemblyRoot.matrixWorld).invert();
+    hasLiveAssemblyInv = true;
+  }
+
   for (const collar of rig.collars) {
     const grp = collarMap.get(collar.id);
     if (!grp) continue;
-    let hostDxM = 0;
-    let hostDyM = 0;
-    let hostDzM = 0;
-    const keepWithHost = 1 - detRetract;
+    grp.visible = collarVisible;
+    if (!collarVisible) continue;
 
-    const ownerPieceId = rig.faceToPieceId[collar.face];
-    if (ownerPieceId) {
-      const ownerPiece = rig.pieces.find((p) => p.id === ownerPieceId);
-      const pose = poseByPiece.get(ownerPieceId);
-      if (ownerPiece && pose) {
-        hostDxM = (pose.positionM[0] - ownerPiece.foldedCenterMm[0] * MM_TO_M) * keepWithHost;
-        hostDyM = (pose.positionM[1] - ownerPiece.foldedCenterMm[1] * MM_TO_M) * keepWithHost;
-        hostDzM = (pose.positionM[2] - ownerPiece.foldedCenterMm[2] * MM_TO_M) * keepWithHost;
-      }
-    } else if (collar.face === 'cap_c1' || collar.face === 'cap_c2') {
+    const slideM = explodeRatio * collar.explodeOutwardMm * MM_TO_M;
+    const hostFaceGrp = hasLiveAssemblyInv ? faceGroupMap.get(collar.face) : undefined;
+    if (hostFaceGrp) {
+      _tmpFaceLocal.copy(_tmpAssemblyInv).multiply(hostFaceGrp.matrixWorld);
+      _tmpFaceLocal.decompose(_tmpFacePos, _tmpFaceQuat, _tmpFaceScale);
+      // Face-local -Y is always outward normal!
+      _tmpOutNormal.set(0, -1, 0).applyQuaternion(_tmpFaceQuat).normalize();
+      grp.position.copy(_tmpFacePos).addScaledVector(_tmpOutNormal, slideM);
+      grp.quaternion.copy(_tmpFaceQuat);
+      continue;
+    }
+
+    let hostDzM = 0;
+    if (collar.face === 'cap_c1' || collar.face === 'cap_c2') {
       const endKey = collar.face === 'cap_c1' ? 'c1' : 'c2';
       const capAcc = rig.accessories.find((a) => a.kind === 'end_cap' && a.endKey === endKey);
       if (capAcc?.kinematics) {
         const k = capAcc.kinematics;
-        const capAx =
-          ((1 - seamLock) * k.unseamedAxialMm + explodeRatio * k.explodeAxialMm) * keepWithHost;
+        const capAx = (1 - seamLock) * k.unseamedAxialMm + explodeRatio * k.explodeAxialMm;
         hostDzM = k.endSign * capAx * MM_TO_M;
       }
     }
 
-    const slideMm =
-      explodeRatio * collar.explodeOutwardMm * keepWithHost +
-      detRetract * collar.unfoldOutwardMm;
     grp.position.set(
-      collar.basePositionM[0] + hostDxM + collar.outwardNormalWorld[0] * slideMm * MM_TO_M,
-      collar.basePositionM[1] + hostDyM + collar.outwardNormalWorld[1] * slideMm * MM_TO_M,
-      collar.basePositionM[2] + hostDzM + collar.outwardNormalWorld[2] * slideMm * MM_TO_M
+      collar.basePositionM[0] + collar.outwardNormalWorld[0] * slideM,
+      collar.basePositionM[1] + collar.outwardNormalWorld[1] * slideM,
+      collar.basePositionM[2] + hostDzM + collar.outwardNormalWorld[2] * slideM
     );
     grp.quaternion.set(
       collar.baseQuaternion[0],
@@ -168,6 +194,27 @@ function applyRigTransforms(
       collar.baseQuaternion[3]
     );
   }
+
+  // 60fps Phase 8B articulated sub-parts driven STRICTLY by Tách mảnh (explodeRatio):
+  // - Nắp thăm: lid + 4 wing nuts lift extra 115 mm outward from collar
+  // - Cửa thăm: door leaf swings open 0° -> 90° outward around chosen hinge edge + slight 14 mm outward lift
+  animatedPartMap.forEach(({ group, part }) => {
+    const tx = (part.retractTranslateLocalMm?.[0] ?? 0) * explodeRatio * MM_TO_M;
+    const ty = (part.retractTranslateLocalMm?.[1] ?? 0) * explodeRatio * MM_TO_M;
+    const tz = (part.retractTranslateLocalMm?.[2] ?? 0) * explodeRatio * MM_TO_M;
+    group.position.set(
+      part.pivotLocalM[0] + tx,
+      part.pivotLocalM[1] + ty,
+      part.pivotLocalM[2] + tz
+    );
+    if (part.hingeAxis && part.hingeMaxAngleRad) {
+      const ang = part.hingeMaxAngleRad * explodeRatio;
+      group.rotation.x = part.hingeAxis === 'x' ? ang : 0;
+      group.rotation.z = part.hingeAxis === 'z' ? ang : 0;
+    } else {
+      group.rotation.set(0, 0, 0);
+    }
+  });
 
   const accMats: THREE.MeshStandardMaterial[] = [
     materialSet.bracketRealistic,
@@ -190,6 +237,16 @@ function applyRigTransforms(
   materialSet.lcctWireMeshRealistic.opacity = accOpacity;
   materialSet.lcctWireMeshTechnical.opacity = accOpacity;
   accessoryEdgeMaterial.opacity = baseEdgeOpacity * accOpacity;
+
+  for (const mat of collarFadeMaterials) {
+    if (mat.transparent !== collarTranslucent) {
+      mat.transparent = collarTranslucent;
+      mat.depthWrite = !collarTranslucent;
+      mat.needsUpdate = true;
+    }
+    mat.opacity = collarOpacity;
+  }
+  collarEdgeMaterial.opacity = baseEdgeOpacity * collarOpacity;
 
   if (weldGroup) {
     weldGroup.visible = seamLock > 0.85 && explodeRatio < 0.02 && unfoldRatio < 0.02;
@@ -363,6 +420,11 @@ interface WallBranchProps {
   pieceSelectedMaterials: THREE.MeshStandardMaterial[];
   detailSelectedMaterials: THREE.MeshStandardMaterial[];
   edgeMaterial: THREE.LineBasicMaterial;
+  onRegisterFaceGroup: (
+    face: FaceId,
+    group: THREE.Group | null,
+    prevGroup: THREE.Group | null
+  ) => void;
   onRegisterWallHinge: (id: string, group: THREE.Group | null, node: WallRigNode) => void;
   onRegisterDetailHinge: (id: string, group: THREE.Group | null, node: HingeSegmentNode) => void;
   onClickTarget: (e: ThreeEvent<MouseEvent>, target: NonNullable<SelectionTarget>) => void;
@@ -382,6 +444,7 @@ function WallBranch({
   pieceSelectedMaterials,
   detailSelectedMaterials,
   edgeMaterial,
+  onRegisterFaceGroup,
   onRegisterWallHinge,
   onRegisterDetailHinge,
   onClickTarget,
@@ -390,6 +453,16 @@ function WallBranch({
   onFeaturePointerDown,
   onFeatureHover,
 }: WallBranchProps) {
+  const wallGroupRef = useRef<THREE.Group | null>(null);
+  const attachWallGroupRef = (el: THREE.Group | null) => {
+    if (el) {
+      wallGroupRef.current = el;
+      onRegisterFaceGroup(node.face, el, null);
+    } else {
+      onRegisterFaceGroup(node.face, null, wallGroupRef.current);
+      wallGroupRef.current = null;
+    }
+  };
   const pieceTarget: NonNullable<SelectionTarget> = {
     kind: 'piece',
     partCode,
@@ -501,6 +574,7 @@ function WallBranch({
           pieceSelectedMaterials={pieceSelectedMaterials}
           detailSelectedMaterials={detailSelectedMaterials}
           edgeMaterial={edgeMaterial}
+          onRegisterFaceGroup={onRegisterFaceGroup}
           onRegisterWallHinge={onRegisterWallHinge}
           onRegisterDetailHinge={onRegisterDetailHinge}
           onClickTarget={onClickTarget}
@@ -514,7 +588,11 @@ function WallBranch({
   );
 
   if (node.isRoot) {
-    return <group name={`wall-${node.id}`}>{wallBody}</group>;
+    return (
+      <group name={`wall-${node.id}`} ref={attachWallGroupRef}>
+        {wallBody}
+      </group>
+    );
   }
 
   return (
@@ -524,7 +602,11 @@ function WallBranch({
       ref={(el) => onRegisterWallHinge(node.id, el, node)}
     >
       <group rotation={[0, node.flatRotYRad, 0]}>
-        <group name={`wall-${node.id}`} position={node.childOffsetInLocalM}>
+        <group
+          name={`wall-${node.id}`}
+          position={node.childOffsetInLocalM}
+          ref={attachWallGroupRef}
+        >
           {wallBody}
         </group>
       </group>
@@ -793,16 +875,83 @@ export function DuctAssembly({
     [materialSet, isTech]
   );
 
+  const featureHardwareMats = useMemo(
+    () => ({
+      hardware_chrome: new THREE.MeshStandardMaterial({
+        color: isTech ? '#b9c9db' : '#dde4ed',
+        metalness: isTech ? 0.25 : 0.86,
+        roughness: isTech ? 0.45 : 0.24,
+      }),
+      threaded_steel: new THREE.MeshStandardMaterial({
+        color: isTech ? '#cad7e6' : '#e6ecf4',
+        metalness: isTech ? 0.30 : 0.92,
+        roughness: isTech ? 0.40 : 0.18,
+      }),
+      ei_board: new THREE.MeshStandardMaterial({
+        color: '#eeebe2',
+        metalness: 0.02,
+        roughness: 0.88,
+      }),
+      latch_accent: new THREE.MeshStandardMaterial({
+        color: '#c92a2a',
+        metalness: 0.14,
+        roughness: 0.44,
+      }),
+    }),
+    [isTech]
+  );
+
+  const selectedFeatureHardwareMats = useMemo(
+    () => ({
+      hardware_chrome: cloneMaterialWithSelectionGlow(
+        featureHardwareMats.hardware_chrome,
+        '#38bdf8',
+        0.26
+      ),
+      threaded_steel: cloneMaterialWithSelectionGlow(
+        featureHardwareMats.threaded_steel,
+        '#38bdf8',
+        0.26
+      ),
+      ei_board: cloneMaterialWithSelectionGlow(featureHardwareMats.ei_board, '#bae6fd', 0.10),
+      latch_accent: cloneMaterialWithSelectionGlow(
+        featureHardwareMats.latch_accent,
+        '#ff6b6b',
+        0.14
+      ),
+    }),
+    [featureHardwareMats]
+  );
+
   const extraFadeMaterials = useMemo(
     () => [
       ...endCapSelectedMaterials,
-      ...collarMaterials,
-      ...collarSelectedMaterials,
       selectedAccessoryMats.bracket,
       selectedAccessoryMats.structural_flange,
       selectedAccessoryMats.lcct_frame,
     ],
-    [endCapSelectedMaterials, collarMaterials, collarSelectedMaterials, selectedAccessoryMats]
+    [endCapSelectedMaterials, selectedAccessoryMats]
+  );
+
+  const collarFadeMaterials = useMemo(
+    () => [
+      ...collarMaterials,
+      ...collarSelectedMaterials,
+      featureHardwareMats.hardware_chrome,
+      featureHardwareMats.threaded_steel,
+      featureHardwareMats.ei_board,
+      featureHardwareMats.latch_accent,
+      selectedFeatureHardwareMats.hardware_chrome,
+      selectedFeatureHardwareMats.threaded_steel,
+      selectedFeatureHardwareMats.ei_board,
+      selectedFeatureHardwareMats.latch_accent,
+    ],
+    [
+      collarMaterials,
+      collarSelectedMaterials,
+      featureHardwareMats,
+      selectedFeatureHardwareMats,
+    ]
   );
 
   useEffect(() => {
@@ -856,6 +1005,24 @@ export function DuctAssembly({
     };
   }, [selectedAccessoryMats]);
 
+  useEffect(() => {
+    return () => {
+      featureHardwareMats.hardware_chrome.dispose();
+      featureHardwareMats.threaded_steel.dispose();
+      featureHardwareMats.ei_board.dispose();
+      featureHardwareMats.latch_accent.dispose();
+    };
+  }, [featureHardwareMats]);
+
+  useEffect(() => {
+    return () => {
+      selectedFeatureHardwareMats.hardware_chrome.dispose();
+      selectedFeatureHardwareMats.threaded_steel.dispose();
+      selectedFeatureHardwareMats.ei_board.dispose();
+      selectedFeatureHardwareMats.latch_accent.dispose();
+    };
+  }, [selectedFeatureHardwareMats]);
+
   const baseEdgeOpacity =
     config.materialMode === 'technical'
       ? 0.62
@@ -881,12 +1048,22 @@ export function DuctAssembly({
     });
   }, [config.materialMode, baseEdgeOpacity]);
 
+  const collarEdgeMaterial = useMemo(() => {
+    return new THREE.LineBasicMaterial({
+      color: config.materialMode === 'realistic' ? '#0c131f' : '#090e17',
+      transparent: true,
+      opacity: baseEdgeOpacity,
+      depthWrite: false,
+    });
+  }, [config.materialMode, baseEdgeOpacity]);
+
   useEffect(() => {
     return () => {
       edgeMaterial.dispose();
       accessoryEdgeMaterial.dispose();
+      collarEdgeMaterial.dispose();
     };
-  }, [edgeMaterial, accessoryEdgeMaterial]);
+  }, [edgeMaterial, accessoryEdgeMaterial, collarEdgeMaterial]);
 
   const getAccessoryMaterial = (kind: AccessoryKind, highlighted: boolean) => {
     switch (kind) {
@@ -919,8 +1096,33 @@ export function DuctAssembly({
     }
   };
 
+  const getFeatureSubmeshMaterial = (kind: FeatureMeshMaterialKind, highlighted: boolean) => {
+    switch (kind) {
+      case 'duct_sheet':
+        return highlighted ? collarSelectedMaterials : collarMaterials;
+      case 'hardware_chrome':
+        return highlighted
+          ? selectedFeatureHardwareMats.hardware_chrome
+          : featureHardwareMats.hardware_chrome;
+      case 'threaded_steel':
+        return highlighted
+          ? selectedFeatureHardwareMats.threaded_steel
+          : featureHardwareMats.threaded_steel;
+      case 'ei_board':
+        return highlighted ? selectedFeatureHardwareMats.ei_board : featureHardwareMats.ei_board;
+      case 'latch_accent':
+        return highlighted
+          ? selectedFeatureHardwareMats.latch_accent
+          : featureHardwareMats.latch_accent;
+      default:
+        return getAccessoryMaterial(kind, highlighted);
+    }
+  };
+
   // Live imperative refs for 60fps zero-allocation transforms
+  const assemblyRootRef = useRef<THREE.Group | null>(null);
   const pieceRootRefs = useRef<Map<string, THREE.Group>>(new Map());
+  const faceGroupRefs = useRef<Map<FaceId, THREE.Group>>(new Map());
   const wallHingeRefs = useRef<
     Map<string, { group: THREE.Group; node: WallRigNode; pieceId: string }>
   >(new Map());
@@ -929,6 +1131,9 @@ export function DuctAssembly({
   >(new Map());
   const accessoryRefs = useRef<Map<string, THREE.Group>>(new Map());
   const collarRefs = useRef<Map<string, THREE.Group>>(new Map());
+  const animatedPartRefs = useRef<
+    Map<string, { group: THREE.Group; part: BuiltFeatureAnimatedPart }>
+  >(new Map());
   const weldGroupRef = useRef<THREE.Group | null>(null);
 
   const targetSeamLock = config.seamState === 'seamed' ? 1 : 0;
@@ -944,8 +1149,10 @@ export function DuctAssembly({
     rig: typeof rig;
     endCapMaterials: THREE.MeshStandardMaterial[];
     extraFadeMaterials: THREE.MeshStandardMaterial[];
+    collarFadeMaterials: THREE.MeshStandardMaterial[];
     selectedLcctWireMesh: THREE.MeshStandardMaterial;
     accessoryEdgeMaterial: THREE.LineBasicMaterial;
+    collarEdgeMaterial: THREE.LineBasicMaterial;
     baseEdgeOpacity: number;
   }>({
     targetSeamLock,
@@ -955,8 +1162,10 @@ export function DuctAssembly({
     rig,
     endCapMaterials,
     extraFadeMaterials,
+    collarFadeMaterials,
     selectedLcctWireMesh: selectedAccessoryMats.lcct_mesh,
     accessoryEdgeMaterial,
+    collarEdgeMaterial,
     baseEdgeOpacity,
   });
 
@@ -969,8 +1178,10 @@ export function DuctAssembly({
     st.rig = rig;
     st.endCapMaterials = endCapMaterials;
     st.extraFadeMaterials = extraFadeMaterials;
+    st.collarFadeMaterials = collarFadeMaterials;
     st.selectedLcctWireMesh = selectedAccessoryMats.lcct_mesh;
     st.accessoryEdgeMaterial = accessoryEdgeMaterial;
+    st.collarEdgeMaterial = collarEdgeMaterial;
     st.baseEdgeOpacity = baseEdgeOpacity;
 
     applyRigTransforms(
@@ -978,16 +1189,21 @@ export function DuctAssembly({
       materialSet,
       st.endCapMaterials,
       st.extraFadeMaterials,
+      st.collarFadeMaterials,
       st.accessoryEdgeMaterial,
+      st.collarEdgeMaterial,
       st.baseEdgeOpacity,
       st.currentSeamLock,
       st.explodeRatio,
       st.unfoldRatio,
+      assemblyRootRef.current,
       pieceRootRefs.current,
+      faceGroupRefs.current,
       wallHingeRefs.current,
       detailHingeRefs.current,
       accessoryRefs.current,
       collarRefs.current,
+      animatedPartRefs.current,
       weldGroupRef.current
     );
     const detRetract = evaluateAccessoryRetractFactor(st.unfoldRatio);
@@ -1000,8 +1216,10 @@ export function DuctAssembly({
     unfoldRatio,
     endCapMaterials,
     extraFadeMaterials,
+    collarFadeMaterials,
     selectedAccessoryMats,
     accessoryEdgeMaterial,
+    collarEdgeMaterial,
     baseEdgeOpacity,
   ]);
 
@@ -1018,16 +1236,21 @@ export function DuctAssembly({
         materialSet,
         st.endCapMaterials,
         st.extraFadeMaterials,
+        st.collarFadeMaterials,
         st.accessoryEdgeMaterial,
+        st.collarEdgeMaterial,
         st.baseEdgeOpacity,
         st.currentSeamLock,
         st.explodeRatio,
         st.unfoldRatio,
+        assemblyRootRef.current,
         pieceRootRefs.current,
+        faceGroupRefs.current,
         wallHingeRefs.current,
         detailHingeRefs.current,
         accessoryRefs.current,
         collarRefs.current,
+        animatedPartRefs.current,
         weldGroupRef.current
       );
       const detRetract = evaluateAccessoryRetractFactor(st.unfoldRatio);
@@ -1254,7 +1477,7 @@ export function DuctAssembly({
   }, [showEdgeHitStrips, freeMergeMode, rig.edgeHitStrips, selectedEdgeId]);
 
   return (
-    <group name="duct-assembly-root">
+    <group name="duct-assembly-root" ref={assemblyRootRef}>
       {/* Hierarchical Sheet-Metal Duct Pieces (60fps zero-rebuild pivot tree) */}
       {rig.pieces.map((piece) => {
         const isSelected = selectedPartCode === piece.partCode;
@@ -1278,6 +1501,12 @@ export function DuctAssembly({
               pieceSelectedMaterials={pieceSelectedMaterials}
               detailSelectedMaterials={detailSelectedMaterials}
               edgeMaterial={edgeMaterial}
+              onRegisterFaceGroup={(face, grp, prevGrp) => {
+                if (grp) faceGroupRefs.current.set(face, grp);
+                else if (prevGrp && faceGroupRefs.current.get(face) === prevGrp) {
+                  faceGroupRefs.current.delete(face);
+                }
+              }}
               onRegisterWallHinge={(id, grp, node) => {
                 if (grp) wallHingeRefs.current.set(id, { group: grp, node, pieceId: piece.id });
                 else wallHingeRefs.current.delete(id);
@@ -1452,7 +1681,7 @@ export function DuctAssembly({
         );
       })}
 
-      {/* Phase 8A: Detached Straight Collars (Round / Oval / Square with 8 outer end types) */}
+      {/* Phase 8A + 8B: Detached Straight Collars, Nắp thăm, Cửa thăm (Tôn/EI), Ống ren chờ & Tai treo */}
       {rig.collars.map((collar) => {
         const featTarget: NonNullable<SelectionTarget> = {
           kind: 'feature',
@@ -1491,14 +1720,14 @@ export function DuctAssembly({
               onPointerUp={(e) => onContextMenuTarget(e, featTarget)}
             />
             {collar.edgesGeometry && (
-              <lineSegments geometry={collar.edgesGeometry} material={accessoryEdgeMaterial} />
+              <lineSegments geometry={collar.edgesGeometry} material={collarEdgeMaterial} />
             )}
             {collar.subAccessories.map((sa) => (
               <group key={sa.id} name={sa.id}>
                 <mesh
                   geometry={sa.geometry}
-                  material={getAccessoryMaterial(sa.kind, isCollarSelected)}
-                  castShadow={sa.kind !== 'lcct_mesh' && config.unfoldProgress < 5}
+                  material={getFeatureSubmeshMaterial(sa.materialKind, isCollarSelected)}
+                  castShadow={sa.materialKind !== 'lcct_mesh' && config.unfoldProgress < 5}
                   receiveShadow
                   onPointerDown={(e) => handleSelectedFeaturePointerDown(e, collar.featureId)}
                   onPointerOver={(e) => {
@@ -1515,8 +1744,46 @@ export function DuctAssembly({
                   onPointerUp={(e) => onContextMenuTarget(e, featTarget)}
                 />
                 {sa.edgesGeometry && (
-                  <lineSegments geometry={sa.edgesGeometry} material={accessoryEdgeMaterial} />
+                  <lineSegments geometry={sa.edgesGeometry} material={collarEdgeMaterial} />
                 )}
+              </group>
+            ))}
+            {collar.animatedParts.map((ap) => (
+              <group
+                key={ap.id}
+                name={ap.id}
+                position={ap.pivotLocalM}
+                ref={(el) => {
+                  if (el) animatedPartRefs.current.set(ap.id, { group: el, part: ap });
+                  else animatedPartRefs.current.delete(ap.id);
+                }}
+              >
+                {ap.meshes.map((am) => (
+                  <group key={am.id} name={am.id}>
+                    <mesh
+                      geometry={am.geometry}
+                      material={getFeatureSubmeshMaterial(am.materialKind, isCollarSelected)}
+                      castShadow={config.unfoldProgress < 5}
+                      receiveShadow
+                      onPointerDown={(e) => handleSelectedFeaturePointerDown(e, collar.featureId)}
+                      onPointerOver={(e) => {
+                        if (isCollarSelected) {
+                          e.stopPropagation();
+                          handleFeatureHover(collar.featureId);
+                        }
+                      }}
+                      onPointerOut={() => {
+                        if (isCollarSelected) handleFeatureHover(null);
+                      }}
+                      onClick={(e) => handleClickTarget(e, featTarget)}
+                      onDoubleClick={(e) => handleDoubleClickTarget(e, featTarget)}
+                      onPointerUp={(e) => onContextMenuTarget(e, featTarget)}
+                    />
+                    {am.edgesGeometry && (
+                      <lineSegments geometry={am.edgesGeometry} material={collarEdgeMaterial} />
+                    )}
+                  </group>
+                ))}
               </group>
             ))}
           </group>

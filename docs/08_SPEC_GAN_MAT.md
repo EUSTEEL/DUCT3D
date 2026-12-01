@@ -84,10 +84,52 @@ src/addons/face-features/
 - **Ngắt gân tăng cứng:** Các đoạn gân đi qua lỗ tự động ngắt sạch cả trên 3D (dập lồi mặt ngoài theo đoạn rời) và 2D (cắt đoạn thẳng gân quanh vùng lỗ).
 - **Chuyển động 60fps không rebuild geometry:**
   - Lỗ khoét nằm trực tiếp trong mesh vách nên tự xoay phẳng theo cây bản lề `Mở phôi 3D`.
-  - Cổ trích rời trượt tịnh tiến tách dần theo pháp tuyến mặt ra ngoài và mờ dần (`opacity: 1 → 0.28` trong `0% → 30%`) đồng bộ với các phụ kiện rời (ke góc TDC, bích V/U, đầu bịt rời).
+  - **Khi kéo `Mở phôi 3D` (`unfold > 0`):** Toàn bộ phụ kiện gắn mặt rời (`Cổ trích thẳng`, `Nắp thăm`, `Cửa thăm`, `Ống ren chờ`, `Tai treo`) mờ nhanh về `0` trong `0% → 8%` và **ẩn hẳn (`visible = false`)** ngay sau đó (không chạy xoay cánh cửa thăm), giúp mặt phẳng phôi trải `1-A`, `1-B` sạch thoáng hoàn toàn.
+  - **Khi kéo `Tách mảnh` (`explode > 0`):** Trình diễn đầy đủ chuyển động tách/mở chi tiết 60fps: `Cửa thăm` tách thẳng `105 mm` + cánh xoay mở bản lề **`0° → 90°`** (+ nhích tách `14 mm`); `Nắp thăm` tách khung `75 mm` + nắp & 4 tai chuồn bung xa thêm `115 mm`; `Cổ trích`, `Ống ren chờ`, `Tai treo` tách thẳng rõ ràng theo pháp tuyến mặt tôn.
 - **Chuẩn DXF (`src/core/export/dxfExporter.ts`):**
   - Layer `CUT` (ACI `7`):
-    - Lỗ vuông/CN: `LWPOLYLINE` 4 đỉnh khép kín (`bulge = 0`).
-    - Lỗ tròn: `LWPOLYLINE` 2 đỉnh khép kín với 2 cung `180°` (`bulge = 1`).
+    - Lỗ vuông/CN (cổ vuông, Nắp thăm, Cửa thăm): `LWPOLYLINE` 4 đỉnh khép kín (`bulge = 0`).
+    - Lỗ tròn (cổ tròn, Ống ren chờ): `LWPOLYLINE` 2 đỉnh khép kín với 2 cung `180°` (`bulge = 1`).
     - Lỗ Oval dẹt: `LWPOLYLINE` 4 đỉnh khép kín (`bulge = 1, 0, 1, 0`).
   - Layer `DIM` (ACI `3`): `DIMENSION` gốc DXF cho kích thước & định vị lỗ (chỉ xuất khi rõ ràng, không đè nhau).
+  - **Loại trừ tuyệt đối `isReferenceOnly`:** mọi biên tham chiếu của **`Tai treo`** (`isReferenceOnly: true`) bị bỏ qua hoàn toàn tại `dxfExporter.ts`, đảm bảo không bao giờ xuất đường cắt hay đường kích thước thừa vào DXF Laser.
+
+---
+
+## 5. Đặc tả mở rộng Đợt 8B — Nắp thăm, Cửa thăm (Tôn & EI), Ống ren chờ & Tai treo
+
+### 5.1. Kiến trúc mô-đun cập nhật (`src/addons/face-features/`)
+- Bổ sung tệp hình học chuyên biệt **`src/addons/face-features/accessories3D.ts`** dựng toàn bộ 4 phụ kiện Đợt 8B và xuất mảng **`animatedParts`** (các cụm con có chuyển động độc lập 60fps trong `applyRigTransforms` không rebuild geometry).
+- Phân loại `featureCategory` trong `FaceFeatureItem` (mặc định `'hole_collar'` tương thích 100% dữ liệu Đợt 8A):
+  - `'hole_collar'` — Lỗ trổ & Cổ trích thẳng rời (Đợt 8A)
+  - `'inspection_hatch'` — Nắp thăm bắt bulong tai chuồn
+  - `'access_door'` — Cửa thăm lắp chìm (`'sheet_metal'` | `'ei_fire'`)
+  - `'threaded_nipple'` — Ống ren chờ
+  - `'hanging_lug'` — Tai treo (`'v_bracket'` | `'u_bracket'`)
+
+### 5.2. Bảng tổng hợp 4 phụ kiện Đợt 8B
+| Phụ kiện | Mặc định & Tùy chọn | Hình học 3D đặc trưng | Chuyển động `Tách mảnh` (`0% → 100%`) | 2D / DXF / `S Phôi` / Gân |
+| :--- | :--- | :--- | :--- | :--- |
+| **Nắp thăm** (`inspection_hatch`) | Mặc định **`200×200 mm`** (nhập tay tự do `W × L`, bỏ hàng mẫu sẵn) | Khung hộp nhô `30 mm` + viền chân `15 mm` bấm hàn; vành đỡ bẻ vào trong `20 mm` + 4 bulong lục giác hướng ra ngoài; nắp phẳng bẻ 4 cạnh xuống `10 mm` + tay nắm U + 4 tai chuồn. | Khung tách thẳng `75 mm` + **nắp úp & 4 tai chuồn bung tách xa thêm `115 mm`** để lộ vành `20 mm`, 4 bulong chờ & mép bẻ `10 mm` (ẩn hẳn khi `Mở phôi 3D ≥ 8%`). | Khoét lỗ `W×L`, ngắt gân 3D/2D, trừ `S Phôi`, xuất `CUT` + `DIM`. |
+| **Cửa thăm** (`access_door`) | Mặc định **`200×200 mm`** + `Cửa thăm tôn` \| `Cửa thăm EI`; bản lề `Trái / Phải / Trên / Dưới`; **`Số bản lề` (`1\|2\|3`)** & **`Số chốt cài` (`1\|2\|3`)** | **Lắp chìm bằng mặt**: viền ngoài tán đinh rút; vách khung thụt sâu **đúng khít chiều dày cánh** rồi bẻ 90° vào trong `15–18 mm` tạo gờ tựa và **kết thúc hẳn** (không tôn thừa trong lòng ống); bản lề & chốt cài chia đều theo số lượng + tay nắm U tránh chốt giữa. **Tôn:** bẻ cạnh `10 mm` + gập C tăng cứng `15 mm`. **EI:** lõi tấm chống cháy trắng mờ `#eeebe2`. | Khung tách thẳng `105 mm` + **cánh cửa xoay mở bản lề `0° → 90°`** (+ nhích tách `14 mm`) để lộ gờ tựa & tăng cứng (ẩn hẳn khi `Mở phôi 3D ≥ 8%`, không xoay khi mở phôi). | Khoét lỗ `W×L`, ngắt gân 3D/2D, trừ `S Phôi`, xuất `CUT` + `DIM`. |
+| **Ống ren chờ** (`threaded_nipple`) | `D25`, `L_ren = 50 mm` (`D15 / D20 / D25 / D32 / D40`) | Ống thép tròn thành dày vuông góc vách; nửa chân trơn + mối hàn vòng gắn thành ống; nửa ngoài tiện rãnh ren nổi & vát mép 45°. | Tách thẳng theo pháp tuyến `≥ 85 mm` (ẩn hẳn khi `Mở phôi 3D ≥ 8%`). | Khoét lỗ tròn `ØD`, ngắt gân 3D/2D, trừ `π(D/2)²`, xuất `LWPOLYLINE` cung `bulge = 1` (`CUT` + `DIM`). |
+| **Tai treo** (`hanging_lug`) | `50×50×50 mm`, `t = 2 mm`; `Tai treo V` (mặc định sát mép trên `2 mm` mặt hông) \| `Tai treo U` (chữ `⊂` mặc định mặt `Trên`); lỗ `D8/D10/D12` `Oval\|Tròn`; **`Hướng treo`** `0°/90°/180°/270°` | **`V`:** chữ L 90° cánh ốp vát 45° + 1 cánh vươn bo đầu đột lỗ; nhân 4 góc bằng **`Đối xứng dọc`** + **`Sang mặt đối diện`**. **`U`:** chữ `⊂` nằm ngang gồm cánh dưới trơn áp mặt ống + **thân đứng giữa phẳng liền khối (không lỗ)** + **cánh trên gập 90° song song mặt ống đục duy nhất 1 lỗ hướng thẳng lên trên**; nhân 4 góc ngay trên **cùng 1 mặt** bằng **`Đối xứng dọc`** + **`Đối xứng ngang`** (tự đảo `180°` khi lưng chữ U nằm dọc trục đối xứng, không bao giờ đẩy xuống mặt `Dưới`). | Tách thẳng theo pháp tuyến `≥ 85 mm` (ẩn hẳn khi `Mở phôi 3D ≥ 8%`). | **KHÔNG khoét lỗ**, **KHÔNG ngắt gân**, **KHÔNG trừ `S Phôi`**, **KHÔNG vào DXF**; chỉ hiện dấu định vị nét đứt tương tác trên 2D Viewer. |
+
+### 5.3. Giao diện gộp 2 nhóm đồng nhất & Nút `Xóa hết`
+- **Accordion cột trái (`Lỗ & Phụ kiện mặt (N)`), Thẻ nổi mảnh (`Floating Inspector`) và Menu chuột phải mặt (`Context Menu`):** trình bày gọn đúng 2 nhóm:
+  1. **Lỗ & Cổ trích:** `Vuông` | `Tròn` (với `Bóp Elip` gộp bên trong `Tròn`).
+  2. **Phụ kiện gắn mặt:** `Nắp thăm` | `Cửa thăm` | `Ống ren chờ` | `Tai treo`.
+- **Nút `Xóa hết`** đặt ngay thanh tiêu đề mục `Lỗ & Phụ kiện mặt (N)` (chỉ hiện khi `N > 0`): xóa sạch toàn bộ `faceFeatures` và tự đóng `Floating Inspector`.
+- **Menu chuột phải trên đối tượng đang chọn:** giữ đúng 2 mục gọn **`Chỉnh thông số`** và **`Xóa`** (không lặp nút `Nhân đôi`).
+- **Tái sử dụng trọn bộ tiện ích Đợt 8A:** toàn bộ 4 phụ kiện mới dùng chung nút chọn 6 mặt 2 dòng kèm kích thước, định vị 2 chiều từ mép, tự động xếp cách `≥ 30 mm` tránh chồng đè và kéo thả trực tiếp trên 3D & 2D theo bước lưới `10 / 20 / 50 mm | Tự do`.
+
+### 5.4. Kiến trúc đối xứng, Neo mép 4 góc & Kẹp biên tập trung (sẵn sàng cho Côn thu, Cút, Z, Tê)
+- **Tách riêng quy tắc nhân đối xứng `Tai treo V` và `Tai treo U`:**
+  - **`Tai treo V`** (`buildMirrorLugAlongLength` + `buildMirrorLugsToOppositeFace`): **`Đối xứng dọc`** nhân tai đang chọn sang đầu đối diện (`Kết nối 1 ↔ Kết nối 2`) trên cùng mặt (giữ nguyên mép ngang & hướng treo); **`Sang mặt đối diện`** nhân toàn bộ tai V trên mặt sang mặt đối diện (`Trái ↔ Phải`, `Trên ↔ Dưới`, `Bịt Kết nối 1 ↔ Bịt Kết nối 2`) và tự lật hướng vươn.
+  - **`Tai treo U`** (`buildMirrorLugAlongLength` + `buildMirrorLugAcrossWidth`): nhân đủ 4 góc **trên cùng 1 mặt** theo cả 2 thứ tự (`Đối xứng dọc → Đối xứng ngang` hoặc `Đối xứng ngang → Đối xứng dọc`), tuyệt đối không đẩy xuống mặt `Dưới`; tự đảo `180°` hướng lưng chữ `⊂` khi hướng lưng nằm dọc theo trục đối xứng và giữ nguyên khi vuông góc; luôn chống trùng trong bán kính `< 18 mm`.
+- **Cổng khai báo khả năng đối xứng theo mặt (`FaceMirrorCapability`):** định nghĩa trong `src/addons/face-features/types.ts` và gắn trực tiếp vào `FaceMetrics` (`FaceAxisFrame`) với 3 trường `canMirrorAlongLength`, `canMirrorAcrossWidth`, `oppositeFaceId: DuctFaceId | null`. `FaceFeatureInspector.tsx` đọc trực tiếp cờ này để tự động bật/khóa mờ nút nhân mà không hardcode theo tên mặt (trên `Ống vuông thẳng`, cả 6 mặt bật đầy đủ 2 trục đối xứng và `oppositeFaceId` chuẩn theo trạng thái bịt đầu).
+- **Neo theo mép gần nhất (`Edge-Anchored`) khi nhân bản:** mọi bản sao đối xứng tự động đổi mốc tham chiếu sang mép gần nhất (`Kết nối 1 ↔ Kết nối 2`, `Trái ↔ Phải`, `Trên ↔ Dưới`), đảm bảo khi thay đổi `W / H / L` cả 4 tai treo ở 4 góc vẫn bám khít đúng khoảng cách tới 4 góc mép ống mà không trôi lệch.
+- **Kẹp biên tập trung (`clampToFaceBounds`):** toàn bộ logic kiểm tra & kẹp tọa độ trong mặt khi nhân bản, sao chép hoặc kéo thả 3D/2D đi qua 1 hàm thuần duy nhất `clampToFaceBounds` trong `src/addons/face-features/rules.ts` (trả về khoảng cách mép hợp lệ, tâm mặt và cờ `wasClamped`), sẵn sàng cắm hàm biên hình thang/góc khuyết của `Côn thu`, `Cút`, `Z`, `Tê` ở Nhịp 2–3.
+
+
+

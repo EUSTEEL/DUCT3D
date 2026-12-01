@@ -1169,64 +1169,72 @@ export function FlatPattern2DViewer({
                 {piece.innerContours?.map((ic) => {
                   const holePath = contourToSvgPath(ic);
                   const isHoleSel = Boolean(ic.featureId && selectedFeatureId === ic.featureId);
+                  const isRefOnly = Boolean(ic.isReferenceOnly);
                   const prim = ic.cutoutPrimitive;
                   const strokeCol = isHoleSel
                     ? '#38bdf8'
                     : ic.hasWarning
                       ? '#fbbf24'
-                      : '#e2e8f0';
+                      : isRefOnly
+                        ? '#34d399'
+                        : '#e2e8f0';
                   return (
                     <g
                       key={ic.id}
                       data-feature-id={ic.featureId}
-                      data-cutout-kind={prim?.kind ?? 'rect'}
+                      data-cutout-kind={isRefOnly ? 'ref_only' : (prim?.kind ?? 'rect')}
                       className={isHoleSel ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}
                     >
                       <path
                         d={holePath}
                         fill={
-                          isHoleSel
-                            ? 'rgba(56, 189, 248, 0.22)'
-                            : ic.hasWarning
-                              ? 'rgba(245, 158, 11, 0.12)'
-                              : '#0b111a'
+                          isRefOnly
+                            ? isHoleSel
+                              ? 'rgba(56, 189, 248, 0.22)'
+                              : 'rgba(52, 211, 153, 0.10)'
+                            : isHoleSel
+                              ? 'rgba(56, 189, 248, 0.22)'
+                              : ic.hasWarning
+                                ? 'rgba(245, 158, 11, 0.12)'
+                                : '#0b111a'
                         }
                         stroke={strokeCol}
-                        strokeWidth={isHoleSel ? 2.6 : 1.85}
+                        strokeWidth={isHoleSel ? 2.4 : isRefOnly ? 1.45 : 1.85}
+                        strokeDasharray={isRefOnly ? '6 4' : undefined}
                         vectorEffect="non-scaling-stroke"
                       />
                       {prim && (
                         <g className="pointer-events-none">
                           <line
-                            x1={prim.cx - Math.min(18, prim.widthMm * 0.22)}
+                            x1={prim.cx - Math.min(18, prim.widthMm * 0.24)}
                             y1={prim.cy}
-                            x2={prim.cx + Math.min(18, prim.widthMm * 0.22)}
+                            x2={prim.cx + Math.min(18, prim.widthMm * 0.24)}
                             y2={prim.cy}
-                            stroke={isHoleSel ? '#7dd3fc' : '#64748b'}
-                            strokeOpacity={0.7}
+                            stroke={isHoleSel ? '#7dd3fc' : isRefOnly ? '#34d399' : '#64748b'}
+                            strokeOpacity={0.75}
                             strokeWidth={1}
                             strokeDasharray="4 3"
                             vectorEffect="non-scaling-stroke"
                           />
                           <line
                             x1={prim.cx}
-                            y1={prim.cy - Math.min(18, prim.heightMm * 0.22)}
+                            y1={prim.cy - Math.min(18, prim.heightMm * 0.24)}
                             x2={prim.cx}
-                            y2={prim.cy + Math.min(18, prim.heightMm * 0.22)}
-                            stroke={isHoleSel ? '#7dd3fc' : '#64748b'}
-                            strokeOpacity={0.7}
+                            y2={prim.cy + Math.min(18, prim.heightMm * 0.24)}
+                            stroke={isHoleSel ? '#7dd3fc' : isRefOnly ? '#34d399' : '#64748b'}
+                            strokeOpacity={0.75}
                             strokeWidth={1}
                             strokeDasharray="4 3"
                             vectorEffect="non-scaling-stroke"
                           />
-                          {ic.label && Math.min(prim.widthMm, prim.heightMm) >= 48 && (
+                          {ic.label && (isRefOnly || Math.min(prim.widthMm, prim.heightMm) >= 48) && (
                             <text
                               x={prim.cx}
-                              y={prim.cy + 20}
+                              y={isRefOnly ? prim.cy - prim.heightMm * 0.5 - 6 : prim.cy + 20}
                               textAnchor="middle"
-                              fill={isHoleSel ? '#e0f2fe' : '#7dd3fc'}
+                              fill={isHoleSel ? '#e0f2fe' : isRefOnly ? '#6ee7b7' : '#7dd3fc'}
                               fontFamily="ui-monospace, monospace"
-                              fontSize={16}
+                              fontSize={isRefOnly ? 12 : 16}
                               fontWeight={700}
                             >
                               {ic.label}

@@ -58,7 +58,35 @@ export function ViewportOverlays({
             ? { prefix: 'Đang chọn cạnh:', code: FOLD_EDGE_DEFS[selection.edgeId].shortLabel }
             : (() => {
                 const feat = config.faceFeatures?.find((f) => f.id === selection.featureId);
-                if (!feat) return { prefix: 'Đang chọn:', code: 'Lỗ trổ' };
+                if (!feat) return { prefix: 'Đang chọn:', code: 'Phụ kiện mặt' };
+                const faceName = FACE_SHORT_LABELS[feat.face];
+                const cat = feat.featureCategory ?? 'hole_collar';
+                if (cat === 'inspection_hatch') {
+                  return {
+                    prefix: 'Đang chọn:',
+                    code: `Nắp thăm ${Math.round(feat.rectWidthMm)}×${Math.round(feat.rectLengthMm)} (${faceName})`,
+                  };
+                }
+                if (cat === 'access_door') {
+                  const lbl = feat.accessDoorVariant === 'ei_fire' ? 'Cửa thăm EI' : 'Cửa thăm tôn';
+                  return {
+                    prefix: 'Đang chọn:',
+                    code: `${lbl} ${Math.round(feat.rectWidthMm)}×${Math.round(feat.rectLengthMm)} (${faceName})`,
+                  };
+                }
+                if (cat === 'threaded_nipple') {
+                  return {
+                    prefix: 'Đang chọn:',
+                    code: `Ống ren D${Math.round(feat.diameterMm)}×${Math.round(feat.nippleLengthMm ?? 50)} (${faceName})`,
+                  };
+                }
+                if (cat === 'hanging_lug') {
+                  const style = feat.lugStyle === 'u_bracket' ? 'U' : 'V';
+                  return {
+                    prefix: 'Đang chọn:',
+                    code: `Tai treo ${style} D${feat.lugHoleDiameterMm ?? 12} (${faceName})`,
+                  };
+                }
                 const shape =
                   feat.holeType === 'round'
                     ? `Tròn Ø${Math.round(feat.diameterMm)}`
@@ -67,7 +95,7 @@ export function ViewportOverlays({
                       : `Vuông ${Math.round(feat.rectWidthMm)}×${Math.round(feat.rectLengthMm)}`;
                 return {
                   prefix: 'Đang chọn lỗ:',
-                  code: `${shape} (${FACE_SHORT_LABELS[feat.face]})`,
+                  code: `${shape} (${faceName})`,
                 };
               })()
     : null;

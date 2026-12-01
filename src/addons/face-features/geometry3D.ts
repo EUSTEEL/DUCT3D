@@ -3,11 +3,18 @@ import { MM_TO_M } from '../../core/constants';
 import {
   appendPieceIntegralEndFlanges,
   buildAllEndAccessories,
-  type AccessoryKind,
   type ExtendedMaterialZone,
 } from '../../core/flanges/endConnectionBuilder';
 import { createDefaultEndConnection } from '../../core/rules/endConnectionRules';
 import type { DuctConfig, FaceId, WallId } from '../../core/types/duct';
+import {
+  buildAccessDoor3D,
+  buildHangingLug3D,
+  buildInspectionHatch3D,
+  buildThreadedNipple3D,
+  type BuiltFeatureAnimatedPart,
+  type BuiltFeatureSubmesh,
+} from './accessories3D';
 import type { CollarSideId, ResolvedFaceFeature } from './types';
 
 interface ZoneBuf {
@@ -102,6 +109,7 @@ function sampleHoleLoopCW(
   halfX: number,
   halfZ: number
 ): THREE.Vector2[] | null {
+  if (!rf.cutsHole) return null;
   const inset = 0.6;
   const minX = -halfX + inset;
   const maxX = halfX - inset;
@@ -113,6 +121,7 @@ function sampleHoleLoopCW(
     new THREE.Vector2(Math.max(minX, Math.min(maxX, x)), Math.max(minZ, Math.min(maxZ, z)));
 
   const feat = rf.item;
+  const cat = rf.featureCategory;
   const cx = rf.centerX;
   const cz = rf.centerZ;
 
@@ -126,7 +135,14 @@ function sampleHoleLoopCW(
     return null;
   }
 
-  if (feat.holeType === 'rect') {
+  const isRect =
+    cat === 'inspection_hatch' ||
+    cat === 'access_door' ||
+    (cat === 'hole_collar' && feat.holeType === 'rect');
+  const isRound =
+    !isRect && (cat === 'threaded_nipple' || feat.holeType === 'round' || rf.ovalStraightSMm <= 0.05);
+
+  if (isRect) {
     const x0 = Math.max(minX, cx - rf.holeSpanX * 0.5);
     const x1 = Math.min(maxX, cx + rf.holeSpanX * 0.5);
     const z0 = Math.max(minZ, cz - rf.holeSpanZ * 0.5);
@@ -141,8 +157,11 @@ function sampleHoleLoopCW(
     ];
   }
 
-  if (feat.holeType === 'round' || rf.ovalStraightSMm <= 0.05) {
-    const r = (feat.holeType === 'round' ? rf.holeDiameterMm : rf.ovalHoleBMm) * 0.5;
+  if (isRound) {
+    const r =
+      (cat === 'threaded_nipple' || feat.holeType === 'round'
+        ? rf.holeDiameterMm
+        : rf.ovalHoleBMm) * 0.5;
     const segs = 48;
     const raw: THREE.Vector2[] = [];
     for (let i = 0; i < segs; i++) {
@@ -196,23 +215,30 @@ function deduplicateLoop(pts: THREE.Vector2[]): THREE.Vector2[] | null {
   return out.length >= 3 ? out : null;
 }
 
-/** Checks if a 2D point (x, z) lies inside a hole (expanded by `padMm`) */
+/** Checks if a 2D point (x, z) lies inside a real cutout hole (expanded by `padMm`; false for Tai treo) */
 export function isPointInsideHoleXZ(
   x: number,
   z: number,
   rf: ResolvedFaceFeature,
   padMm = 0
 ): boolean {
+  if (!rf.cutsHole) return false;
   const dx = x - rf.centerX;
   const dz = z - rf.centerZ;
-  if (rf.item.holeType === 'rect') {
+  const cat = rf.featureCategory;
+  if (cat === 'inspection_hatch' || cat === 'access_door' || rf.item.holeType === 'rect') {
     return (
       Math.abs(dx) <= rf.holeSpanX * 0.5 + padMm &&
       Math.abs(dz) <= rf.holeSpanZ * 0.5 + padMm
     );
   }
-  if (rf.item.holeType === 'round' || rf.ovalStraightSMm <= 0.05) {
-    const r = (rf.item.holeType === 'round' ? rf.holeDiameterMm : rf.ovalHoleBMm) * 0.5 + padMm;
+  if (cat === 'threaded_nipple' || rf.item.holeType === 'round' || rf.ovalStraightSMm <= 0.05) {
+    const r =
+      (cat === 'threaded_nipple' || rf.item.holeType === 'round'
+        ? rf.holeDiameterMm
+        : rf.ovalHoleBMm) *
+        0.5 +
+      padMm;
     return dx * dx + dz * dz <= r * r;
   }
   // Oval SDF check
@@ -297,11 +323,13 @@ function computeBlocked1DIntervalsOnRib(
   const clearance = ribHalfW + 8.0; // clean smooth ramp clearance around every hole
 
   for (const rf of features) {
+    if (!rf.cutsHole) continue;
+    const cat = rf.featureCategory;
     const holeCenterPerp = ribsAlongX ? rf.centerZ : rf.centerX;
     const holeCenterAlong = ribsAlongX ? rf.centerX : rf.centerZ;
     const dp = Math.abs(ribPerp - holeCenterPerp);
 
-    if (rf.item.holeType === 'rect') {
+    if (cat === 'inspection_hatch' || cat === 'access_door' || rf.item.holeType === 'rect') {
       const halfPerp = (ribsAlongX ? rf.holeSpanZ : rf.holeSpanX) * 0.5 + clearance;
       const halfAl = (ribsAlongX ? rf.holeSpanX : rf.holeSpanZ) * 0.5 + clearance;
       if (dp < halfPerp) {
@@ -310,9 +338,17 @@ function computeBlocked1DIntervalsOnRib(
           Math.min(halfAlong, holeCenterAlong + halfAl),
         ]);
       }
-    } else if (rf.item.holeType === 'round' || rf.ovalStraightSMm <= 0.05) {
+    } else if (
+      cat === 'threaded_nipple' ||
+      rf.item.holeType === 'round' ||
+      rf.ovalStraightSMm <= 0.05
+    ) {
       const r =
-        (rf.item.holeType === 'round' ? rf.holeDiameterMm : rf.ovalHoleBMm) * 0.5 + clearance;
+        (cat === 'threaded_nipple' || rf.item.holeType === 'round'
+          ? rf.holeDiameterMm
+          : rf.ovalHoleBMm) *
+          0.5 +
+        clearance;
       if (dp < r) {
         const dx = Math.sqrt(Math.max(0, r * r - dp * dp));
         blocked.push([
@@ -727,23 +763,20 @@ export function buildFaceHoleInteractive3D(
 // 4. Detached Straight Collar 3D Builders (Round, Oval & Square with 8 Ends)
 // ---------------------------------------------------------------------------
 
-export interface BuiltCollarAccessorySubmesh {
-  id: string;
-  kind: AccessoryKind;
-  geometry: THREE.BufferGeometry;
-  edgesGeometry: THREE.EdgesGeometry | null;
-}
+export type BuiltCollarAccessorySubmesh = BuiltFeatureSubmesh;
 
 export interface BuiltCollarAttachment3D {
   id: string;
   featureId: string;
   face: FaceId;
-  /** Primary sheet-metal collar body & integral flanges (uses multi-zone [0..5] sheet materials) */
+  /** Primary sheet-metal body & integral flanges (uses multi-zone [0..5] sheet materials) */
   geometry: THREE.BufferGeometry;
-  /** Clean crisp edges ONLY for rectangular collar flat walls (null for curved round/oval collars to avoid zebra stripes!) */
+  /** Clean crisp edges ONLY for flat sheet walls (null for curved collars/nipples to avoid zebra stripes) */
   edgesGeometry: THREE.EdgesGeometry | null;
-  /** Optional core detached outer-end hardware for rectangular collar (TDC corner brackets, Bích V/U, LCCT frame+mesh) */
-  subAccessories: BuiltCollarAccessorySubmesh[];
+  /** Static hardware / accessory sub-meshes (TDC brackets, Bích V/U, rivets, bolts, machined threads...) */
+  subAccessories: BuiltFeatureSubmesh[];
+  /** Articulated 60fps child groups animated during 0->30% unfold (e.g. Nắp thăm sliding lid, Cửa thăm 75° hinge leaf) */
+  animatedParts: BuiltFeatureAnimatedPart[];
   /** Folded world-space basis placement (meters & quaternion) */
   basePositionM: [number, number, number];
   baseQuaternion: [number, number, number, number];
@@ -1171,7 +1204,7 @@ function buildSquareStraightCollar3D(
     acc.edgesGeometry?.dispose();
     return {
       id: `${rf.item.id}-${acc.id}`,
-      kind: acc.kind,
+      materialKind: acc.kind === 'end_cap' ? 'duct_sheet' : acc.kind,
       geometry: transformedGeom,
       edgesGeometry: acc.kind === 'lcct_mesh' ? null : new THREE.EdgesGeometry(transformedGeom, 24),
     };
@@ -1192,15 +1225,17 @@ export interface FaceBasisInput {
 }
 
 /**
- * Builds a complete detached 3D Straight Collar attachment positioned in folded world space,
- * ready for 60fps zero-rebuild `Tách mảnh` and `Mở phôi 3D` (0->30% outward slide & fade)!
+ * Builds a complete detached 3D Phase 8A / 8B attachment (Straight Collar, Nắp thăm,
+ * Cửa thăm Tôn/EI, Ống ren chờ, Tai treo) positioned in folded world space,
+ * ready for 60fps zero-rebuild `Tách mảnh` and `Mở phôi 3D` (0->30% retract, hinge open & fade)!
  */
 export function buildCollarAttachment3D(
   rf: ResolvedFaceFeature,
   config: DuctConfig,
   faceBasis: FaceBasisInput
 ): BuiltCollarAttachment3D | null {
-  if (rf.item.attachmentType !== 'straight_collar') return null;
+  const cat = rf.featureCategory;
+  if (cat === 'hole_collar' && rf.item.attachmentType !== 'straight_collar') return null;
 
   const t = config.thickness;
   const m = new THREE.Matrix4().makeBasis(
@@ -1222,6 +1257,34 @@ export function buildCollarAttachment3D(
     -faceBasis.ey.z,
   ];
 
+  // Đợt 8B dedicated accessories (Nắp thăm, Cửa thăm Tôn/EI, Ống ren chờ, Tai treo)
+  if (cat !== 'hole_collar') {
+    const bundle =
+      cat === 'inspection_hatch'
+        ? buildInspectionHatch3D(rf, config)
+        : cat === 'access_door'
+          ? buildAccessDoor3D(rf, config)
+          : cat === 'threaded_nipple'
+            ? buildThreadedNipple3D(rf, config)
+            : buildHangingLug3D(rf, config);
+
+    return {
+      id: `feat3d-${rf.item.id}`,
+      featureId: rf.item.id,
+      face: rf.item.face,
+      geometry: bundle.geometry,
+      edgesGeometry: bundle.edgesGeometry,
+      subAccessories: bundle.subAccessories,
+      animatedParts: bundle.animatedParts,
+      basePositionM,
+      baseQuaternion,
+      outwardNormalWorld,
+      explodeOutwardMm: bundle.explodeOutwardMm,
+      unfoldOutwardMm: bundle.unfoldOutwardMm,
+    };
+  }
+
+  // Đợt 8A Straight Collars (Square, Round & Flat Oval)
   const explodeOutwardMm = Math.max(95, Math.min(200, rf.collarLengthMm + 55));
   const unfoldOutwardMm = Math.max(155, Math.min(280, rf.collarLengthMm + 115));
 
@@ -1234,6 +1297,7 @@ export function buildCollarAttachment3D(
       geometry: built.geometry,
       edgesGeometry: built.edgesGeometry,
       subAccessories: built.subAccessories,
+      animatedParts: [],
       basePositionM,
       baseQuaternion,
       outwardNormalWorld,
@@ -1274,6 +1338,7 @@ export function buildCollarAttachment3D(
     geometry,
     edgesGeometry: null, // Smooth curved metal without distracting zebra wireframe lines
     subAccessories: [],
+    animatedParts: [],
     basePositionM,
     baseQuaternion,
     outwardNormalWorld,

@@ -100,7 +100,9 @@ export function projectFaceHolesToPiece2D(
 
   for (const rf of features) {
     const feat = rf.item;
-    const cid = `hole-${feat.id}`;
+    const cat = rf.featureCategory;
+    const isRefOnly = !rf.cutsHole;
+    const cid = isRefOnly ? `ref-${feat.id}` : `hole-${feat.id}`;
     const c = toPiece2D(rf.centerX, rf.centerZ);
     const hasWarning = rf.warnings.length > 0;
 
@@ -110,7 +112,16 @@ export function projectFaceHolesToPiece2D(
     let bboxMinY: number;
     let bboxMaxY: number;
 
-    if (feat.holeType === 'rect') {
+    const isRectShape =
+      isRefOnly ||
+      cat === 'inspection_hatch' ||
+      cat === 'access_door' ||
+      (cat === 'hole_collar' && feat.holeType === 'rect');
+    const isRoundShape =
+      !isRectShape &&
+      (cat === 'threaded_nipple' || feat.holeType === 'round' || rf.ovalStraightSMm <= 0.05);
+
+    if (isRectShape) {
       const hx = rf.holeSpanX * 0.5;
       const hz = rf.holeSpanZ * 0.5;
       const cornersRaw = [
@@ -145,12 +156,20 @@ export function projectFaceHolesToPiece2D(
       }));
       const w2d = round3(bboxMaxX - bboxMinX);
       const h2d = round3(bboxMaxY - bboxMinY);
+      const rectLabel = isRefOnly
+        ? `Tai ${feat.lugStyle === 'u_bracket' ? 'U' : 'V'}`
+        : cat === 'inspection_hatch'
+          ? `Nắp ${fmtMm(w2d)}×${fmtMm(h2d)}`
+          : cat === 'access_door'
+            ? `Cửa ${feat.accessDoorVariant === 'ei_fire' ? 'EI' : 'Tôn'}`
+            : `${fmtMm(w2d)}×${fmtMm(h2d)}`;
       contour = {
         id: cid,
         closed: true,
         featureId: feat.id,
-        label: `${fmtMm(w2d)}×${fmtMm(h2d)}`,
+        label: rectLabel,
         hasWarning,
+        isReferenceOnly: isRefOnly,
         vertices,
         segments,
         cutoutPrimitive: {
@@ -161,8 +180,11 @@ export function projectFaceHolesToPiece2D(
           heightMm: h2d,
         },
       };
-    } else if (feat.holeType === 'round' || rf.ovalStraightSMm <= 0.05) {
-      const diam = feat.holeType === 'round' ? rf.holeDiameterMm : rf.ovalHoleBMm;
+    } else if (isRoundShape) {
+      const diam =
+        cat === 'threaded_nipple' || feat.holeType === 'round'
+          ? rf.holeDiameterMm
+          : rf.ovalHoleBMm;
       const r = diam * 0.5;
       bboxMinX = c.x - r;
       bboxMaxX = c.x + r;
@@ -182,7 +204,7 @@ export function projectFaceHolesToPiece2D(
         id: cid,
         closed: true,
         featureId: feat.id,
-        label: `Ø${fmtMm(diam)}`,
+        label: cat === 'threaded_nipple' ? `Ren Ø${fmtMm(diam)}` : `Ø${fmtMm(diam)}`,
         hasWarning,
         vertices,
         segments,
@@ -266,6 +288,9 @@ export function projectFaceHolesToPiece2D(
     contour.faceUnitZ = { x: round3(unitZ.x), y: round3(unitZ.y) };
     innerContours.push(contour);
 
+    // Non-cutout reference accessories (Tai treo) MUST NEVER emit dimensions into 2D/DXF!
+    if (isRefOnly) continue;
+
     // Emit clean, non-cluttered hole size & edge-position dimensions (tier: 'hole')
     const wSpan = bboxMaxX - bboxMinX;
     const hSpan = bboxMaxY - bboxMinY;
@@ -277,21 +302,21 @@ export function projectFaceHolesToPiece2D(
     // 1. Hole width / diameter dimension
     const hDimOffset = roomAbove >= 36 ? -24 : roomBelow >= 36 ? 24 : -18;
     const hDimAnchor = hDimOffset < 0 ? bboxMinY : bboxMaxY;
-    if (wSpan >= 18) {
+    if (wSpan >= 14) {
       dimensions.push({
         axis: 'horizontal',
         start: round3(bboxMinX),
         end: round3(bboxMaxX),
         anchor: round3(hDimAnchor),
         offset: hDimOffset,
-        label: feat.holeType === 'round' ? `Ø${fmtMm(wSpan)}` : `${fmtMm(wSpan)}`,
+        label: isRoundShape ? `Ø${fmtMm(wSpan)}` : `${fmtMm(wSpan)}`,
         tier: 'hole',
         accent: hasWarning ? 'amber' : 'sky',
       });
     }
 
     // 2. Hole height dimension (for rect & oval where height differs from width)
-    if (feat.holeType !== 'round' && hSpan >= 18) {
+    if (!isRoundShape && hSpan >= 14) {
       const vDimOffset = roomRight >= 38 ? 24 : roomLeft >= 38 ? -24 : 20;
       const vDimAnchor = vDimOffset > 0 ? bboxMaxX : bboxMinX;
       dimensions.push({
@@ -497,6 +522,7 @@ export function clipRibLinesAgainstHoles2D(
   minSurvivingLengthMm = 12
 ): Line2D[] {
   const prims = innerContours
+    .filter((c) => !c.isReferenceOnly)
     .map((c) => c.cutoutPrimitive)
     .filter((p): p is CutoutPrimitive2D => Boolean(p));
   if (prims.length === 0 || ribLines.length === 0) return [...ribLines];

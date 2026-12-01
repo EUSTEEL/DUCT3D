@@ -213,6 +213,13 @@ export function buildExportableSvgString(
         .map((ic) => {
           const dStr = contourToSvgPath(ic);
           const prim = ic.cutoutPrimitive;
+          if (ic.isReferenceOnly) {
+            const lbl =
+              prim && ic.label
+                ? `<text x="${prim.cx}" y="${prim.cy + 4}" text-anchor="middle" fill="#64748b" font-family="ui-monospace, monospace" font-size="11" font-weight="600">${escapeXml(ic.label)}</text>`
+                : '';
+            return `<path d="${dStr}" fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="6 4" />${lbl}`;
+          }
           const cross = prim
             ? `<line x1="${prim.cx - 12}" y1="${prim.cy}" x2="${prim.cx + 12}" y2="${prim.cy}" stroke="#64748b" stroke-width="1" stroke-dasharray="4 3" />
                <line x1="${prim.cx}" y1="${prim.cy - 12}" x2="${prim.cx}" y2="${prim.cy + 12}" stroke="#64748b" stroke-width="1" stroke-dasharray="4 3" />`

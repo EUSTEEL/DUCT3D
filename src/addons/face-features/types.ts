@@ -2,7 +2,8 @@ import type { EndConnectionConfig, EndConnectionType, FaceId } from '../../core/
 
 /**
  * Data contracts for Phân hệ 8 — Gắn mặt & Gia cường (`src/addons/face-features/`).
- * Đợt 8A: Lỗ trổ (Vuông/Chữ nhật, Tròn, Elip Oval dẹt Dạng 1) & Cổ trích thẳng rời.
+ * - Đợt 8A: Lỗ trổ (Vuông/Chữ nhật, Tròn, Elip Oval dẹt Dạng 1) & Cổ trích thẳng rời.
+ * - Đợt 8B: Nắp thăm (bulong tai chuồn), Cửa thăm (Tôn & EI), Ống ren chờ & Tai treo.
  */
 
 export type FaceFeatureKind =
@@ -28,11 +29,66 @@ export const FACE_FEATURE_LABELS: Record<FaceFeatureKind, string> = {
   neck_offset: 'Giật cổ',
 };
 
+/**
+ * Top-level feature category in Phase 8A + 8B:
+ * - 'hole_collar' (default when omitted): Lỗ trổ & Cổ trích thẳng rời
+ * - 'inspection_hatch': Nắp thăm bắt bulong tai chuồn (khung cổ nhô 30 mm, bẻ vào 20 mm, nắp úp bẻ 10 mm)
+ * - 'access_door': Cửa thăm lắp chìm bằng mặt (Cửa thăm tôn | Cửa thăm EI)
+ * - 'threaded_nipple': Ống ren chờ (có khoét lỗ tròn ØD, nửa chân trơn hàn vào tôn, nửa ngoài tiện ren)
+ * - 'hanging_lug': Tai treo gắn mặt ngoài (KHÔNG khoét lỗ, KHÔNG vào DXF)
+ */
+export type FaceFeatureCategory =
+  | 'hole_collar'
+  | 'inspection_hatch'
+  | 'access_door'
+  | 'threaded_nipple'
+  | 'hanging_lug';
+
 /** 3 supported internal hole cutout shapes in Phase 8A ('oval' is toggled via Bóp Elip inside Round) */
 export type HoleShapeType = 'rect' | 'round' | 'oval';
 
-/** 2 user-facing creation kinds (Cách A: Vuông | Tròn — Elip lives inside Tròn via Bóp Elip toggle) */
+/** 2 user-facing hole creation kinds from Phase 8A (kept for compatibility) */
 export type CreationHoleKind = 'rect' | 'round';
+
+/** Unified user-facing creation kinds across Phase 8A + 8B */
+export type CreationFeatureKind =
+  | 'rect'
+  | 'round'
+  | 'inspection_hatch'
+  | 'access_door'
+  | 'threaded_nipple'
+  | 'hanging_lug';
+
+/** Access door leaf variants (Đợt 8B) */
+export type AccessDoorVariant = 'sheet_metal' | 'ei_fire';
+
+/**
+ * Hinge edge for Cửa thăm mapped cleanly to external face viewing directions:
+ * 'left' (Trái), 'right' (Phải), 'top' (Trên), 'bottom' (Dưới)
+ */
+export type AccessDoorHingeEdge = 'left' | 'right' | 'top' | 'bottom';
+
+export const ACCESS_DOOR_HINGE_LABELS: Record<AccessDoorHingeEdge, string> = {
+  left: 'Trái',
+  right: 'Phải',
+  top: 'Trên',
+  bottom: 'Dưới',
+};
+
+/** Selectable hinge / latch count on Cửa thăm (Đợt 8B) */
+export type AccessDoorHardwareCount = 1 | 2 | 3;
+export const ACCESS_DOOR_HARDWARE_COUNTS: readonly AccessDoorHardwareCount[] = [1, 2, 3] as const;
+
+/** Hanging lug profile styles (Đợt 8B) */
+export type HangingLugStyle = 'v_bracket' | 'u_bracket';
+export type HangingLugHoleShape = 'oval' | 'round';
+export type HangingLugHoleDiameter = 8 | 10 | 12;
+export type HangingLugRotationDeg = 0 | 90 | 180 | 270;
+
+export const HANGING_LUG_HOLE_DIAMETERS: readonly HangingLugHoleDiameter[] = [8, 10, 12] as const;
+export const HANGING_LUG_ROTATIONS: readonly HangingLugRotationDeg[] = [0, 90, 180, 270] as const;
+
+export const THREADED_NIPPLE_DIAMETER_PRESETS: readonly number[] = [15, 20, 25, 32, 40] as const;
 
 /** Direct-drag grid snap step in mm (0 = Tự do / free 1 mm) */
 export type FeatureDragSnapStep = 10 | 20 | 50 | 0;
@@ -81,24 +137,27 @@ export type CollarSideId = 'a1_refA' | 'a1_refB' | 'a2_refA' | 'a2_refB';
 export type RectCollarBaseMode = 'out' | 'straight';
 
 /**
- * Primary persistent configuration item for a single Hole Cutout + Optional Straight Collar
- * attached to any face of a duct or fitting.
+ * Primary persistent configuration item for any Phase 8A/8B face feature
+ * (Hole/Collar, Nắp thăm, Cửa thăm Tôn/EI, Ống ren chờ, Tai treo)
+ * attached to any of the 6 duct faces.
  */
 export interface FaceFeatureItem {
   id: string;
   enabled: boolean;
+  /** Feature category (omitted in Phase 8A JSON defaults to 'hole_collar') */
+  featureCategory?: FaceFeatureCategory;
   /** Target face on the duct ('top' | 'bottom' | 'left' | 'right' | 'cap_c1' | 'cap_c2') */
   face: FaceId;
   /** Hole shape: rectangular, round, or flat oval (Type 1 racetrack) */
   holeType: HoleShapeType;
 
-  // --- Rectangular hole dimensions (mm) ---
+  // --- Rectangular hole / Nắp thăm / Cửa thăm dimensions (mm) ---
   /** Width across face transverse axis (Axis 2 on body walls; Axis 1 on end caps) */
   rectWidthMm: number;
   /** Length along duct longitudinal axis (Axis 1 on body walls; Axis 2 on end caps) */
   rectLengthMm: number;
 
-  // --- Round & Oval nominal diameter & tolerance (mm) ---
+  // --- Round / Oval / Ống ren chờ nominal diameter & tolerance (mm) ---
   /** Nominal diameter D (mm) as written on LSX */
   diameterMm: number;
   /** Tolerance mode (±3 mm diameter / 1.5 mm uniform circumferential gap) */
@@ -127,7 +186,7 @@ export interface FaceFeatureItem {
   axis2OffsetMm: number;
   axis2Centered: boolean;
 
-  // --- Attachment mounted onto this hole ---
+  // --- Attachment mounted onto a hole_collar (Đợt 8A) ---
   attachmentType: FeatureAttachmentType;
   /** Straight collar length L_cổ protruding outside duct wall (mm, default 70 mm) */
   collarLengthMm: number;
@@ -139,6 +198,55 @@ export interface FaceFeatureItem {
   rectBaseEdgeOverrides: Partial<Record<CollarSideId, RectCollarBaseMode>>;
   /** Rectangular collar: outer free end connection (reuses core EndConnectionConfig, excluding end_cap) */
   rectOuterEnd: EndConnectionConfig;
+
+  // --- Đợt 8B: Cửa thăm (Tôn & EI) ---
+  /** Variant: 'sheet_metal' (Cửa thăm tôn, default) | 'ei_fire' (Cửa thăm EI lõi trắng chống cháy) */
+  accessDoorVariant?: AccessDoorVariant;
+  /** Hinge placement edge ('left' | 'right' | 'top' | 'bottom', default 'right') */
+  accessDoorHingeEdge?: AccessDoorHingeEdge;
+  /** Number of butt hinges evenly distributed on hinge edge (1 | 2 | 3, default 2) */
+  accessDoorHingeCount?: AccessDoorHardwareCount;
+  /** Number of horizontal sliding barrel latches evenly distributed on opposite edge (1 | 2 | 3, default 2) */
+  accessDoorLatchCount?: AccessDoorHardwareCount;
+
+  // --- Đợt 8B: Ống ren chờ ---
+  /** Protruding length L_ren (mm, default 50 mm) */
+  nippleLengthMm?: number;
+
+  // --- Đợt 8B: Tai treo ---
+  /** Style: 'v_bracket' (Tai treo V chữ L 90°, default) | 'u_bracket' (Tai treo U) */
+  lugStyle?: HangingLugStyle;
+  /** Width of bracket strip (mm, default 50 mm) */
+  lugWidthMm?: number;
+  /** Base leg length flat against outer duct wall (mm, default 50 mm) */
+  lugBaseLegMm?: number;
+  /** Projecting wing length perpendicular to duct wall (mm, default 50 mm) */
+  lugProjectLegMm?: number;
+  /** Sheet/plate thickness of hanging lug (mm, default 2 mm) */
+  lugThicknessMm?: number;
+  /** Punched hanging rod hole diameter (D8 | D10 | D12, default 12 mm) */
+  lugHoleDiameterMm?: HangingLugHoleDiameter;
+  /** Punched hole shape on projecting wing ('oval' default | 'round') */
+  lugHoleShape?: HangingLugHoleShape;
+  /** Rotation in host face plane (0° / 90° / 180° / 270°) */
+  lugRotationDeg?: HangingLugRotationDeg;
+}
+
+export type DuctFaceId = FaceId;
+
+/**
+ * Per-face mirror capability descriptor attached to `FaceMetrics`.
+ * On straight rectangular ducts, all 6 faces support both mirror axes and opposite faces
+ * (with end-cap oppositeFaceId dynamically null if the opposite end cap is disabled).
+ * Future non-symmetric products (Côn thu, Cút, Z, Tê) declare false / null here so UI adapts automatically.
+ */
+export interface FaceMirrorCapability {
+  /** Cho phép đối xứng dọc (KN1 <-> KN2) trên mặt này */
+  canMirrorAlongLength: boolean;
+  /** Cho phép đối xứng ngang (mép 1 <-> mép 2) trên mặt này */
+  canMirrorAcrossWidth: boolean;
+  /** Mặt đối diện tương đương; null nếu phụ kiện không đối xứng hoặc mặt đối diện chưa bật */
+  oppositeFaceId: DuctFaceId | null;
 }
 
 export interface FaceAxisInfo {
@@ -153,12 +261,27 @@ export interface FaceAxisInfo {
 }
 
 export interface FaceAxisFrame {
-  face: FaceId;
+  face: DuctFaceId;
   isEndCap: boolean;
   dimX: number;
   dimZ: number;
   axis1: FaceAxisInfo;
   axis2: FaceAxisInfo;
+  mirrorCapability: FaceMirrorCapability;
+}
+
+/** Semantic alias for per-face geometric metrics & mirror capabilities (ready for Côn thu, Cút, Z, Tê) */
+export type FaceMetrics = FaceAxisFrame;
+
+/** Result of centralized face-bounds clamping (`clampToFaceBounds`) */
+export interface FaceBoundsClampResult {
+  marginAxis1A: number;
+  marginAxis1B: number;
+  marginAxis2A: number;
+  marginAxis2B: number;
+  centerX: number;
+  centerZ: number;
+  wasClamped: boolean;
 }
 
 export interface FaceFeatureWarning {
@@ -181,20 +304,24 @@ export interface ResolvedCollarSide {
  */
 export interface ResolvedFaceFeature {
   item: FaceFeatureItem;
+  /** Normalized category (defaults to 'hole_collar') */
+  featureCategory: FaceFeatureCategory;
+  /** True if this feature cuts a real hole through the duct wall & deducts S Phôi & exports to DXF CUT; FALSE for Tai treo */
+  cutsHole: boolean;
   frame: FaceAxisFrame;
 
-  /** Hole bounding spans along face-local X and Z (mm) */
+  /** Bounding spans along face-local X and Z (mm) — hole size when cutsHole=true, base footprint when Tai treo */
   holeSpanX: number;
   holeSpanZ: number;
-  /** Hole bounding spans along user Axis 1 and Axis 2 (mm) */
+  /** Bounding spans along user Axis 1 and Axis 2 (mm) */
   holeSpanAxis1: number;
   holeSpanAxis2: number;
 
-  /** Hole center in face-local coordinates (mm) */
+  /** Feature center in face-local coordinates (mm) */
   centerX: number;
   centerZ: number;
 
-  /** Computed margins from hole edges to face edges (mm, may be negative if out of bounds) */
+  /** Computed margins from edges to face edges (mm, may be negative if out of bounds) */
   marginAxis1A: number;
   marginAxis1B: number;
   marginAxis2A: number;
@@ -215,21 +342,21 @@ export interface ResolvedFaceFeature {
   /** Which user axis is squeezed by oval B ('axis1' or 'axis2') */
   ovalSqueezeUserAxis: 'axis1' | 'axis2';
 
-  /** Collar dimensions (mm) */
+  /** Collar / Nipple protruding length (mm) */
   collarLengthMm: number;
   /** Round & oval inward flange width pressing against inner duct face (fixed 10 mm per workshop spec) */
   inwardFlangeMm: number;
   /** Rectangular collar resolved base edge modes (auto edge-touch + user overrides) */
   rectBaseSides: Record<CollarSideId, ResolvedCollarSide>;
 
-  /** Exact cutout area subtracted from blank area S Phôi */
+  /** Exact cutout area subtracted from blank area S Phôi (0 for Tai treo!) */
   cutoutAreaMm2: number;
   cutoutAreaM2: number;
 
   /** Non-blocking yellow workshop warnings */
   warnings: FaceFeatureWarning[];
 
-  /** Compact human-readable Vietnamese label (e.g. 'Tròn Ø200', 'Elip D250 (150×307)', 'Vuông 200×150') */
+  /** Compact human-readable Vietnamese label */
   shortLabel: string;
   /** Detail dimension subtitle */
   detailLabel: string;
@@ -250,12 +377,15 @@ export interface DragFeatureResult {
   margin2A: number;
 }
 
-export interface FaceFeatureAddonState {
-  enabled: boolean;
-  items: FaceFeatureItem[];
+/** Legacy lightweight placeholder retained for backwards compatibility */
+export interface FaceFeatureAttachment {
+  id: string;
+  kind: FaceFeatureKind;
+  face: FaceId;
+  offsetXMm: number;
+  offsetYMm: number;
+  widthMm?: number;
+  heightMm?: number;
+  diameterMm?: number;
+  note?: string;
 }
-
-export const EMPTY_FACE_FEATURE_STATE: FaceFeatureAddonState = {
-  enabled: false,
-  items: [],
-};

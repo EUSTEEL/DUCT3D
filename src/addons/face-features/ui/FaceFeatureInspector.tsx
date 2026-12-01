@@ -36,17 +36,33 @@ import {
   buildDisableOvalPatch,
   buildEnableOvalPatch,
   buildFlipRefPatch,
+  buildMirrorLugAcrossWidth,
+  buildMirrorLugAlongLength,
+  buildMirrorLugsToOppositeFace,
+  DEFAULT_LUG_BASE_LEG_MM,
+  DEFAULT_LUG_PROJECT_LEG_MM,
+  DEFAULT_LUG_THICKNESS_MM,
+  DEFAULT_LUG_WIDTH_MM,
+  DEFAULT_THREADED_NIPPLE_LENGTH_MM,
   getFaceAxisFrame,
   getOvalSqueezeSuggestion,
   resolveFaceFeature,
 } from '../rules';
 import {
+  ACCESS_DOOR_HARDWARE_COUNTS,
+  ACCESS_DOOR_HINGE_LABELS,
   FEATURE_DRAG_SNAP_STEPS,
+  HANGING_LUG_HOLE_DIAMETERS,
+  HANGING_LUG_ROTATIONS,
+  THREADED_NIPPLE_DIAMETER_PRESETS,
+  type AccessDoorHingeEdge,
   type CollarOuterEndType,
   type CollarSideId,
   type FaceFeatureItem,
   type FeatureDragSnapStep,
 } from '../types';
+
+const ACCESS_DOOR_HINGE_ORDER: AccessDoorHingeEdge[] = ['left', 'right', 'top', 'bottom'];
 
 const COLLAR_OUTER_END_OPTIONS: { type: CollarOuterEndType; label: string; badge: string }[] = [
   { type: 'plain', label: 'Để thẳng', badge: '+L' },
@@ -79,6 +95,7 @@ export interface FaceFeatureInspectorProps {
   dragSnapStep: FeatureDragSnapStep;
   onChangeDragSnapStep: (step: FeatureDragSnapStep) => void;
   onUpdateFeature: (featureId: string, patch: Partial<FaceFeatureItem>) => void;
+  onAddFeatureBatch?: (items: FaceFeatureItem[], replaceFeatureId?: string) => void;
   onDeleteFeature: (featureId: string) => void;
 }
 
@@ -88,11 +105,14 @@ export function FaceFeatureInspector({
   dragSnapStep,
   onChangeDragSnapStep,
   onUpdateFeature,
+  onAddFeatureBatch,
   onDeleteFeature,
 }: FaceFeatureInspectorProps) {
   const siblings = config.faceFeatures ?? [];
   const res = resolveFaceFeature(feature, config, siblings);
   const { frame } = res;
+  const cat = res.featureCategory;
+  const isHoleCollar = cat === 'hole_collar';
 
   const patch = (p: Partial<FaceFeatureItem>) => onUpdateFeature(feature.id, p);
 
@@ -100,8 +120,8 @@ export function FaceFeatureInspector({
   if (config.c1.type === 'end_cap') availableFaces.push('cap_c1');
   if (config.c2.type === 'end_cap') availableFaces.push('cap_c2');
 
-  const isRoundFamily = feature.holeType === 'round' || feature.holeType === 'oval';
-  const isOvalOn = feature.holeType === 'oval';
+  const isRoundFamily = isHoleCollar && (feature.holeType === 'round' || feature.holeType === 'oval');
+  const isOvalOn = isHoleCollar && feature.holeType === 'oval';
   const isSymLocked =
     feature.ovalSymmetric ?? Math.abs(feature.ovalMargin1Mm - feature.ovalMargin2Mm) < 0.05;
   const squeezeAxisInfo = res.ovalSqueezeUserAxis === 'axis2' ? frame.axis2 : frame.axis1;
@@ -138,7 +158,7 @@ export function FaceFeatureInspector({
       {/* 1. Target Face Selection (2-line buttons with live W×L / H×L / W×H face dimensions) */}
       <div className="space-y-1">
         <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-          Mặt khoét lỗ
+          {res.cutsHole ? 'Mặt khoét lỗ' : 'Mặt gắn phụ kiện'}
         </div>
         <div className={`grid gap-1 ${availableFaces.length > 4 ? 'grid-cols-3' : 'grid-cols-4'}`}>
           {availableFaces.map((f) => {
@@ -178,44 +198,610 @@ export function FaceFeatureInspector({
         </div>
       </div>
 
-      {/* 2. Streamlined 2-Option Hole Shape Selector (Cách A: Vuông | Tròn — Bóp Elip lives inside Tròn) */}
-      <div className="space-y-1.5">
-        <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-          Loại lỗ / cổ
+      {/* Phase 8B Card A: Nắp thăm (Inspection Hatch — compact W×L inputs, default 200×200) */}
+      {cat === 'inspection_hatch' && (
+        <div className="space-y-2 rounded-lg border border-[#223045] bg-[#0b111b] p-2.5">
+          <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+            Kích thước lỗ Nắp thăm (mm)
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label
+                htmlFor="input-feature-rect-w"
+                className="mb-1 block text-[10px] text-slate-400"
+              >
+                Rộng lỗ W (mm)
+              </label>
+              <NumericDraftInput
+                id="input-feature-rect-w"
+                value={feature.rectWidthMm}
+                min={80}
+                max={1500}
+                step={10}
+                onCommit={(v) => patch({ rectWidthMm: v })}
+                className="w-full rounded border border-[#243247] bg-[#111926] px-2 py-1 text-center font-mono text-xs font-semibold text-sky-200 outline-none focus:border-sky-400"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="input-feature-rect-l"
+                className="mb-1 block text-[10px] text-slate-400"
+              >
+                Dài lỗ L (mm)
+              </label>
+              <NumericDraftInput
+                id="input-feature-rect-l"
+                value={feature.rectLengthMm}
+                min={80}
+                max={1500}
+                step={10}
+                onCommit={(v) => patch({ rectLengthMm: v })}
+                className="w-full rounded border border-[#243247] bg-[#111926] px-2 py-1 text-center font-mono text-xs font-semibold text-sky-200 outline-none focus:border-sky-400"
+              />
+            </div>
+          </div>
+          <div className="rounded bg-[#111a28] px-2 py-1.5 text-[10px] leading-snug text-slate-300">
+            Khung nhô <strong className="text-sky-200">30 mm</strong> • Vành bẻ vào{' '}
+            <strong className="text-sky-200">20 mm</strong> • Nắp bẻ{' '}
+            <strong className="text-sky-200">10 mm</strong> + 4 tai chuồn • Kéo{' '}
+            <strong className="text-sky-200">Tách mảnh</strong> để tách nắp xem bên trong.
+          </div>
         </div>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            id="btn-feature-type-rect"
-            type="button"
-            onClick={() => patch({ holeType: 'rect' })}
-            className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition-colors ${
-              feature.holeType === 'rect'
-                ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
-                : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
-            }`}
-          >
-            Vuông
-          </button>
-          <button
-            id="btn-feature-type-round"
-            type="button"
-            onClick={() => {
-              if (!isRoundFamily) patch({ holeType: 'round' });
-            }}
-            className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition-colors ${
-              isRoundFamily
-                ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
-                : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
-            }`}
-          >
-            Tròn
-          </button>
-        </div>
-      </div>
+      )}
 
-      {/* 3. Dimensions by Hole Shape */}
-      <div className="space-y-2 rounded-lg border border-[#223045] bg-[#0b111b] p-2.5">
-        {feature.holeType === 'rect' && (
+      {/* Phase 8B Card B: Cửa thăm (Access Door — Sheet Metal & EI, default 200×200 + hinge/latch counts) */}
+      {cat === 'access_door' && (
+        <div className="space-y-2.5 rounded-lg border border-[#223045] bg-[#0b111b] p-2.5">
+          <div className="space-y-1">
+            <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+              Loại Cửa thăm (Lắp chìm bằng mặt)
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                id="btn-door-variant-sheet"
+                type="button"
+                onClick={() => patch({ accessDoorVariant: 'sheet_metal' })}
+                className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition-colors ${
+                  (feature.accessDoorVariant ?? 'sheet_metal') === 'sheet_metal'
+                    ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                    : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
+                }`}
+              >
+                Cửa thăm tôn
+              </button>
+              <button
+                id="btn-door-variant-ei"
+                type="button"
+                onClick={() => patch({ accessDoorVariant: 'ei_fire' })}
+                className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition-colors ${
+                  feature.accessDoorVariant === 'ei_fire'
+                    ? 'border-amber-400/75 bg-amber-500/20 text-amber-100'
+                    : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-amber-500/50 hover:text-white'
+                }`}
+              >
+                Cửa thăm EI
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label
+                htmlFor="input-feature-rect-w"
+                className="mb-1 block text-[10px] text-slate-400"
+              >
+                Rộng lỗ W (mm)
+              </label>
+              <NumericDraftInput
+                id="input-feature-rect-w"
+                value={feature.rectWidthMm}
+                min={100}
+                max={1500}
+                step={10}
+                onCommit={(v) => patch({ rectWidthMm: v })}
+                className="w-full rounded border border-[#243247] bg-[#111926] px-2 py-1 text-center font-mono text-xs font-semibold text-sky-200 outline-none focus:border-sky-400"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="input-feature-rect-l"
+                className="mb-1 block text-[10px] text-slate-400"
+              >
+                Dài lỗ L (mm)
+              </label>
+              <NumericDraftInput
+                id="input-feature-rect-l"
+                value={feature.rectLengthMm}
+                min={100}
+                max={1500}
+                step={10}
+                onCommit={(v) => patch({ rectLengthMm: v })}
+                className="w-full rounded border border-[#243247] bg-[#111926] px-2 py-1 text-center font-mono text-xs font-semibold text-sky-200 outline-none focus:border-sky-400"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5 border-t border-[#1b273a] pt-2">
+            <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+              Cạnh đặt bản lề
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {ACCESS_DOOR_HINGE_ORDER.map((edge) => {
+                const active = (feature.accessDoorHingeEdge ?? 'right') === edge;
+                return (
+                  <button
+                    key={edge}
+                    id={`btn-door-hinge-${edge}`}
+                    type="button"
+                    onClick={() => patch({ accessDoorHingeEdge: edge })}
+                    className={`rounded border py-1 text-[10.5px] font-semibold transition-colors ${
+                      active
+                        ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                        : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
+                    }`}
+                  >
+                    {ACCESS_DOOR_HINGE_LABELS[edge]}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold text-slate-400">Số bản lề</div>
+                <div className="grid grid-cols-3 gap-1">
+                  {ACCESS_DOOR_HARDWARE_COUNTS.map((cnt) => {
+                    const active = (feature.accessDoorHingeCount ?? 2) === cnt;
+                    return (
+                      <button
+                        key={cnt}
+                        id={`btn-door-hinge-count-${cnt}`}
+                        type="button"
+                        onClick={() => patch({ accessDoorHingeCount: cnt })}
+                        className={`rounded border py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
+                          active
+                            ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                            : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
+                        }`}
+                      >
+                        {cnt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold text-slate-400">Số chốt cài</div>
+                <div className="grid grid-cols-3 gap-1">
+                  {ACCESS_DOOR_HARDWARE_COUNTS.map((cnt) => {
+                    const active = (feature.accessDoorLatchCount ?? 2) === cnt;
+                    return (
+                      <button
+                        key={cnt}
+                        id={`btn-door-latch-count-${cnt}`}
+                        type="button"
+                        onClick={() => patch({ accessDoorLatchCount: cnt })}
+                        className={`rounded border py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
+                          active
+                            ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                            : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
+                        }`}
+                      >
+                        {cnt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded bg-[#111a28] px-2 py-1.5 text-[10px] leading-snug text-slate-300">
+            {feature.accessDoorVariant === 'ei_fire' ? (
+              <>
+                Cánh bọc <strong className="text-amber-200">tấm chống cháy EI trắng</strong> • Khung
+                tựa cắt gọn đúng chiều dày cánh • Kéo <strong className="text-sky-200">Tách mảnh</strong>{' '}
+                để mở cánh 90°.
+              </>
+            ) : (
+              <>
+                Cánh tôn bẻ cạnh <strong className="text-sky-200">10 mm</strong> + gập C tăng cứng{' '}
+                <strong className="text-sky-200">15 mm</strong> • Kéo{' '}
+                <strong className="text-sky-200">Tách mảnh</strong> để mở cánh 90°.
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Phase 8B Card C: Ống ren chờ (Threaded Nipple) */}
+      {cat === 'threaded_nipple' && (
+        <div className="space-y-2 rounded-lg border border-[#223045] bg-[#0b111b] p-2.5">
+          <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+            Thông số Ống ren chờ (mm)
+          </div>
+          <div className="grid grid-cols-5 gap-1">
+            {THREADED_NIPPLE_DIAMETER_PRESETS.map((d) => {
+              const active = Math.round(feature.diameterMm) === d;
+              return (
+                <button
+                  key={d}
+                  id={`btn-nipple-d-${d}`}
+                  type="button"
+                  onClick={() => patch({ diameterMm: d })}
+                  className={`rounded border py-1 font-mono text-[10px] font-semibold transition-colors ${
+                    active
+                      ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                      : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
+                  }`}
+                >
+                  D{d}
+                </button>
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label
+                htmlFor="input-feature-diameter"
+                className="mb-1 block text-[10px] text-slate-400"
+              >
+                Đường kính D (mm)
+              </label>
+              <NumericDraftInput
+                id="input-feature-diameter"
+                value={feature.diameterMm}
+                min={10}
+                max={200}
+                step={5}
+                onCommit={(v) => patch({ diameterMm: v })}
+                className="w-full rounded border border-[#243247] bg-[#111926] px-2 py-1 text-center font-mono text-xs font-semibold text-sky-200 outline-none focus:border-sky-400"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="input-nipple-length"
+                className="mb-1 block text-[10px] text-slate-400"
+              >
+                Chiều dài L ren (mm)
+              </label>
+              <NumericDraftInput
+                id="input-nipple-length"
+                value={feature.nippleLengthMm ?? DEFAULT_THREADED_NIPPLE_LENGTH_MM}
+                min={20}
+                max={300}
+                step={5}
+                onCommit={(v) => patch({ nippleLengthMm: v })}
+                className="w-full rounded border border-[#243247] bg-[#111926] px-2 py-1 text-center font-mono text-xs font-semibold text-sky-200 outline-none focus:border-sky-400"
+              />
+            </div>
+          </div>
+          <div className="rounded bg-[#111a28] px-2 py-1.5 text-[10px] leading-snug text-slate-300">
+            Lỗ khoét tròn <strong className="text-sky-200">Ø{fmtMm(res.holeDiameterMm)} mm</strong> •
+            Đầu chân trơn hàn vào tôn, nửa ngoài tiện ren chờ.
+          </div>
+        </div>
+      )}
+
+      {/* Phase 8B Card D: Tai treo (Hanging Lug — V & horizontal ⊂ U bracket, NO cutout, NO DXF) */}
+      {cat === 'hanging_lug' && (() => {
+        const isLugU = feature.lugStyle === 'u_bracket';
+        const { canMirrorAlongLength, canMirrorAcrossWidth, oppositeFaceId } =
+          frame.mirrorCapability;
+        return (
+          <div className="space-y-2.5 rounded-lg border border-[#223045] bg-[#0b111b] p-2.5">
+            <div className="space-y-1">
+              <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                Kiểu Tai treo (Không khoét lỗ)
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  id="btn-lug-style-v"
+                  type="button"
+                  onClick={() => patch({ lugStyle: 'v_bracket' })}
+                  className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition-colors ${
+                    !isLugU
+                      ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-100'
+                      : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-emerald-500/50 hover:text-white'
+                  }`}
+                >
+                  Tai treo V
+                </button>
+                <button
+                  id="btn-lug-style-u"
+                  type="button"
+                  onClick={() => {
+                    if (isLugU) return;
+                    const moveTop = feature.face === 'left' || feature.face === 'right';
+                    patch(
+                      moveTop
+                        ? {
+                            lugStyle: 'u_bracket',
+                            face: 'top',
+                            axis2Ref: 'refA',
+                            axis2Centered: false,
+                            axis2OffsetMm: 20,
+                            lugRotationDeg: 0,
+                          }
+                        : { lugStyle: 'u_bracket' }
+                    );
+                  }}
+                  className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition-colors ${
+                    isLugU
+                      ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-100'
+                      : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-emerald-500/50 hover:text-white'
+                  }`}
+                >
+                  Tai treo U (⊂)
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5">
+              <div>
+                <label htmlFor="input-lug-width" className="mb-0.5 block text-[9.5px] text-slate-400">
+                  Rộng
+                </label>
+                <NumericDraftInput
+                  id="input-lug-width"
+                  value={feature.lugWidthMm ?? DEFAULT_LUG_WIDTH_MM}
+                  min={25}
+                  max={150}
+                  step={5}
+                  onCommit={(v) => patch({ lugWidthMm: v })}
+                  className="w-full rounded border border-[#243247] bg-[#111926] px-1 py-1 text-center font-mono text-[11px] font-semibold text-emerald-200 outline-none focus:border-emerald-400"
+                />
+              </div>
+              <div>
+                <label htmlFor="input-lug-base" className="mb-0.5 block text-[9.5px] text-slate-400">
+                  Cánh ốp
+                </label>
+                <NumericDraftInput
+                  id="input-lug-base"
+                  value={feature.lugBaseLegMm ?? DEFAULT_LUG_BASE_LEG_MM}
+                  min={25}
+                  max={150}
+                  step={5}
+                  onCommit={(v) => patch({ lugBaseLegMm: v })}
+                  className="w-full rounded border border-[#243247] bg-[#111926] px-1 py-1 text-center font-mono text-[11px] font-semibold text-emerald-200 outline-none focus:border-emerald-400"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="input-lug-project"
+                  className="mb-0.5 block text-[9.5px] text-slate-400"
+                >
+                  {isLugU ? 'Cao thân' : 'Cánh vươn'}
+                </label>
+                <NumericDraftInput
+                  id="input-lug-project"
+                  value={feature.lugProjectLegMm ?? DEFAULT_LUG_PROJECT_LEG_MM}
+                  min={25}
+                  max={150}
+                  step={5}
+                  onCommit={(v) => patch({ lugProjectLegMm: v })}
+                  className="w-full rounded border border-[#243247] bg-[#111926] px-1 py-1 text-center font-mono text-[11px] font-semibold text-emerald-200 outline-none focus:border-emerald-400"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="input-lug-thickness"
+                  className="mb-0.5 block text-[9.5px] text-slate-400"
+                >
+                  Dày (mm)
+                </label>
+                <NumericDraftInput
+                  id="input-lug-thickness"
+                  value={feature.lugThicknessMm ?? DEFAULT_LUG_THICKNESS_MM}
+                  min={1.2}
+                  max={6}
+                  step={0.5}
+                  onCommit={(v) => patch({ lugThicknessMm: v })}
+                  className="w-full rounded border border-[#243247] bg-[#111926] px-1 py-1 text-center font-mono text-[11px] font-semibold text-emerald-200 outline-none focus:border-emerald-400"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5 border-t border-[#1b273a] pt-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold text-slate-400">Lỗ ti treo:</span>
+                <div className="flex items-center gap-1">
+                  {HANGING_LUG_HOLE_DIAMETERS.map((d) => {
+                    const active = (feature.lugHoleDiameterMm ?? 12) === d;
+                    return (
+                      <button
+                        key={d}
+                        id={`btn-lug-hole-d-${d}`}
+                        type="button"
+                        onClick={() => patch({ lugHoleDiameterMm: d })}
+                        className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                          active
+                            ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-100'
+                            : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        D{d}
+                      </button>
+                    );
+                  })}
+                  <div className="ml-1 inline-flex rounded border border-[#243248] bg-[#131d2c] p-0.5">
+                    <button
+                      id="btn-lug-hole-oval"
+                      type="button"
+                      onClick={() => patch({ lugHoleShape: 'oval' })}
+                      className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                        (feature.lugHoleShape ?? 'oval') === 'oval'
+                          ? 'bg-emerald-500/25 text-emerald-100'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Oval
+                    </button>
+                    <button
+                      id="btn-lug-hole-round"
+                      type="button"
+                      onClick={() => patch({ lugHoleShape: 'round' })}
+                      className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                        feature.lugHoleShape === 'round'
+                          ? 'bg-emerald-500/25 text-emerald-100'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Tròn
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold text-slate-400">Hướng treo:</span>
+                <div className="grid grid-cols-4 gap-1">
+                  {HANGING_LUG_ROTATIONS.map((deg) => {
+                    const active = (feature.lugRotationDeg ?? 0) === deg;
+                    return (
+                      <button
+                        key={deg}
+                        id={`btn-lug-rot-${deg}`}
+                        type="button"
+                        onClick={() => patch({ lugRotationDeg: deg })}
+                        className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                          active
+                            ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-100'
+                            : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {deg}°
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {onAddFeatureBatch && (
+              <div className="space-y-1.5 border-t border-[#1b273a] pt-2">
+                <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                  {isLugU
+                    ? `Nhân đối xứng 4 góc trên mặt ${FACE_SHORT_LABELS[feature.face]} (2 chạm)`
+                    : 'Nhân đối xứng 4 góc (2 chạm)'}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    id="btn-lug-mirror-length"
+                    type="button"
+                    disabled={!canMirrorAlongLength}
+                    onClick={() => {
+                      const created = buildMirrorLugAlongLength(feature, config);
+                      if (created.length > 0) onAddFeatureBatch(created);
+                    }}
+                    title={
+                      canMirrorAlongLength
+                        ? isLugU
+                          ? `Nhân tai treo U trên mặt ${FACE_SHORT_LABELS[feature.face]} sang đầu đối diện (${frame.axis1.refALabel} ↔ ${frame.axis1.refBLabel})`
+                          : `Nhân tai treo V đang chọn sang đầu đối diện (${frame.axis1.refALabel} ↔ ${frame.axis1.refBLabel}) trên cùng mặt`
+                        : 'Mặt này không hỗ trợ đối xứng dọc'
+                    }
+                    className={`rounded-md border px-2 py-1.5 text-[10.5px] font-semibold transition-colors ${
+                      canMirrorAlongLength
+                        ? 'border-emerald-500/45 bg-emerald-500/14 text-emerald-100 hover:bg-emerald-500/25 hover:text-white'
+                        : 'cursor-not-allowed border-[#1d2738] bg-[#0d1420] text-slate-500'
+                    }`}
+                  >
+                    Đối xứng dọc
+                  </button>
+
+                  {isLugU ? (
+                    <button
+                      id="btn-lug-mirror-width"
+                      type="button"
+                      disabled={!canMirrorAcrossWidth}
+                      onClick={() => {
+                        const created = buildMirrorLugAcrossWidth(feature, config);
+                        if (created.length > 0) onAddFeatureBatch(created);
+                      }}
+                      title={
+                        canMirrorAcrossWidth
+                          ? `Nhân toàn bộ tai treo U trên mặt ${FACE_SHORT_LABELS[feature.face]} sang mép ngang đối diện (${frame.axis2.refALabel} ↔ ${frame.axis2.refBLabel})`
+                          : 'Mặt này không hỗ trợ đối xứng ngang'
+                      }
+                      className={`rounded-md border px-2 py-1.5 text-[10.5px] font-semibold transition-colors ${
+                        canMirrorAcrossWidth
+                          ? 'border-sky-400/50 bg-sky-500/15 text-sky-100 hover:bg-sky-500/28 hover:text-white'
+                          : 'cursor-not-allowed border-[#1d2738] bg-[#0d1420] text-slate-500'
+                      }`}
+                    >
+                      Đối xứng ngang
+                    </button>
+                  ) : (
+                    <button
+                      id="btn-lug-mirror-opposite-face"
+                      type="button"
+                      disabled={!oppositeFaceId}
+                      onClick={() => {
+                        const created = buildMirrorLugsToOppositeFace(feature, config);
+                        if (created.length > 0) onAddFeatureBatch(created);
+                      }}
+                      title={
+                        oppositeFaceId
+                          ? `Nhân toàn bộ tai treo V trên mặt ${FACE_SHORT_LABELS[feature.face]} sang mặt ${FACE_SHORT_LABELS[oppositeFaceId]}`
+                          : 'Mặt này không có mặt đối diện tương đương'
+                      }
+                      className={`rounded-md border px-2 py-1.5 text-[10.5px] font-semibold transition-colors ${
+                        oppositeFaceId
+                          ? 'border-sky-400/50 bg-sky-500/15 text-sky-100 hover:bg-sky-500/28 hover:text-white'
+                          : 'cursor-not-allowed border-[#1d2738] bg-[#0d1420] text-slate-500'
+                      }`}
+                    >
+                      Sang mặt đối diện
+                      {oppositeFaceId ? ` (${FACE_SHORT_LABELS[oppositeFaceId]})` : ''}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* 2 & 3. Streamlined 2-Option Hole Shape Selector & Dimensions (hole_collar ONLY) */}
+      {isHoleCollar && (
+        <>
+          <div className="space-y-1.5">
+            <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+              Loại lỗ / cổ
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                id="btn-feature-type-rect"
+                type="button"
+                onClick={() => patch({ holeType: 'rect' })}
+                className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition-colors ${
+                  feature.holeType === 'rect'
+                    ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                    : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
+                }`}
+              >
+                Vuông
+              </button>
+              <button
+                id="btn-feature-type-round"
+                type="button"
+                onClick={() => {
+                  if (!isRoundFamily) patch({ holeType: 'round' });
+                }}
+                className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition-colors ${
+                  isRoundFamily
+                    ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                    : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
+                }`}
+              >
+                Tròn
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-lg border border-[#223045] bg-[#0b111b] p-2.5">
+            {feature.holeType === 'rect' && (
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label
@@ -504,13 +1090,19 @@ export function FaceFeatureInspector({
             )}
           </>
         )}
-      </div>
+          </div>
+        </>
+      )}
 
       {/* 4. Position & Direct-Drag Snap Step Selector (10 / 20 / 50 / Tự do) */}
       <div className="space-y-2 rounded-lg border border-[#223045] bg-[#0b111b] p-2.5">
         <div className="flex items-center justify-between gap-1.5">
           <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-            {isOvalOn && !frame.isEndCap ? 'Vị trí dọc ống' : 'Vị trí (từ mép lỗ)'}
+            {isOvalOn && !frame.isEndCap
+              ? 'Vị trí dọc ống'
+              : res.cutsHole
+                ? 'Vị trí (từ mép lỗ)'
+                : 'Vị trí (từ mép tai)'}
           </div>
           <div className="inline-flex items-center gap-0.5 rounded bg-[#131d2c] p-0.5 text-[9.5px]">
             <Move className="mx-1 h-2.5 w-2.5 text-sky-400" />
@@ -647,7 +1239,9 @@ export function FaceFeatureInspector({
         )}
 
         <p className="text-[9.5px] leading-snug text-slate-400">
-          Giữ chuột trái kéo trực tiếp cổ / lỗ đang chọn trên 3D hoặc 2D để trượt theo bước lưới.
+          {res.cutsHole
+            ? 'Giữ chuột trái kéo trực tiếp đối tượng đang chọn trên 3D hoặc 2D để trượt theo bước lưới.'
+            : 'Giữ chuột trái kéo trực tiếp tai treo trên 3D hoặc dấu định vị nét đứt trên 2D.'}
         </p>
       </div>
 
@@ -666,7 +1260,8 @@ export function FaceFeatureInspector({
         </div>
       )}
 
-      {/* 6. Attachment on Hole */}
+      {/* 6. Attachment on Hole (hole_collar ONLY) */}
+      {isHoleCollar && (
       <div className="space-y-2 border-t border-[#1e2b3e] pt-2.5">
         <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
           Chi tiết gắn lên lỗ
@@ -699,23 +1294,12 @@ export function FaceFeatureInspector({
           <button
             type="button"
             disabled
-            className="flex cursor-not-allowed items-center justify-between rounded-lg border border-[#1d2738] bg-[#0d1420] px-2 py-1 text-[10px] text-slate-500"
+            className="col-span-2 flex cursor-not-allowed items-center justify-between rounded-lg border border-[#1d2738] bg-[#0d1420] px-2 py-1 text-[10px] text-slate-500"
           >
             <span>Chân rẽ côn</span>
             <span className="inline-flex items-center gap-0.5 text-[9px]">
               <Lock className="h-2.5 w-2.5" />
-              Sau
-            </span>
-          </button>
-          <button
-            type="button"
-            disabled
-            className="flex cursor-not-allowed items-center justify-between rounded-lg border border-[#1d2738] bg-[#0d1420] px-2 py-1 text-[10px] text-slate-500"
-          >
-            <span>Cửa thăm</span>
-            <span className="inline-flex items-center gap-0.5 text-[9px]">
-              <Lock className="h-2.5 w-2.5" />
-              Sau
+              Chặng sau
             </span>
           </button>
         </div>
@@ -1089,14 +1673,24 @@ export function FaceFeatureInspector({
           </div>
         )}
       </div>
+      )}
 
       {/* 7. Cutout Area Info + Delete Footer (no redundant Duplicate button) */}
-      <div className="flex items-center justify-between rounded-lg border border-[#1d2a3d] bg-[#0b111b] px-2.5 py-1.5 text-[10.5px] text-slate-300">
-        <span>Diện tích lỗ trừ S Phôi:</span>
-        <span className="font-mono font-semibold text-sky-300">
-          −{res.cutoutAreaM2.toFixed(4)} m²
-        </span>
-      </div>
+      {res.cutsHole ? (
+        <div className="flex items-center justify-between rounded-lg border border-[#1d2a3d] bg-[#0b111b] px-2.5 py-1.5 text-[10.5px] text-slate-300">
+          <span>Diện tích lỗ trừ S Phôi:</span>
+          <span className="font-mono font-semibold text-sky-300">
+            −{res.cutoutAreaM2.toFixed(4)} m²
+          </span>
+        </div>
+      ) : (
+        <div
+          id="badge-no-cutout-dxf"
+          className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-center text-[10px] font-medium text-emerald-200"
+        >
+          Không khoét lỗ • Không trừ S Phôi • Không xuất DXF
+        </div>
+      )}
 
       <div className="border-t border-[#1e2b3e] pt-2">
         <button
@@ -1106,7 +1700,17 @@ export function FaceFeatureInspector({
           className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/12 px-2 py-1.5 text-[10.5px] font-semibold text-red-200 transition-colors hover:bg-red-500/22 hover:text-white"
         >
           <Trash2 className="h-3.5 w-3.5" />
-          <span>Xóa lỗ trổ</span>
+          <span>
+            {cat === 'inspection_hatch'
+              ? 'Xóa nắp thăm'
+              : cat === 'access_door'
+                ? 'Xóa cửa thăm'
+                : cat === 'threaded_nipple'
+                  ? 'Xóa ống ren chờ'
+                  : cat === 'hanging_lug'
+                    ? 'Xóa tai treo'
+                    : 'Xóa lỗ trổ'}
+          </span>
         </button>
       </div>
     </div>

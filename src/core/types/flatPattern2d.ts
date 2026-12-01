@@ -92,6 +92,8 @@ export interface EditableContour2D {
   /** Optional unit vectors mapping face-local (+X, +Z) into piece-local 2D SVG space (for accurate 2D dragging on rotated nets) */
   faceUnitX?: Point2D;
   faceUnitZ?: Point2D;
+  /** True for non-cutout face-mounted accessories (e.g. Tai treo): rendered dashed on 2D screen for dragging, strictly excluded from DXF CUT/DIM and rib clipping */
+  isReferenceOnly?: boolean;
 }
 
 export interface Line2D {

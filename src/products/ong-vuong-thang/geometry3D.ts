@@ -1420,7 +1420,7 @@ function buildFaceRigNode(
   let geometry: THREE.BufferGeometry;
   let faceLabel: BuiltFaceLabel;
   const flangeHinges: HingeSegmentNode[] = [];
-  const faceFeatures = resolveFeaturesForFace(config, face);
+  const faceFeatures = resolveFeaturesForFace(config, face).filter((rf) => rf.cutsHole);
   const holeInteractives: BuiltFaceHoleInteractive3D[] = faceFeatures
     .map((rf) => buildFaceHoleInteractive3D(rf, t))
     .filter((h): h is BuiltFaceHoleInteractive3D => h !== null);
@@ -1863,7 +1863,7 @@ export function buildUnfoldableDuctRig(
     ribAlongX
   ) => {
     const capFace: FaceId = endKey === 'c1' ? 'cap_c1' : 'cap_c2';
-    const capFeatures = resolveFeaturesForFace(config, capFace);
+    const capFeatures = resolveFeaturesForFace(config, capFace).filter((rf) => rf.cutsHole);
     if (capFeatures.length === 0) return null;
     const labelW = Math.max(60, Math.min(180, Math.min(W, H) * 0.42));
     const labelH = labelW * 0.46;
@@ -1894,7 +1894,7 @@ export function buildUnfoldableDuctRig(
   for (const acc of accessories) {
     if (acc.kind !== 'end_cap' || !acc.endKey) continue;
     const capFace: FaceId = acc.endKey === 'c1' ? 'cap_c1' : 'cap_c2';
-    const capFeatures = resolveFeaturesForFace(config, capFace);
+    const capFeatures = resolveFeaturesForFace(config, capFace).filter((rf) => rf.cutsHole);
     if (capFeatures.length === 0) continue;
     const interactives = capFeatures
       .map((rf) => buildFaceHoleInteractive3D(rf, t))
@@ -1928,9 +1928,11 @@ export function buildUnfoldableDuctRig(
   const allResolvedFeatures = resolveAllFaceFeatures(config);
   const collars: BuiltCollarAttachment3D[] = [];
   for (const rf of allResolvedFeatures) {
-    if (rf.item.attachmentType !== 'straight_collar') continue;
+    if (rf.featureCategory === 'hole_collar' && rf.item.attachmentType !== 'straight_collar') {
+      continue;
+    }
     const base = getFaceBasis3D(rf.item.face, W, H, L);
-    // If mounted on a detached End Cap, shift collar base outward by dzInner so 10 mm flange hugs inner cap surface!
+    // If mounted on a detached End Cap, shift collar/accessory base outward by dzInner so flanges hug inner cap surface!
     let extraOutMm = 0;
     if (rf.item.face === 'cap_c1' || rf.item.face === 'cap_c2') {
       const comp = foldGraph.faceToComponent.get(rf.item.face);
@@ -2032,6 +2034,12 @@ export function disposeUnfoldableDuctRig(rig: UnfoldableDuctRig): void {
     c.subAccessories.forEach((sa) => {
       sa.geometry.dispose();
       sa.edgesGeometry?.dispose();
+    });
+    c.animatedParts.forEach((ap) => {
+      ap.meshes.forEach((m) => {
+        m.geometry.dispose();
+        m.edgesGeometry?.dispose();
+      });
     });
   });
 }

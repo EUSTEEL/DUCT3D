@@ -1,7 +1,7 @@
 # EUSTEEL DUCT3D — Tài Liệu Đồng Bộ Trạng Thái Chuẩn (`SYNC_FOR_GEMINI.md`)
 
-> **Nguồn sự thật:** Đọc trực tiếp từ mã nguồn thực tế trên nhánh `main` sau mốc hoàn thành **Phân hệ 8 — Đợt 8A: Lỗ trổ (Vuông / Tròn / Bóp Elip Oval dẹt Cách A), Cổ trích thẳng rời & Kéo thả trực tiếp 3D/2D**, đối chiếu cùng `git log`, `REF_NOTES.md`, `docs/ref-notes/face-features.md` và `docs/08_SPEC_GAN_MAT.md`.
-> **Phạm vi hiện tại:** Kiến trúc 3 lớp cắm–rút sạch (`core` / `products` / `addons`) + **Ống vuông thẳng** hoàn thiện đầy đủ (3D cấu tạo thực tế xưởng, Mở phôi 3D 60fps, Ghép mảnh tự do 4–5–6 mặt, Trải phẳng 2D & Xuất DXF `AC1021`) + **Phân hệ 8 — Đợt 8A (`src/addons/face-features/`)** gắn nhiều lỗ trổ & cổ trích thẳng rời lên cả 6 mặt ống (khoét lỗ xuyên vách 3D, ngắt gân 3D/2D, trừ `S Phôi`, cắt `LWPOLYLINE` cung `bulge = 1` vào layer `CUT`, kéo thả trực tiếp 3D/2D theo bước lưới) + Menu cây 7 nhóm sản phẩm (1 sẵn sàng, 19 mục `Chặng sau`) + khung chờ cho Đợt 8B (Cổ liền mảnh, Giật về cổ, Cửa thăm, Tai treo, Tyren), Chân rẽ côn (ghép từ Phân hệ 3) và `insulation-ei`.
+> **Nguồn sự thật:** Đọc trực tiếp từ mã nguồn thực tế trên nhánh `main` sau mốc hoàn thành **Phân hệ 8 — Đợt 8A & Đợt 8B (Lỗ trổ, Cổ trích thẳng rời, Nắp thăm, Cửa thăm Tôn & EI, Ống ren chờ, Tai treo V/U đối xứng 4 góc & Kiến trúc `FaceMirrorCapability` / `clampToFaceBounds`)**, đối chiếu cùng `git log`, `REF_NOTES.md`, `docs/ref-notes/face-features.md` và `docs/08_SPEC_GAN_MAT.md`.
+> **Phạm vi hiện tại:** Kiến trúc 3 lớp cắm–rút sạch (`core` / `products` / `addons`) + **Ống vuông thẳng** hoàn thiện đầy đủ (3D cấu tạo thực tế xưởng, Mở phôi 3D 60fps, Ghép mảnh tự do 4–5–6 mặt, Trải phẳng 2D & Xuất DXF `AC1021`) + **Phân hệ 8 — Đợt 8A & Đợt 8B (`src/addons/face-features/`)** gắn nhiều lỗ trổ, cổ trích thẳng rời và 4 phụ kiện gắn mặt (`Nắp thăm`, `Cửa thăm tôn / EI`, `Ống ren chờ`, `Tai treo V / U`) lên cả 6 mặt ống, với hoạt ảnh `Mở phôi 3D` ẩn hẳn phụ kiện và `Tách mảnh` 60fps mở cánh cửa thăm `90°` / tách nắp thăm `+115 mm` bám đúng pháp tuyến mặt tôn, cùng cổng `FaceMirrorCapability` + `clampToFaceBounds` sẵn sàng cho Nhịp 2–3 (`Côn thu`, `Cút`, `Z`, `Tê`) + Menu cây 7 nhóm sản phẩm (1 sẵn sàng, 19 mục `Chặng sau`) + khung chờ cho Cổ liền mảnh, Giật về cổ, Tyren, V gia cường, Chân rẽ côn và `insulation-ei`.
 
 ---
 
@@ -15,69 +15,70 @@
 - `SYNC_FOR_GEMINI.md` — File đồng bộ trạng thái chuẩn hiện tại (tài liệu này).
 - `docs/ARCHITECTURE.md` — Kiến trúc 3 lớp cắm–rút, cây Menu 7 nhóm sản phẩm, quy ước nhãn tiếng Việt & quy trình Preview/Phát hành GitHub Pages (§5).
 - `docs/01_SPEC_CORE.md` — Quy chuẩn lõi kỹ thuật dùng chung (vật liệu, bích, mí, FoldGraph, 2D & DXF).
-- `docs/08_SPEC_GAN_MAT.md` — Đặc tả kỹ thuật Phân hệ 8 — Gắn mặt & Gia cường (Đợt 8A: Lỗ trổ, Cổ trích thẳng rời, Bóp Elip Cách A & Kéo thả 3D/2D).
-- `docs/ref-notes/face-features.md` — Ghi chú đối chiếu ảnh chụp xưởng thực tế cho Cổ tròn, Cổ Elip Oval dẹt Dạng 1 & Cổ vuông thẳng rời.
+- `docs/08_SPEC_GAN_MAT.md` — Đặc tả kỹ thuật Phân hệ 8 — Gắn mặt & Gia cường (Đợt 8A + Đợt 8B: Lỗ trổ, Cổ trích thẳng rời, Nắp thăm, Cửa thăm Tôn & EI, Ống ren chờ, Tai treo V/U & kiến trúc đối xứng/neo mép/kẹp biên).
+- `docs/ref-notes/face-features.md` — Ghi chú đối chiếu ảnh chụp xưởng thực tế cho Đợt 8A (Cổ tròn, Cổ Elip Oval dẹt Dạng 1, Cổ vuông thẳng rời) & Đợt 8B (Nắp thăm bulong tai chuồn, Cửa thăm lắp chìm Tôn/EI, Ống ren chờ, Tai treo V & U chữ `⊂`).
 
 ### Cây thư mục `src/` (Kiến trúc 3 lớp)
 ```text
 src/
 ├── main.tsx                                    # Điểm khởi chạy React 19 gắn vào #root
-├── App.tsx                                     # Điều phối activeProduct, DuctConfig, WorkshopSettings, dragSnapStep, 3D/2D viewport, Ghép tự do & CRUD/Kéo thả lỗ trổ
+├── App.tsx                                     # Điều phối activeProduct, DuctConfig, WorkshopSettings, dragSnapStep, 3D/2D viewport, Ghép tự do & CRUD/Xóa hết/Kéo thả phụ kiện mặt
 ├── index.css                                   # Tailwind CSS v4 + nền studio 3D/2D, scrollbar và slider tùy biến
 ├── core/                                       # LÕI DÙNG CHUNG (import một chiều — mọi sản phẩm & addon dùng chung)
 │   ├── constants.ts                            # Hằng số hình học lõi (MM_TO_M = 0.001)
 │   ├── types/
 │   │   ├── duct.ts                             # Kiểu dữ liệu ống, vật liệu, đầu kết nối, FoldEdgeId, WorkshopSettings, SelectionTarget (gồm 'feature'), faceFeatures
-│   │   ├── flatPattern2d.ts                    # Kiểu dữ liệu 2D phẳng mở (EditableContour2D, CutoutPrimitive2D, faceUnitX/Z cho kéo 2D, cutoutAreaM2, Dimension2D)
+│   │   ├── flatPattern2d.ts                    # Kiểu dữ liệu 2D phẳng mở (EditableContour2D, CutoutPrimitive2D, isReferenceOnly cho Tai treo, faceUnitX/Z cho kéo 2D, cutoutAreaM2, Dimension2D)
 │   │   └── product.ts                          # Kiểu ProductGroupId (7 nhóm), ProductStatus, ProductCapabilities, ProductDefinition
 │   ├── rules/
 │   │   ├── workshopSettings.ts                 # Hằng số & lưu/đọc localStorage (eusteel_duct3d_workshop_settings_v1) cho Cài đặt xưởng
-│   │   ├── ductRules.ts                        # Vật liệu, nhãn tiếng Việt chuẩn (END_LABELS, CORNER_SHORT_LABELS), chia mảnh, gân, S Phôi (trừ lỗ) & LSX
+│   │   ├── ductRules.ts                        # Vật liệu, nhãn tiếng Việt chuẩn (END_LABELS, CORNER_SHORT_LABELS), chia mảnh, gân, S Phôi (trừ lỗ, bỏ qua Tai treo) & LSX
 │   │   └── endConnectionRules.ts               # Quy tắc bù phôi (+mm), khấu góc, kích thước 9 loại đầu kết nối
 │   ├── foldGraph/
 │   │   └── foldGraph.ts                        # Đồ thị Mặt–Cạnh 4/5/6 mặt, tự mở mí vòng kín, nhãn tiếng Việt chuẩn cho mặt & cạnh
 │   ├── flanges/
 │   │   └── endConnectionBuilder.ts             # Dựng mesh 3D chi tiết rời (4 ke góc TDC, Bích V/U rời, khung lưới LCCT, mảnh bịt rời) + helper tái sử dụng cho đầu cổ vuông
 │   ├── export/
-│   │   ├── dxfExporter.ts                      # Xuất ASCII DXF AutoCAD 2021 (AC1021) & Bodor Thinker (2 layer CUT + DIM; lỗ tròn/oval LWPOLYLINE cung bulge=1)
-│   │   └── flatPatternSvgExport.ts             # Tiện ích dựng path hình học & bản in/lưu PDF (gồm biên lỗ tròn/oval cong thật)
+│   │   ├── dxfExporter.ts                      # Xuất ASCII DXF AutoCAD 2021 (AC1021) & Bodor Thinker (2 layer CUT + DIM; LWPOLYLINE cung bulge=1; loại trừ tuyệt đối isReferenceOnly/Tai treo)
+│   │   └── flatPatternSvgExport.ts             # Tiện ích dựng path hình học & bản in/lưu PDF (lỗ khoét nét liền; dấu tham chiếu Tai treo nét đứt chỉ hiển thị trên 2D Viewer)
 │   ├── materials/
 │   │   ├── galvanizedMaterial.ts               # Vật liệu PBR procedural: Tôn Mạ Kẽm hoa nhỏ, Inox & 6 vùng Tô màu kỹ thuật
 │   │   └── faceLabelTexture.ts                 # Texture nhãn đánh dấu lòng trong 1-A, 1-B... (canvas decal)
 │   ├── scene/
 │   │   ├── sceneContext.ts                     # React Context chia sẻ thao tác chuột phải, khóa tạm OrbitControls & thẻ số nổi kéo thả 3D
-│   │   └── DuctScene.tsx                       # Canvas Three.js, ánh sáng HDRI, Grid/ContactShadows, OrbitControls (khóa đồng bộ khi kéo cổ), Right-drag Pan & tooltip kéo 3D
+│   │   └── DuctScene.tsx                       # Canvas Three.js, ánh sáng HDRI, Grid/ContactShadows, OrbitControls (khóa đồng bộ khi kéo), Right-drag Pan & tooltip kéo 3D
 │   └── ui/
 │       ├── LeftSidebar.tsx                     # Khung cột trái 320px: Brand + ProductSelector + 3 tab (Thông số | Nhập LSX | S Phôi)
 │       ├── ProductSelector.tsx                 # Menu chọn sản phẩm dạng cây 7 nhóm đọc tự động từ products/registry.ts
 │       ├── TopToolbar.tsx                      # Thanh công cụ viewport đọc capabilities (3D/2D/Song song, vật liệu, gò mí, Tách mảnh, Mở phôi 3D)
-│       ├── ViewportOverlays.tsx                # Nút mở lại sidebar, thẻ đối tượng đang chọn, thanh chọn bước kéo lưới (10/20/50/Tự do), chú giải màu & preset camera
-│       ├── FlatPattern2DViewer.tsx             # Trình xem 2D cắm–rút (Zoom/Pan, chọn 2 chiều, kéo thả trực tiếp lỗ 2D + tooltip nổi, Tải DXF, In/Lưu PDF)
-│       ├── SelectionContextUI.tsx              # Menu chuột phải (Cách A: + Vuông / + Tròn; lỗ chỉ giữ Chỉnh & Xóa) & Thẻ chỉnh nhanh nổi (Floating Inspector)
+│       ├── ViewportOverlays.tsx                # Nút mở lại sidebar, thẻ đối tượng đang chọn (đủ nhãn 6 loại Đợt 8A/8B), thanh chọn bước kéo lưới (10/20/50/Tự do), chú giải màu & preset camera
+│       ├── FlatPattern2DViewer.tsx             # Trình xem 2D cắm–rút (Zoom/Pan, chọn 2 chiều, kéo thả trực tiếp lỗ & dấu định vị Tai treo 2D + tooltip nổi, Tải DXF, In/Lưu PDF)
+│       ├── SelectionContextUI.tsx              # Menu chuột phải & Thẻ chỉnh nhanh nổi gộp 2 nhóm đồng nhất (Lỗ & Cổ trích: Vuông|Tròn; Phụ kiện gắn mặt: Nắp thăm|Cửa thăm|Ống ren chờ|Tai treo)
 │       ├── EndConnectionPanel.tsx              # Bảng chọn đầy đủ 9 loại đầu kết nối (Kết nối 1 / Kết nối 2) & thông số riêng
 │       ├── WorkshopSettingsModal.tsx           # Popup Cài đặt xưởng (khổ lăn gân, bước gân, khổ tấm Tôn/Inox)
 │       └── NumericDraftInput.tsx               # Ô nhập số cho phép gõ tay tự do, xóa trắng, Enter/Blur xác nhận và kẹp min/max
 ├── products/                                   # CÁC SẢN PHẨM CẮM–RÚT
 │   ├── registry.ts                             # Sổ đăng ký trung tâm 7 nhóm sản phẩm (20 mục) & cờ capabilities
-│   └── ong-vuong-thang/                        # Sản phẩm đang chạy: Ống vuông thẳng (đã đấu nối Phân hệ 8 — Đợt 8A)
+│   └── ong-vuong-thang/                        # Sản phẩm đang chạy: Ống vuông thẳng (đã đấu nối Phân hệ 8 — Đợt 8A & 8B)
 │       ├── index.ts                            # Đăng ký ONG_VUONG_THANG_PRODUCT & re-export module
-│       ├── geometry3D.ts                       # Hệ bản lề 6 mặt 60fps + khoét lỗ 3D xuyên vách, ngắt gân 3D, dựng cổ trích rời & xuất faceWorldAxes
-│       ├── flatPattern2D.ts                    # Trải phẳng 2D (tuyến tính, bịt rời, Euler-Tour 5–6 mặt) + chiếu innerContours lỗ, ngắt gân 2D & trừ S Phôi
-│       ├── DuctAssembly.tsx                    # Render cây bản lề 3D, phụ kiện & cổ trích 60fps + xử lý kéo thả trực tiếp cổ/lỗ trên mặt phẳng vách 3D
+│       ├── geometry3D.ts                       # Hệ bản lề 6 mặt 60fps + khoét lỗ 3D xuyên vách, ngắt gân 3D, dựng Cổ trích & 4 phụ kiện Đợt 8B (subAccessories + animatedParts) & xuất faceWorldAxes
+│       ├── flatPattern2D.ts                    # Trải phẳng 2D (tuyến tính, bịt rời, Euler-Tour 5–6 mặt) + chiếu lỗ & dấu Tai treo tham chiếu, ngắt gân 2D & trừ S Phôi
+│       ├── DuctAssembly.tsx                    # Render cây bản lề 3D + phụ kiện 60fps: ẩn hẳn phụ kiện khi Mở phôi 3D (0%->8%), bám pháp tuyến vách chủ thực & mở cánh Cửa thăm 90° / tách Nắp thăm +115 mm khi Tách mảnh + kéo thả 3D
 │       └── ui/
-│           ├── ParamsTab.tsx                   # Tab Thông số: Preset, W/H/L, vật liệu/độ dày, Kết nối 1/2, chia mảnh + Ghép tự do 2×2, mí, accordion Lỗ trổ & Cổ trích, gân
+│           ├── ParamsTab.tsx                   # Tab Thông số: Preset, W/H/L, vật liệu/độ dày, Kết nối 1/2, chia mảnh + Ghép tự do 2×2, mí, accordion Lỗ & Phụ kiện mặt (N) + nút Xóa hết, gân
 │           ├── LsxTab.tsx                      # Tab Nhập LSX nhanh bằng chuỗi tiếng Việt + sao chép/nhập JSON (bảo toàn faceFeatures)
-│           └── BlankAnalysisTab.tsx            # Tab S Phôi: tính tổng diện tích m² đã trừ diện tích lỗ khoét (tuyệt đối không kg), L phôi, kiểm tra khổ & bảng mảnh
+│           └── BlankAnalysisTab.tsx            # Tab S Phôi: tính tổng diện tích m² đã trừ diện tích lỗ khoét (không tính Tai treo, tuyệt đối không kg), L phôi, kiểm tra khổ & bảng mảnh
 └── addons/                                     # MÔ-ĐUN MỞ RỘNG TÁI SỬ DỤNG CHO NHIỀU SẢN PHẨM
-    ├── face-features/                          # PHÂN HỆ 8 — ĐỢT 8A (HOÀN THÀNH, ĐANG CHẠY TRÊN ỐNG VUÔNG THẲNG)
+    ├── face-features/                          # PHÂN HỆ 8 — ĐỢT 8A & 8B (HOÀN THÀNH, ĐANG CHẠY TRÊN ỐNG VUÔNG THẲNG)
     │   ├── index.ts                            # Barrel export của Phân hệ 8
-    │   ├── types.ts                            # FaceFeatureItem, CreationHoleKind ('rect'|'round'), FeatureDragSnapStep, OvalSqueezeSuggestion, ResolvedFaceFeature...
-    │   ├── rules.ts                            # Hệ trục 6 mặt, dung sai ±3 mm, bảo toàn chu vi Oval dẹt Dạng 1, gợi ý 1 chạm, tự xếp chỗ cách ≥30 mm, logic kéo trượt
-    │   ├── contour2D.ts                        # Chiếu lỗ lên 2D (tuyến tính, bịt đầu, cây Euler-Tour) kèm faceUnitX/Z, cắt đoạn gân 2D, kích thước lỗ
-    │   ├── geometry3D.ts                       # Khoét lỗ thật triangulateShape xuyên tôn, ngắt gân 3D, dựng Cổ vuông/tròn/oval rời + hit/highlight rim 3D
+    │   ├── types.ts                            # FaceFeatureItem (5 category), FaceMirrorCapability, FaceMetrics, FaceBoundsClampResult, AccessDoorHardwareCount (1|2|3), HangingLugStyle...
+    │   ├── rules.ts                            # Hệ trục 6 mặt kèm FaceMirrorCapability, clampToFaceBounds tập trung, nhân đối xứng tách riêng Tai treo V/U neo mép 4 góc, dung sai ±3 mm, bảo toàn chu vi Oval, kéo trượt
+    │   ├── contour2D.ts                        # Chiếu lỗ & dấu định vị Tai treo (isReferenceOnly) lên 2D kèm faceUnitX/Z, cắt đoạn gân 2D (bỏ qua Tai treo), kích thước lỗ
+    │   ├── accessories3D.ts                    # Hình học 3D chuyên biệt Đợt 8B: Nắp thăm (khung 30 + vành 20 + 4 tai chuồn), Cửa thăm Tôn/EI (khung gọn hết tôn thừa + 1/2/3 bản lề & chốt + xoay 90°), Ống ren chờ, Tai treo V & U chữ ⊂
+    │   ├── geometry3D.ts                       # Khoét lỗ thật triangulateShape xuyên tôn, ngắt gân 3D, dựng Cổ vuông/tròn/oval rời + điều phối phụ kiện Đợt 8B + hit/highlight rim 3D
     │   └── ui/
-    │       ├── FaceFeatureInspector.tsx        # Thẻ chỉnh nhanh Cách A: nút mặt 2 dòng, Vuông|Tròn + gộp Bóp Elip + khóa đối xứng 🔗 + bước kéo + cấu tạo cổ rời
-    │       └── FaceFeatureAccordion.tsx        # Accordion cột trái Lỗ trổ & Cổ trích (N) với 2 nút + Vuông | + Tròn
+    │       ├── FaceFeatureInspector.tsx        # Thẻ chỉnh nhanh nổi cho cả 5 nhóm (Vuông|Tròn + Bóp Elip, Nắp thăm 200×200, Cửa thăm Tôn/EI + 1|2|3 bản lề/chốt, Ống ren chờ, Tai treo V/U đọc FaceMirrorCapability)
+    │       └── FaceFeatureAccordion.tsx        # Accordion cột trái Lỗ & Phụ kiện mặt (N) kèm nút đỏ nhẹ Xóa hết và 2 nhóm nút gọn (Lỗ & Cổ trích | Phụ kiện gắn mặt)
     └── insulation-ei/
         └── index.ts                            # Kiểu nền chờ cho tấm bọc chống cháy EI, xốp PE, bông thủy tinh, vỏ bọc tôn... (chặng sau)
 ```
@@ -169,7 +170,7 @@ Với mỗi mảnh có kích thước bao `(B_phôi, L_phôi)` và khổ tấm `
 
 ---
 
-## 4. Tính năng 3D, Mở phôi 3D, Ghép mảnh tự do, Phân hệ 8 (Đợt 8A) & Trải phẳng 2D / DXF
+## 4. Tính năng 3D, Mở phôi 3D, Ghép mảnh tự do, Phân hệ 8 (Đợt 8A & 8B) & Trải phẳng 2D / DXF
 
 ### A. Đồ thị Mặt–Cạnh `FoldGraph` & Chế độ `Ghép tự do` (`src/core/foldGraph/foldGraph.ts`)
 - Quản lý tối đa **6 mặt** (ID nội bộ: `top`, `bottom`, `left`, `right`, `cap_c1`, `cap_c2`) và **12 cạnh tiếp giáp** (ID nội bộ: `TL`, `TR`, `BR`, `BL`, `C1_top..right`, `C2_top..right`), mỗi cạnh có trạng thái độc lập: `'bend'` (**Chấn 90° liền mảnh**, xanh lá) hoặc `'seam'` (**Mí ghép rời**, vàng cam).
@@ -181,57 +182,65 @@ Với mỗi mảnh có kích thước bao `(B_phôi, L_phôi)` và khổ tấm `
   - **Không chặn cứng khi bấm ghép cạnh:** Nếu bấm gộp cạnh mới làm khép kín một vòng mặt qua các nếp chấn sẵn có, hệ thống **gộp ngay lập tức** và **tự động mở 1 cạnh xung đột thông minh nhất**, kèm thanh thông báo xanh ngọc có nút **`Đổi mở <tên cạnh>`** và **`Hoàn tác`**.
 - **6 preset trong bảng `Ghép tự do` (`FreeMergePresetId`):** `Gộp Bịt Kết nối 1 + Trên`, `Bịt Kết nối 1 nối Trên+Dưới`, `Chữ thập 5 mặt`, `Hộp kín 6 mặt`, `Tách hết`, `Đặt lại`.
 
-### B. Phân hệ 8 — Đợt 8A: Lỗ trổ, Cổ trích thẳng rời, Bóp Elip Cách A & Kéo thả 3D/2D (`src/addons/face-features/`)
+### B. Phân hệ 8 — Đợt 8A & Đợt 8B (`src/addons/face-features/`)
 - **Điểm đấu nối cắm–rút vào `src/products/ong-vuong-thang/`:**
-  - `geometry3D.ts`: khoét lỗ thủng thật xuyên vách tôn trên cả 6 mặt (`buildPunchedWallGeometry`), ngắt gân tăng cứng 3D (`clipRibSegmentsAroundHoles`), dựng cổ trích thẳng rời (`buildStraightCollar3D`) và xuất bảng trục mặt chuẩn `faceWorldAxes` cho kéo thả 3D.
-  - `flatPattern2D.ts`: chiếu lỗ khoét lên 2D (`projectFaceHolesToPiece2D`, kèm vector trục `faceUnitX/faceUnitZ` hoạt động đúng cả trên cây ghép 5–6 mặt xoay bất kỳ), ngắt gân 2D, thêm kích thước định vị lỗ vào `DIM` và trừ diện tích lỗ vào `S Phôi`.
-  - `DuctAssembly.tsx`: render cổ trích 60fps (trượt tịnh tiến theo pháp tuyến & mờ dần `1 → 0.28` trong `0% → 30%` khi `Mở phôi 3D` đồng bộ phụ kiện rời) và xử lý kéo thả trực tiếp cổ/lỗ trên mặt phẳng vách 3D.
-  - `ParamsTab.tsx`, `BlankAnalysisTab.tsx`, `LsxTab.tsx`: tích hợp accordion `Lỗ trổ & Cổ trích (N)`, hiển thị `Đã trừ lỗ` trên `S Phôi`, bảo toàn mảng `faceFeatures` khi sao chép/nhập JSON cấu hình.
-- **Quy chuẩn hình học & toán học Đợt 8A (`rules.ts`, `geometry3D.ts`):**
-  - Hỗ trợ gắn **nhiều lỗ / cổ** lên bất kỳ mặt nào (`Trên`, `Dưới`, `Trái`, `Phải`, `Bịt Kết nối 1`, `Bịt Kết nối 2`), nút chọn mặt hiển thị **2 dòng** gồm tên mặt và kích thước thực tế `Rộng × Dài` tự cập nhật theo `W / H / L`.
-  - **Tự động xếp chỗ không đè nhau:** khi thêm lỗ mới lên mặt đã có lỗ, quét khoảng trống dọc mặt chừa tối thiểu **`30 mm`** giữa các mép lỗ (chỉ đặt chồng kèm cảnh báo vàng khi mặt hết sạch chỗ).
-  - **Cách A gộp `Bóp Elip` vào `Tròn`:** UI chỉ có 2 loại tạo/chọn **`Vuông`** | **`Tròn`** (bỏ mục `Nhân đôi`). Bên trong `Tròn` có công tắc **`Bóp Elip`** (mặc định tắt), tự hiện nút gợi ý vàng 1 chạm **`Không đủ đất → Bóp Elip (chừa 2 mép 10 mm)`** khi `D_lỗ > Bề_rộng_mặt − 20 mm`; khi bật `Bóp Elip` chỉ có 1 hàng 2 mép ngang + nút khóa đối xứng **`🔗`** (mặc định khóa) + 1 dòng kết quả `Sau bóp (Oval dẹt): B × A mm` (Dạng 1: 2 nửa đường tròn + 2 đoạn thẳng song song $S = \pi(D - B)/2$, $A = B + S$; trên 4 vách thân trục lớn luôn dọc theo `L`, chỉ giữ `Xoay 90°` trên mặt bịt đầu).
-  - **Dung sai lắp ráp `±3 mm`** (khe hở đều `1.5 mm` quanh chu vi): mặc định **`hole_exact`** (lỗ đúng `D`, cổ `−3 mm`), có nút đảo **`collar_exact`** (cổ đúng `D`, lỗ `+3 mm`); với Oval giữ nguyên đoạn thẳng `S`.
-  - **Cấu tạo cổ trích thẳng rời (`straight_collar`, mặc định `L_cổ = 70 mm`):**
-    - **Cổ vuông thẳng:** 4 cạnh đầu gắn lỗ mặc định `Bẻ chân ra 20 mm` áp mặt ngoài (tự chuyển `Để thẳng 0 mm` khi chạm biên mặt ống, chỉnh tay độc lập từng cạnh); đầu tự do bên ngoài hỗ trợ đủ 8 loại đầu kết nối chuẩn từ lõi.
-    - **Cổ tròn / Oval dẹt:** đút từ mặt trong lòng ống ra ngoài với **chân bẻ `10 mm` áp sát mặt trong** (tuyệt đối không có vấu răng cưa) + **2 gân lăn nổi liên tục quanh chu vi** (Gân 1 sát thành ống, Gân 2 cách miệng `20 mm`, bật/tắt được).
-  - **Kéo thả trực tiếp trên 3D & 2D theo bước lưới (`10 | 20 | 50 mm` | `Tự do`, mặc định `10 mm`):**
-    - Click 1 lần để chọn lỗ/cổ, sau đó giữ chuột trái kéo trực tiếp trên cổ/lỗ đang chọn (3D khóa đồng bộ `OrbitControls`; 2D khóa Pan 2D), hiện thẻ số nổi bên con trỏ (`KN1: ... | Trái: ...`), chặn trong biên mặt và chỉ rebuild hình học khi qua nấc lưới (rAF throttle ở `Tự do`).
-    - Kéo dọc Oval giữ nguyên khóa `🔗`; kéo ngang tự mở khóa `🔗`, giữ nguyên bất biến chiều cao bóp $B_{\text{lỗ}}$ và dịch chuyển đồng bộ 2 mép theo bước lưới.
-  - **Phạm vi 2D/DXF Đợt 8A:** chỉ cắt lỗ khoét trên thân ống chính, ngắt gân tại lỗ và trừ `S Phôi` (chưa trải phôi thân cổ rời).
+  - `geometry3D.ts`: khoét lỗ thủng thật xuyên vách tôn trên cả 6 mặt (`buildPunchedWallGeometry`, bỏ qua `Tai treo`), ngắt gân tăng cứng 3D (`clipRibSegmentsAroundHoles`), dựng Cổ trích rời & 4 phụ kiện Đợt 8B (`buildCollarAttachment3D` → `accessories3D.ts`, xuất `subAccessories` + `animatedParts`) và xuất `faceWorldAxes` cho kéo thả 3D.
+  - `flatPattern2D.ts`: chiếu lỗ khoét & dấu định vị tham chiếu `Tai treo` (`isReferenceOnly: true`) lên 2D (`projectFaceHolesToPiece2D`, kèm `faceUnitX/faceUnitZ` hoạt động đúng trên mọi cây ghép 5–6 mặt xoay bất kỳ), ngắt gân 2D, thêm kích thước định vị lỗ vào `DIM` và trừ diện tích lỗ khoét vào `S Phôi` (bỏ qua `Tai treo`).
+  - `DuctAssembly.tsx`: render toàn bộ phụ kiện mặt 60fps — ẩn hẳn khi `Mở phôi 3D` (`0% → 8%` rồi `visible = false`), bám chính xác góc nghiêng & pháp tuyến thực của vách chủ khi `Tách mảnh` (trình diễn mở cánh Cửa thăm `90°`, tách Nắp thăm `+115 mm`, tách thẳng Cổ trích / Ống ren chờ / Tai treo) và xử lý kéo thả trực tiếp 3D.
+  - `ParamsTab.tsx`, `BlankAnalysisTab.tsx`, `LsxTab.tsx`: tích hợp accordion **`Lỗ & Phụ kiện mặt (N)`** kèm nút **`Xóa hết`**, hiển thị `Đã trừ lỗ` trên `S Phôi`, bảo toàn mảng `faceFeatures` khi sao chép/nhập JSON cấu hình.
+- **Đợt 8A — Lỗ trổ & Cổ trích thẳng rời:**
+  - Gắn nhiều lỗ/cổ lên 6 mặt, nút chọn mặt 2 dòng kèm kích thước thực tế, tự xếp chỗ cách `≥ 30 mm` tránh đè nhau, kéo thả 3D/2D bước `10 / 20 / 50 mm | Tự do`.
+  - **Cách A gộp `Bóp Elip` vào `Tròn`:** nút gợi ý vàng 1 chạm khi `D_lỗ > Bề_rộng_mặt − 20 mm`, 1 hàng 2 mép ngang + khóa đối xứng **`🔗`**, bảo toàn chu vi Oval dẹt Dạng 1 ($S = \pi(D - B)/2$, $A = B + S$), dung sai `±3 mm` (`hole_exact` mặc định / `collar_exact` tùy chọn).
+  - **Cổ vuông thẳng (`L70`):** chân bẻ ra `20 mm` áp mặt ngoài (tự chuyển `Để thẳng` khi chạm biên), đầu tự do đủ 8 loại đầu kết nối; **Cổ tròn / Oval (`L70`):** đút từ trong ra với chân bẻ `10 mm` áp mặt trong + 2 gân lăn bật/tắt.
+- **Đợt 8B — 4 Phụ kiện gắn mặt (`accessories3D.ts`, `rules.ts`, `FaceFeatureInspector.tsx`):**
+  1. **Nắp thăm (`inspection_hatch`):** mặc định **`200 × 200 mm`** (nhập tay tự do, không hàng nút mẫu sẵn); khung hộp nhô `30 mm` + viền chân `15 mm` bấm hàn + vành đỡ bẻ vào `20 mm` + 4 bulong lục giác chờ + nắp phẳng bẻ xuống `10 mm` + tay nắm U + 4 tai chuồn. `Tách mảnh` tách khung `75 mm` + nắp & 4 tai chuồn bung xa thêm **`115 mm`**. Khoét lỗ, ngắt gân, trừ `S Phôi`, xuất `CUT` + `DIM`.
+  2. **Cửa thăm lắp chìm (`access_door`):** mặc định **`200 × 200 mm`** (nhập tay tự do), 2 biến thể **`Cửa thăm tôn`** (cánh bẻ `10 mm` + gập C tăng cứng `15 mm`) & **`Cửa thăm EI`** (lõi tấm chống cháy trắng mờ `#eeebe2`); chọn cạnh bản lề `Trái/Phải/Trên/Dưới`, **`Số bản lề` (`1 | 2 | 3`)** & **`Số chốt cài` (`1 | 2 | 3`)** chia đều tự động + tay nắm U tránh chốt giữa. **Khung cửa gọn hết tôn thừa:** vách thụt vào trong sâu đúng khít chiều dày cánh (`9.45 mm` tôn / `13.25 mm` EI) rồi bẻ 90° vào trong tạo gờ tựa `15–18 mm` và kết thúc hẳn. `Tách mảnh` tách khung `105 mm` + **cánh xoay mở `0° → 90°`** (+ nhích `14 mm`). Khoét lỗ, ngắt gân, trừ `S Phôi`, xuất `CUT` + `DIM`.
+  3. **Ống ren chờ (`threaded_nipple`):** mặc định `D25`, `L_ren = 50 mm` (`D15 / D20 / D25 / D32 / D40`); ống thép thành dày, nửa chân trơn + mối hàn vòng gắn thành ống, nửa ngoài tiện rãnh ren nổi + vát 45°. Khoét lỗ tròn `ØD`, ngắt gân, trừ `π(D/2)²`, xuất `LWPOLYLINE` cung `bulge = 1` (`CUT` + `DIM`).
+  4. **Tai treo (`hanging_lug`):** `50×50×50 mm`, `t = 2 mm`, lỗ `D8/D10/D12` (`Oval | Tròn`), **`Hướng treo`** `0°/90°/180°/270°`. **KHÔNG khoét lỗ, KHÔNG ngắt gân, KHÔNG trừ `S Phôi`, TUYỆT ĐỐI KHÔNG xuất vào DXF** (chỉ hiện dấu nét đứt tham chiếu trên 2D Viewer):
+     - **`Tai treo V`** (chữ L 90°, mặc định sát mép trên `2 mm`, cách `Kết nối 1` `80 mm` trên mặt hông): nhân 4 góc trong 2 chạm bằng **`Đối xứng dọc`** + **`Sang mặt đối diện`**.
+     - **`Tai treo U`** (dáng chữ **`⊂`** nằm ngang, mặc định trên mặt **`Trên`**: cánh dưới trơn không lỗ + **thân đứng giữa phẳng liền khối không lỗ** + **cánh trên gập 90° đột duy nhất 1 lỗ hướng thẳng lên trên**): nhân 4 góc ngay trên **cùng 1 mặt** bằng **`Đối xứng dọc`** + **`Đối xứng ngang`** (bấm thứ tự nào cũng ra đủ 4 góc, không bao giờ đẩy xuống mặt `Dưới`, tự phản xạ đảo `180°` lưng chữ `⊂` theo trục đối xứng, chống trùng `< 18 mm`).
+- **Lớp kiến trúc mở rộng cho Nhịp 2–3 (`Côn thu`, `Cút`, `Z`, `Tê`):**
+  - **`FaceMirrorCapability`** gắn vào **`FaceMetrics`** (`canMirrorAlongLength`, `canMirrorAcrossWidth`, `oppositeFaceId: DuctFaceId | null`) — UI đọc trực tiếp 3 cờ này để bật/khóa mờ nút nhân mà không hardcode tên mặt.
+  - **Neo mép gần nhất (`Edge-Anchored`)** khi nhân đối xứng: bản sao tự chuyển mốc tham chiếu sang đầu/mép gần nhất nên đổi `W / H / L` cả 4 tai treo ở 4 góc vẫn bám khít mép ống.
+  - **Kẹp biên tập trung (`clampToFaceBounds`)** trong `src/addons/face-features/rules.ts`: gom toàn bộ kẹp biên của nhân bản, sao chép và kéo thả 3D/2D về 1 hàm thuần duy nhất (trả về khoảng cách mép hợp lệ, tâm mặt và cờ `wasClamped`).
 
 ### C. Kiến trúc Bản lề 3D 60fps, `Mở phôi 3D`, `Tách mảnh` & Nhãn mặt (`geometry3D.ts`, `DuctAssembly.tsx`)
-- **Zero-rebuild 60fps:** `buildUnfoldableDuctRig` chỉ chạy khi đổi kích thước/kết cấu. Kéo `Mở phôi 3D`, `Tách mảnh` hay chuyển `Chưa gò mí ↔ Đã gò mí` chỉ cập nhật `position`, `quaternion`, `rotation` và độ mờ vật liệu của các `THREE.Group` pivot.
-- **`Mở phôi 3D (0% → 100%)`:** `0% → 30%` chi tiết rời (ke góc TDC, Bích V/U, khung lưới LCCT, mảnh bịt rời, **cổ trích thẳng rời**) trượt lùi và mờ dần (`opacity: 1 → 0.28`); `6% → 100%` xoay mở phẳng toàn bộ mặt thân + bịt đã gộp + lỗ khoét về mặt phẳng `y = 0`, lòng trong `MẶT ĐÁNH DẤU` ngửa lên trên.
-- **`Tách mảnh (0% → 100%)` & `Chưa gò mí`:** đa mảnh trượt tách không va chạm; khối liền 1 mảnh bung mở góc chấn tới `24°` (`16°` nếu gốc là mặt bịt); khi `Chưa gò mí` trên `1 mảnh (O)`, vách mí đơn hé nhẹ (`~13.5 mm` mí gò / `8.5 mm` mí hàn).
+- **Zero-rebuild 60fps:** `buildUnfoldableDuctRig` chỉ chạy khi đổi kích thước/kết cấu. Kéo `Mở phôi 3D`, `Tách mảnh` hay chuyển `Chưa gò mí ↔ Đã gò mí` chỉ cập nhật `position`, `quaternion`, `rotation`, `visible` và độ mờ vật liệu của các `THREE.Group` pivot.
+- **`Mở phôi 3D (0% → 100%)`:**
+  - Chi tiết đầu ống rời (ke góc TDC, Bích V/U, khung lưới LCCT, mảnh bịt rời) trượt lùi & mờ dần (`1 → 0.28`) trong `0% → 30%`.
+  - **Toàn bộ phụ kiện gắn mặt rời** (`Cổ trích thẳng`, `Nắp thăm`, `Cửa thăm`, `Ống ren chờ`, `Tai treo`) mờ nhanh về `0` trong **`0% → 8%`** và **ẩn hẳn (`visible = false`)** ngay sau đó (không xoay cánh cửa thăm), giữ phôi trải `1-A / 1-B` sạch thoáng hoàn toàn.
+  - `6% → 100%`: xoay mở phẳng toàn bộ mặt thân + bịt đã gộp + lỗ khoét về mặt phẳng `y = 0`, lòng trong `MẶT ĐÁNH DẤU` ngửa lên trên.
+- **`Tách mảnh (0% → 100%)` & `Chưa gò mí`:**
+  - Đa mảnh trượt tách không va chạm; khối liền 1 mảnh bung mở góc chấn tới `24°` (`16°` nếu gốc là mặt bịt); khi `Chưa gò mí` trên `1 mảnh (O)`, vách mí đơn hé nhẹ (`~13.5 mm` mí gò / `8.5 mm` mí hàn).
+  - **Phụ kiện gắn mặt bám theo ma trận thế giới thực của vách chủ (`faceGroupRefs`)** và trượt thẳng ra ngoài theo pháp tuyến sống của vách (kể cả khi vách nghiêng ở chế độ 1 mảnh chữ `O`), đồng thời chạy hoạt ảnh mở cánh `Cửa thăm 0° → 90°` và tách lớp `Nắp thăm +115 mm`.
 - **Nhãn mặt trong lòng ống (`1-A, 1-B...`):** tự dịch vị trí tránh rơi vào lòng lỗ khoét, đồng bộ 3D, 2D và bảng `S Phôi`.
 
 ### D. Trải phẳng 2D (`flatPattern2D.ts`, `FlatPattern2DViewer.tsx`) & Xuất DXF (`src/core/export/dxfExporter.ts`)
-- **Kiến trúc 2D mở:** Đường bao cắt lưu thành `EditableContour2D` (`vertices` gắn tag + `segments` + `innerContours` chứa biên lỗ khoét kèm `cutoutPrimitive` và `faceUnitX/Z`). Với mảnh gộp 5–6 mặt, tự đi chu trình Euler-Tour tạo 1 đường bao khép kín duy nhất và phát hiện chồng lấn 2D.
+- **Kiến trúc 2D mở:** Đường bao cắt lưu thành `EditableContour2D` (`vertices` gắn tag + `segments` + `innerContours` chứa biên lỗ khoét kèm `cutoutPrimitive`, cờ `isReferenceOnly` cho Tai treo và `faceUnitX/Z`). Với mảnh gộp 5–6 mặt, tự đi chu trình Euler-Tour tạo 1 đường bao khép kín duy nhất và phát hiện chồng lấn 2D.
 - **Quy chuẩn file `.dxf` thực tế (`src/core/export/dxfExporter.ts`):**
   - **Thư viện:** `@tarikjabiri/dxf` (`DxfWriter`), ASCII DXF chuẩn **AutoCAD 2021 (`AC1021`) & Bodor Thinker 3.0**.
   - **Đơn vị & Hệ tọa độ:** tỷ lệ **`1:1` (mm)** (`$INSUNITS = 4`, `$MEASUREMENT = 1`), trục Y hướng lên trên (chuẩn CAD), tự điền `$LIMMIN/$LIMMAX/$EXTMIN/$EXTMAX` và `activeVPort`, xếp mảnh cách đều `DXF_PIECE_GAP_MM = 20 mm`.
   - **Định dạng tên file:** **`YYYYMMDD_HHmmss.dxf`** (`formatDxfTimestampFileName`).
   - **Đúng 2 Layer đối tượng (Layer `0` để trống):**
-    1. **`CUT`** (màu ACI `7`): duy nhất biên cắt ngoài và biên cắt lỗ khoét (`innerContours`) dạng **`LWPOLYLINE` khép kín** (lỗ vuông 4 đỉnh; lỗ tròn 2 đỉnh `bulge = 1`; lỗ Oval dẹt 4 đỉnh `bulge = 1 / 0 / 1 / 0`).
-    2. **`DIM`** (màu ACI `3`): duy nhất đối tượng **`DIMENSION` gốc DXF** (`addLinearDim`, style `Standard`) cho kích thước `total` (offset `92 mm`), `segment` (offset `44 mm`) và kích thước lỗ khoét.
-  - **Loại bỏ 100% khỏi DXF:** đường chấn nét đứt, đường gân tăng cứng, đường giới hạn khổ tôn/lăn gân, mọi ghi chú callout và chữ `1-A, 1-B...`.
+    1. **`CUT`** (màu ACI `7`): duy nhất biên cắt ngoài và biên cắt lỗ khoét thực (`!isReferenceOnly`) dạng **`LWPOLYLINE` khép kín** (lỗ vuông/Nắp thăm/Cửa thăm 4 đỉnh; lỗ tròn/Ống ren chờ 2 đỉnh `bulge = 1`; lỗ Oval dẹt 4 đỉnh `bulge = 1 / 0 / 1 / 0`).
+    2. **`DIM`** (màu ACI `3`): duy nhất đối tượng **`DIMENSION` gốc DXF** (`addLinearDim`, style `Standard`) cho kích thước `total` (offset `92 mm`), `segment` (offset `44 mm`) và kích thước lỗ khoét thực.
+  - **Loại bỏ 100% khỏi DXF:** mọi biên tham chiếu **`Tai treo` (`isReferenceOnly: true`)**, đường chấn nét đứt, đường gân tăng cứng, đường giới hạn khổ tôn/lăn gân, mọi ghi chú callout và chữ `1-A, 1-B...`.
 
 ---
 
 ## 5. Giao diện, Tương tác UI & Quy trình Preview / Phát hành
 
 - **Bố cục tổng thể:**
-  - **Cột trái (`320 px`, thu gọn toàn màn hình `#btn-collapse-sidebar`):** Brand `EUSTEEL DUCT3D` → **`ProductSelector`** (cây **7 nhóm sản phẩm**) → 3 tab **`Thông số`** | **`Nhập LSX`** | **`S Phôi`**. Trong tab `Thông số`: Cấu hình mẫu nhanh (6 mẫu), Kích thước W/H/L, Vật liệu & Độ dày, thẻ tóm tắt `Kết nối 1 (Trước)` / `Kết nối 2 (Sau)` + `Kết nối 1 → 2`, Chia mảnh + `Ghép tự do` (lưới 2×2 `Trên – Trái`, `Trên – Phải`, `Dưới – Trái`, `Dưới – Phải`) + `Tự động/Thủ công`, Mí ghép dọc mặc định + `Đảo mí`, accordion **`Lỗ trổ & Cổ trích (N)`** (`+ Vuông` | `+ Tròn`), công tắc `Gân tăng cứng`.
+  - **Cột trái (`320 px`, thu gọn toàn màn hình `#btn-collapse-sidebar`):** Brand `EUSTEEL DUCT3D` → **`ProductSelector`** (cây **7 nhóm sản phẩm**) → 3 tab **`Thông số`** | **`Nhập LSX`** | **`S Phôi`**. Trong tab `Thông số`: Cấu hình mẫu nhanh (6 mẫu), Kích thước W/H/L, Vật liệu & Độ dày, thẻ tóm tắt `Kết nối 1 (Trước)` / `Kết nối 2 (Sau)` + `Kết nối 1 → 2`, Chia mảnh + `Ghép tự do` (lưới 2×2 `Trên – Trái`, `Trên – Phải`, `Dưới – Trái`, `Dưới – Phải`) + `Tự động/Thủ công`, Mí ghép dọc mặc định + `Đảo mí`, accordion **`Lỗ & Phụ kiện mặt (N)`** kèm nút **`Xóa hết`** và 2 nhóm (`Lỗ & Cổ trích: + Vuông | + Tròn`; `Phụ kiện gắn mặt: Nắp thăm | Cửa thăm | Ống ren chờ | Tai treo`), công tắc `Gân tăng cứng`.
   - **Thanh công cụ trên Viewport (`TopToolbar.tsx`):** `Xem 3D` | `Trải phẳng 2D` | `Song song 3D + 2D` • `Tôn Mạ Kẽm / Inox` | `Tô màu kỹ thuật` • `Chưa gò mí` | `Đã gò mí` • `Tách mảnh` • `Mở phôi 3D` • `Nhãn mặt` • `Gân tăng cứng` • `Đảo mí` • `Cài đặt xưởng`.
-  - **Lớp phủ Viewport 3D (`ViewportOverlays.tsx`) & 2D thuần:** nút `Bảng điều khiển`, thẻ đối tượng đang chọn (kèm thanh **`Bước kéo: 10 | 20 | 50 | Tự do`** khi đang chọn lỗ/cổ), chú giải màu kỹ thuật, thanh tóm tắt & 5 nút camera preset.
+  - **Lớp phủ Viewport 3D (`ViewportOverlays.tsx`) & 2D thuần:** nút `Bảng điều khiển`, thẻ đối tượng đang chọn (kèm thanh **`Bước kéo: 10 | 20 | 50 | Tự do`** khi đang chọn lỗ/phụ kiện mặt), chú giải màu kỹ thuật, thanh tóm tắt & 5 nút camera preset.
   - **Thanh công cụ 2D (`FlatPattern2DViewer.tsx`):** Zoom `− / +`, `%`, `Vừa màn hình`, `Tải file DXF`, `In / Lưu PDF` và thanh trạng thái khổ tấm / lăn gân / Tổng S (`m²`, đã trừ lỗ).
 - **Quy chuẩn tương tác chuột (đồng bộ 2 chiều 3D ↔ 2D):**
-  - **3D:** Kéo chuột trái trên vùng trống/thân ống = Xoay; **Giữ chuột trái kéo trực tiếp trên lỗ/cổ đang chọn = Trượt trên mặt ống theo bước lưới**; Cuộn = Zoom; **Kéo chuột phải (`≥ 4 px`) = Pan**.
-  - **2D:** Cuộn = Zoom theo tâm trỏ; Kéo chuột trái ngoài lỗ đang chọn = Pan; **Giữ chuột trái kéo trực tiếp trên lỗ đang chọn = Trượt lỗ trên mặt 2D theo bước lưới**.
+  - **3D:** Kéo chuột trái trên vùng trống/thân ống = Xoay; **Giữ chuột trái kéo trực tiếp trên lỗ/phụ kiện mặt đang chọn = Trượt trên mặt ống theo bước lưới**; Cuộn = Zoom; **Kéo chuột phải (`≥ 4 px`) = Pan**.
+  - **2D:** Cuộn = Zoom theo tâm trỏ; Kéo chuột trái ngoài đối tượng đang chọn = Pan; **Giữ chuột trái kéo trực tiếp trên lỗ / dấu định vị Tai treo đang chọn = Trượt trên mặt 2D theo bước lưới**.
   - **Click đơn chuột trái:** chỉ chọn & tô sáng đối tượng.
-  - **Click đúp chuột trái** (hoặc bấm `Chỉnh`): mở `Floating Inspector` (thẻ mảnh có hàng thêm nhanh **`+ Thêm lỗ / cổ:`** `Vuông` | `Tròn`; thẻ lỗ là `FaceFeatureInspector` Cách A).
-  - **Click chuột phải đứng yên (`< 4 px`):** mở `Context Menu` (trên mặt ống có `+ Thêm lỗ / cổ Vuông` & `+ Thêm lỗ / cổ Tròn`; trên lỗ đang có chỉ giữ `Chỉnh lỗ / cổ` và `Xóa lỗ trổ`). Phím `Esc` đóng lần lượt Context Menu → Floating Inspector → Bỏ chọn.
+  - **Click đúp chuột trái** (hoặc bấm `Chỉnh`): mở `Floating Inspector` (thẻ mảnh có 2 nhóm thêm nhanh `Lỗ & Cổ trích` + `Phụ kiện gắn mặt`; thẻ đối tượng là `FaceFeatureInspector`).
+  - **Click chuột phải đứng yên (`< 4 px`):** mở `Context Menu` (trên mặt ống có đủ 2 nhóm `Lỗ & Cổ trích` + `Phụ kiện gắn mặt`; trên đối tượng đang có chỉ giữ `Chỉnh thông số` và `Xóa`). Phím `Esc` đóng lần lượt Context Menu → Floating Inspector → Bỏ chọn.
 - **Chế độ hiển thị màu (`galvanizedMaterial.ts`):**
   - **Vật liệu thật:** `Tôn Mạ Kẽm` hoa nhỏ hoặc `Inox` sáng mịn.
   - **Tô màu kỹ thuật (6 vùng):** Thân tôn `#9eb0c4`, **Đỏ `#e13f3f` = Mí kép (+31)**, **Xanh dương `#2f7cf6` = Mí đơn (+7)**, **Xanh lá `#22c55e` = Đường chấn 90°**, **Cam `#f97316` = Mí hàn**, **Vàng `#eab308` = Bích kết nối**.
@@ -262,17 +271,22 @@ Danh sách các tinh chỉnh thực tế đã chốt — **bắt buộc giữ ng
 5. **Bẻ chân & Để thẳng (`3c01564`, `2cb2e89`, `REF_NOTES.md` §6):**
    - `Bẻ chân vào` ghép vuông đối đầu; `Để thẳng` không chạy mí dọc trên đoạn `+L_thẳng`.
 6. **Gân tăng cứng & Kiểm tra khổ (`3c01564`, `2cb2e89`):**
-   - Hướng gân luôn song song `Kết nối 1 / Kết nối 2`, bước mặc định `210 mm`, kiểm tra khổ máy lăn gân (`1900 mm`) theo `L_phôi`; kiểm tra lọt khổ tấm cho phép xoay `0° / 90°`; tự động ngắt gân tại vùng lỗ khoét trên cả 3D và 2D.
+   - Hướng gân luôn song song `Kết nối 1 / Kết nối 2`, bước mặc định `210 mm`, kiểm tra khổ máy lăn gân (`1900 mm`) theo `L_phôi`; kiểm tra lọt khổ tấm cho phép xoay `0° / 90°`; tự động ngắt gân tại vùng lỗ khoét trên cả 3D và 2D (không ngắt tại `Tai treo`).
 7. **DXF & Tương tác UI (`2cb2e89`, `bdac3d3`):**
-   - Xuất DXF `AC1021` tên `YYYYMMDD_HHmmss.dxf`, chỉ 2 layer `CUT` + `DIM`; lỗ tròn/oval xuất `LWPOLYLINE` khép kín có cung `bulge = 1`.
+   - Xuất DXF `AC1021` tên `YYYYMMDD_HHmmss.dxf`, chỉ 2 layer `CUT` + `DIM`; lỗ tròn/oval xuất `LWPOLYLINE` khép kín có cung `bulge = 1`; loại trừ tuyệt đối `isReferenceOnly` (`Tai treo`).
    - Click đơn chỉ chọn/tô sáng, click đúp mới mở `Floating Inspector`; dải bắt cạnh 3D bật depth-test chuẩn.
 8. **`Tách mảnh` 1 mảnh (`8d20145`) & `Ghép tự do` thực tế (`e062776`):**
    - Bung mở góc chấn (`≤ 24°` / `≤ 16°`) khi kéo `Tách mảnh` trên cấu hình 1 mảnh + hé vách mí đơn khi `Chưa gò mí`.
    - Bỏ chặn cứng khi ghép cạnh vòng kín: tự mở 1 cạnh xung đột thông minh + toast không chặn với nút `Đổi mở ...` & `Hoàn tác`.
 9. **Tái cấu trúc 3 lớp + Menu 7 nhóm + Việt hóa nhãn UI (`d223ae5`):**
    - Tách sạch `src/core/`, `src/products/`, `src/addons/`; chuẩn hóa cây Menu 7 nhóm sản phẩm (không mã `M1–M5`) và đồng bộ nhãn tiếng Việt (`Trên – Trái`, `Trên – Phải`, `Dưới – Trái`, `Dưới – Phải`, `Kết nối 1`, `Kết nối 2`, `Kết nối 1 → 2`, `Bịt Kết nối 1 / 2`).
-10. **Phân hệ 8 — Đợt 8A: Lỗ trổ, Cổ trích thẳng rời, Bóp Elip Cách A & Kéo thả 3D/2D (chốt phát hành):**
-    - Cổ vuông thẳng `L70` chân bẻ `20 mm` (tự chuyển `Để thẳng` khi chạm biên, 8 đầu tự do); Cổ tròn / Oval dẹt `L70` đút từ trong ra với chân bẻ `10 mm` áp mặt trong + 2 gân lăn bật/tắt; dung sai `±3 mm` (`hole_exact` mặc định / `collar_exact` tùy chọn).
+10. **Phân hệ 8 — Đợt 8A (`0d676b3`):**
+    - Cổ vuông thẳng `L70` chân bẻ `20 mm` (tự chuyển `Để thẳng` khi chạm biên, 8 đầu tự do); Cổ tròn / Oval dẹt `L70` đút từ trong ra với chân bẻ `10 mm` áp mặt trong + 2 gân lăn bật/tắt; dung sai `±3 mm`.
     - Cách A chỉ 2 loại tạo/chọn `Vuông | Tròn`, gộp `Bóp Elip` vào trong `Tròn` kèm nút gợi ý 1 chạm khi chừa 2 mép `< 10 mm`, khóa đối xứng `🔗`, tự xếp lỗ mới cách `≥ 30 mm`, nút mặt 2 dòng kèm kích thước thực tế, bỏ `Nhân đôi`, kéo thả trực tiếp 3D/2D theo bước `10 / 20 / 50 mm | Tự do`, trừ `S Phôi` và cắt lỗ `CUT` trên 2D/DXF.
-11. **Quy trình Preview & Phát hành GitHub Pages (`AGENTS.md`, `docs/ARCHITECTURE.md` §5):**
+11. **Phân hệ 8 — Đợt 8B (chốt phát hành):**
+    - 4 phụ kiện gắn mặt trong `src/addons/face-features/accessories3D.ts`: **Nắp thăm** (`200×200`, nhô `30 mm`, vành trong `20 mm`, nắp bẻ `10 mm`, 4 tai chuồn), **Cửa thăm Tôn & EI** (`200×200`, lắp chìm bằng mặt, khung gọn kết thúc đúng tại gờ tựa không tôn thừa, chọn `Số bản lề` & `Số chốt cài` `1|2|3`), **Ống ren chờ** (`D15–D40`, chân trơn hàn tôn + nửa ngoài tiện ren), **Tai treo V & U** (`U` chữ `⊂` nằm ngang thân đứng liền khối không lỗ, mặc định mặt `Trên`, không khoét lỗ / không trừ `S Phôi` / không xuất DXF).
+    - Tách bạch hoạt ảnh 60fps: **`Mở phôi 3D`** ẩn hẳn phụ kiện mặt trong `0% → 8%`; **`Tách mảnh`** bám đúng pháp tuyến sống của vách chủ (kể cả vách nghiêng 1 mảnh O), xoay cánh `Cửa thăm 0° → 90°` & tách `Nắp thăm +115 mm`.
+    - Tách riêng nhân đối xứng 4 góc neo mép cho **`Tai treo V`** (`Đối xứng dọc` + `Sang mặt đối diện`) và **`Tai treo U`** (`Đối xứng dọc` + `Đối xứng ngang` trên cùng 1 mặt, tự phản xạ lưng chữ `⊂` `180°`, bấm thứ tự nào cũng ra đủ 4 góc, đổi `W/H/L` giữ nguyên 4 góc); sẵn sàng cổng **`FaceMirrorCapability`** trong `FaceMetrics` & **`clampToFaceBounds`** tập trung cho Nhịp 2–3; bổ sung nút **`Xóa hết`** trên tiêu đề `Lỗ & Phụ kiện mặt (N)`.
+12. **Quy trình Preview & Phát hành GitHub Pages (`AGENTS.md`, `docs/ARCHITECTURE.md` §5):**
     - Cố định quy trình 3 bước `gh-pages/preview/` → duyệt → phát hành chính thức `https://eusteel.github.io/DUCT3D/` + dọn `preview/` về 404.
+

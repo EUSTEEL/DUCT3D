@@ -40,6 +40,59 @@
 - **Thao tác nhanh & Trải phẳng 2D/DXF (chốt Đợt 8A):**
   - Tự động quét chỗ trống dọc mặt (tối thiểu `30 mm` giữa các mép lỗ) để không đặt đè lên lỗ cũ; nút chọn mặt hiển thị 2 dòng kèm kích thước thực tế; bỏ nút `Nhân đôi`; hỗ trợ kéo thả trực tiếp trên 3D & 2D theo bước lưới `10 / 20 / 50 mm` hoặc `Tự do`.
   - Phạm vi 2D/DXF chỉ cắt biên lỗ khoét (`LWPOLYLINE` cung `bulge = 1` vào layer `CUT`), tự ngắt gân tăng cứng tại lỗ và trừ đúng diện tích lỗ khoét vào `S Phôi` (chưa trải phôi cổ rời).
-- **Ghi chú dự phòng cho chặng sau (chưa triển khai trong Đợt 8A):**
+- **Ghi chú dự phòng cho chặng sau:**
   - Chân rẽ dạng côn vuông–vuông / vuông–tròn (như trên các ảnh `ống_thẳng_gắn_chân_rẽ_vuông_tròn.jpg`, `chân_rẽ_dạng_côn_thu_tdc.jpg`) sẽ ghép từ Phân hệ 3 (`Côn thu`) ở chặng sau.
-  - Các chi tiết Cổ liền mảnh, Giật về cổ, Cửa thăm, Tai treo, Tyren, V gia cường sẽ triển khai ở các đợt tiếp theo của Phân hệ 8.
+  - Các chi tiết Cổ liền mảnh, Giật về cổ, Tyren xuyên tâm, V gia cường sẽ triển khai ở các đợt tiếp theo của Phân hệ 8.
+
+---
+
+## Đợt 8B — Nắp thăm, Cửa thăm (Tôn & EI), Ống ren chờ và Tai treo
+
+### 1. Nắp thăm bắt bulong tai chuồn (`nắp_thăm_bắt_bulong_tai_hồng_nhìn_chính_diện.jpg`, `nắp_thăm_nhìn_từ_bên.jpg`, `mặt_trong_nắp_thăm.jpg`)
+- **Cấu tạo thực tế nhìn từ bên ngoài & chính diện:**
+  - Kích thước lỗ mặc định **`200 × 200 mm`** (nhập tay tự do `Rộng lỗ W × Dài lỗ L`, không cần hàng mẫu sẵn rườm rà).
+  - Bộ khung hộp **nhô nổi lên khỏi mặt vách ống gió khoảng `30 mm`**, chân khung bẻ viền ra ngoài rộng **`15 mm`** áp sát mặt ngoài ống gió và bấm điểm hàn chập (spot-weld) dọc quanh chu vi.
+  - Phần **nắp đậy phẳng rời** có **4 cạnh bẻ xuống `10 mm`** hướng về phía thân ống gió để úp chụp khít lên cổ khung `30 mm` (hở rõ phần cổ nhô phía dưới khoảng `20 mm` khi nhìn ngang).
+  - Mặt ngoài nắp có **1 tay nắm chữ U** (2 chân đế tán đinh rút ở tâm nắp) và **4 bộ bulong tai chuồn** (`tai hồng`) siết ở 4 góc để tháo lắp nhanh khi vệ sinh/bảo trì.
+- **Cấu tạo thực tế nhìn từ bên trong lòng ống (`mặt_trong_nắp_thăm.jpg`):**
+  - Miệng trên của khung hộp nhô `30 mm` được **bẻ gập vào bên trong lòng lỗ một vành đỡ rộng `20 mm`** chạy liền quanh 4 cạnh (khấu gọn 4 góc 90°).
+  - Trên 4 góc của vành đỡ `20 mm` có **4 thân bulong đầu lục giác bắt xuyên từ trong lòng ống hướng thẳng ra ngoài** để làm ty chờ cho 4 tai chuồn bên ngoài siết nắp.
+- **Trình diễn `Tách mảnh` & `Mở phôi 3D`:** Khi kéo **`Tách mảnh`**, khung cổ tách thẳng khỏi lỗ ống `75 mm` đồng thời nắp + 4 tai chuồn bung tách xa thêm `115 mm` để lộ rõ vành `20 mm` & 4 bulong chờ. Khi kéo **`Mở phôi 3D`**, toàn bộ nắp thăm mờ nhanh về `0` trong `0% → 8%` và ẩn hẳn (`visible = false`) để tấm phôi trải sạch hoàn toàn.
+- **2D / DXF & S Phôi:** Khoét lỗ vuông/chữ nhật `W × L` xuyên vách, ngắt gân tăng cứng tại lỗ, trừ đúng `W × L` vào `S Phôi` và xuất biên cắt vào layer `CUT` + `DIM` (không trải phôi khung/nắp rời).
+
+### 2. Cửa thăm lắp chìm bằng mặt — Cửa thăm tôn & Cửa thăm EI (`Cửa_thăm_EI_nhìn_từ_ngoài.jpg`)
+- **Cấu tạo chung (lắp chìm bằng mặt vách ống gió):**
+  - Kích thước lỗ mặc định **`200 × 200 mm`** (nhập tay tự do `W × L`, bỏ hàng mẫu sẵn).
+  - **Không nhô hộp như Nắp thăm** — cánh cửa nằm **phẳng chìm đồng phẳng với mặt ngoài ống gió**.
+  - Bao quanh lỗ khoét là viền nẹp khung ngoài tán đinh rút đều quanh 4 cạnh; **vách thụt vào trong lòng ống của khung chỉ sâu đúng bằng chiều dày cánh cửa** (tôn ~`10 mm`, EI ~`14 mm`), tại đúng đáy chiều dày đó **bẻ gập 90° hướng vào trong lòng lỗ tạo gờ tựa giữ cánh (`15–18 mm`) và KẾT THÚC HẲN tại mép gờ tựa** — tuyệt đối không có đoạn vách tôn thừa nhô sâu thêm vào lòng ống.
+  - Chọn tự do cạnh đặt bản lề (`Trái`, `Phải`, `Trên`, `Dưới`), **`Số bản lề`** (`1 | 2 | 3`, mặc định `2`) và **`Số chốt cài`** (`1 | 2 | 3`, mặc định `2`) tự chia đều khoảng cách dọc cạnh (`1` ở giữa, `2` đối xứng hai đầu, `3` hai đầu + giữa) kèm **1 tay nắm chữ U** đặt gọn tránh va chạm chốt giữa.
+- **Phân biệt 2 biến thể:**
+  - **`Cửa thăm tôn` (mặc định):** cánh cửa bằng đúng vật liệu tôn của ống gió, **4 cạnh cánh bẻ gập vào trong `10 mm`** và tiếp tục **bẻ gập tăng cứng chữ C vào trong `15 mm`** ở mặt sau cánh cửa.
+  - **`Cửa thăm EI` (theo ảnh thực tế `Cửa_thăm_EI_nhìn_từ_ngoài.jpg`):** khung viền kim loại sáng bọc quanh **lõi tấm chống cháy EI màu trắng mờ** (`#eeebe2`) phẳng khít mặt ngoài và mặt trong.
+- **Trình diễn `Tách mảnh` & `Mở phôi 3D`:** Khi kéo **`Tách mảnh`**, khung cửa tách thẳng ra ngoài `105 mm` đồng thời **cánh cửa xoay mở bản lề `0° → 90°`** (kèm nhích tách nhẹ `14 mm`) để quan sát rõ gờ tựa khung, gờ C tăng cứng mặt trong và bản lề/chốt cài. Khi kéo **`Mở phôi 3D`**, cửa thăm KHÔNG xoay cánh mà mờ nhanh về `0` trong `0% → 8%` rồi ẩn hẳn.
+- **2D / DXF & S Phôi:** Khoét lỗ `W × L` xuyên vách, ngắt gân tăng cứng, trừ `W × L` vào `S Phôi`, xuất `CUT` + `DIM` (không trải phôi khung/cánh rời).
+
+### 3. Ống ren chờ (`ống_ren_chờ,_đầu_không_ren_hàn_vào_chi_tiết.jpg`)
+- **Cấu tạo thực tế:**
+  - Đoạn ống thép tròn thành dày (`~2.5–3 mm`) gắn vuông góc trên mặt vách ống gió (mặc định **`D25`**, dài **`L_ren = 50 mm`**; các cỡ chọn nhanh `D15`, `D20`, `D25`, `D32`, `D40`).
+  - **Nửa chân gắn ống:** thân trơn không tiện ren, có đường mối hàn vòng bám kín vào mặt vách tôn.
+  - **Nửa đầu tự do bên ngoài:** tiện **rãnh ren ngoài** sắc nét liên tục và vát mép 45° đầu miệng ống.
+- **2D / DXF & S Phôi:** Khoét lỗ tròn `ØD` xuyên vách, ngắt gân tăng cứng tại lỗ, trừ `π · (D/2)²` vào `S Phôi`, xuất `LWPOLYLINE` 2 đỉnh cung `bulge = 1` vào layer `CUT` + `DIM`.
+
+### 4. Tai treo (`tai_treo_trên_bản_vẽ.png`)
+- **Cấu tạo thực tế từ bản vẽ phôi xưởng (`t = 2 mm`, mặc định `50 × 50 × 50 mm`):**
+  - **Gắn ốp mặt ngoài vách ống gió — TUYỆT ĐỐI KHÔNG khoét lỗ** trên thành ống.
+  - **`Tai treo V` (chữ L 90°, mặc định trên mặt hông):** đặt mặc định **sát mép trên gần đường gập** (`Cách Trên: 2 mm`, `Cách Kết nối 1: 80 mm`); cánh ốp vát 45° hai góc dưới, cánh vươn ngang 90° bo tròn hai góc ngoài (`R ≈ 7 mm`) đột 1 lỗ ti treo **`D12` Oval ngang** (cho chọn `D8 / D10 / D12`, `Oval | Tròn`) hướng thẳng lên trên để xỏ tyren treo trần.
+  - **`Tai treo U` (chữ `⊂` nằm ngang, mặc định gắn trên mặt `Trên`, vẫn cho đổi mặt):**
+    - **Cánh dưới (trơn, không lỗ):** áp phẳng lên mặt trên ống/hộp gió để hàn hoặc bắn vít (`50 × 50 mm`).
+    - **Thân đứng giữa (phẳng, liền khối hoàn toàn — KHÔNG khoét khe hay đục lỗ):** dựng vuông góc từ mép cánh dưới đi thẳng lên trên (`Cao thân = 50 mm`).
+    - **Cánh trên (duy nhất cánh này có lỗ):** bẻ ngang 90° quay ngược lại song song mặt trên ống (`50 mm`, bo tròn đầu ngoài), đục **duy nhất 1 lỗ oval/tròn `D8 / D10 / D12` hướng thẳng lên trên** giống `Tai treo V` để xỏ tyren treo trần.
+  - **Tùy chỉnh `Hướng treo` (`0° / 90° / 180° / 270°`)** xoay quanh trục pháp tuyến mặt gắn và **nhân đối xứng 4 góc neo theo mép gần nhất trong 2 chạm** (chống trùng `< 18 mm`, đổi `W / H / L` vẫn bám khít 4 góc):
+    - **`Tai treo V`:** **`Đối xứng dọc`** (cùng mặt) + **`Sang mặt đối diện`**.
+    - **`Tai treo U`:** **`Đối xứng dọc`** + **`Đối xứng ngang`** trên **cùng 1 mặt** (không đẩy xuống mặt `Dưới`, tự đảo `180°` hướng lưng chữ `⊂` theo trục đối xứng, bấm thứ tự nào cũng ra đủ 4 góc).
+- **Quy tắc bất biến trên 2D & DXF:**
+  - **KHÔNG khoét lỗ** xuyên vách 3D, **KHÔNG ngắt gân tăng cứng** 3D/2D, **KHÔNG trừ `S Phôi`**.
+  - **TUYỆT ĐỐI KHÔNG xuất vào file DXF** (cả layer `CUT` và `DIM`).
+  - Trên khung xem **2D tương tác**, chỉ hiển thị dấu định vị nét đứt tham chiếu (`isReferenceOnly = true`) để người dùng chọn và kéo thả chỉnh vị trí trực tiếp theo bước lưới.
+
+

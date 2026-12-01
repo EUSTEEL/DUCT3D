@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Move, PanelLeftOpen, Sliders, Undo2, X } from 'lucide-react';
 import {
   buildFreeMergePresetEdges,
-  FACE_SHORT_LABELS,
   FOLD_EDGE_DEFS,
   getDefaultEdgeStatesForSplitMode,
   validateSetEdgeToBend,
@@ -50,8 +49,9 @@ import {
   createDefaultFaceFeature,
   FaceFeatureInspector,
   FEATURE_DRAG_SNAP_STEPS,
+  formatFeaturePillLabel,
   resolveFaceFeature,
-  type CreationHoleKind,
+  type CreationFeatureKind,
   type FaceFeatureItem,
   type FeatureDragSnapStep,
 } from './addons/face-features';
@@ -547,9 +547,9 @@ export function App() {
     setInspectorOpen(false);
   }, []);
 
-  // Phase 8A: Face Features (Cutout Holes & Detached Straight Collars) CRUD & 2D drag handlers
+  // Phase 8A & 8B: Face Features CRUD, batch lug placement & 2D drag handlers
   const handleAddFaceFeature = useCallback(
-    (face: FaceId, kind: CreationHoleKind = 'round') => {
+    (face: FaceId, kind: CreationFeatureKind = 'round') => {
       const cur = configRef.current;
       const created = createDefaultFaceFeature(face, cur.W, cur.H, cur.L, kind, cur);
       setConfig((prev) => ({
@@ -558,6 +558,23 @@ export function App() {
       }));
       setContextMenu(null);
       setSelection({ kind: 'feature', featureId: created.id });
+      setInspectorOpen(true);
+    },
+    []
+  );
+
+  const handleAddFaceFeatureBatch = useCallback(
+    (items: FaceFeatureItem[], replaceFeatureId?: string) => {
+      if (items.length === 0) return;
+      setConfig((prev) => {
+        const existing = (prev.faceFeatures ?? []).filter((f) => f.id !== replaceFeatureId);
+        return {
+          ...prev,
+          faceFeatures: [...existing, ...items],
+        };
+      });
+      setContextMenu(null);
+      setSelection({ kind: 'feature', featureId: items[0].id });
       setInspectorOpen(true);
     },
     []
@@ -640,6 +657,21 @@ export function App() {
     setContextMenu(null);
   }, []);
 
+  const handleClearAllFaceFeatures = useCallback(() => {
+    setConfig((prev) => ({
+      ...prev,
+      faceFeatures: [],
+    }));
+    setSelection((prev) => {
+      if (prev?.kind === 'feature') {
+        setInspectorOpen(false);
+        return null;
+      }
+      return prev;
+    });
+    setContextMenu(null);
+  }, []);
+
   const effectiveViewportMode: ViewportMode =
     !activeProduct.capabilities.flatPatternSupported && viewportMode !== '3d' ? '3d' : viewportMode;
   const show3D = effectiveViewportMode === '3d' || effectiveViewportMode === 'split';
@@ -659,17 +691,8 @@ export function App() {
             ? { prefix: 'Đang chọn cạnh:', code: FOLD_EDGE_DEFS[selection.edgeId].shortLabel }
             : (() => {
                 const feat = config.faceFeatures?.find((f) => f.id === selection.featureId);
-                if (!feat) return { prefix: 'Đang chọn:', code: 'Lỗ trổ' };
-                const shape =
-                  feat.holeType === 'round'
-                    ? `Tròn Ø${Math.round(feat.diameterMm)}`
-                    : feat.holeType === 'oval'
-                      ? `Elip D${Math.round(feat.diameterMm)}`
-                      : `Vuông ${Math.round(feat.rectWidthMm)}×${Math.round(feat.rectLengthMm)}`;
-                return {
-                  prefix: 'Đang chọn lỗ:',
-                  code: `${shape} (${FACE_SHORT_LABELS[feat.face]})`,
-                };
+                if (!feat) return { prefix: 'Đang chọn:', code: 'Phụ kiện mặt' };
+                return formatFeaturePillLabel(feat);
               })()
     : null;
 
@@ -702,6 +725,7 @@ export function App() {
               onSwapSeams={handleSwapSeams}
               onAddFaceFeature={handleAddFaceFeature}
               onDeleteFaceFeature={handleDeleteFaceFeature}
+              onClearAllFaceFeatures={handleClearAllFaceFeatures}
             />
           }
           lsxContent={
@@ -950,7 +974,7 @@ export function App() {
         renderFeatureInspector={(featureId) => {
           const feat = config.faceFeatures?.find((f) => f.id === featureId);
           if (!feat) {
-            return <p className="text-slate-400">Lỗ trổ này không còn tồn tại.</p>;
+            return <p className="text-slate-400">Phụ kiện / lỗ trổ này không còn tồn tại.</p>;
           }
           return (
             <FaceFeatureInspector
@@ -959,6 +983,7 @@ export function App() {
               dragSnapStep={dragSnapStep}
               onChangeDragSnapStep={setDragSnapStep}
               onUpdateFeature={handleUpdateFaceFeature}
+              onAddFeatureBatch={handleAddFaceFeatureBatch}
               onDeleteFeature={handleDeleteFaceFeature}
             />
           );

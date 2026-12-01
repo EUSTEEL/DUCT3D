@@ -249,6 +249,7 @@ export function buildExportableDxfString(doc: FlatPatternDocument): string {
     // - Rect / polygon: closed minimal LWPOLYLINE
     if (piece.innerContours && piece.innerContours.length > 0) {
       for (const ic of piece.innerContours) {
+        if (ic.isReferenceOnly) continue;
         const prim = ic.cutoutPrimitive;
         if (prim && prim.kind === 'round') {
           const cadC = toCad({ x: prim.cx, y: prim.cy });

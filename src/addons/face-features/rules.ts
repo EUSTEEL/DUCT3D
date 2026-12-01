@@ -2,13 +2,18 @@ import { FACE_LABELS, FACE_SHORT_LABELS, isBodyWall } from '../../core/foldGraph
 import { createDefaultEndConnection, getBichVDimensions } from '../../core/rules/endConnectionRules';
 import type { DuctConfig, EndConnectionConfig, FaceId } from '../../core/types/duct';
 import type {
+  AccessDoorHingeEdge,
   CollarSideId,
-  CreationHoleKind,
+  CreationFeatureKind,
   DragFeatureResult,
   FaceAxisFrame,
+  FaceBoundsClampResult,
+  FaceFeatureCategory,
   FaceFeatureItem,
   FaceFeatureWarning,
+  FaceMetrics,
   FeatureDragSnapStep,
+  HangingLugRotationDeg,
   OvalOrientation,
   OvalSizingMode,
   OvalSqueezeSuggestion,
@@ -31,6 +36,117 @@ export const DEFAULT_RECT_BASE_FLANGE_MM = 20;
 /** Auto-detect threshold (mm) for rectangular collar edge touching face boundary -> switch to 'straight' */
 export const RECT_EDGE_TOUCH_THRESHOLD_MM = 2.0;
 
+// --- Đợt 8B workshop standard constants ---
+/** Nắp thăm: protruding box collar height (30 mm = 3 cm) */
+export const HATCH_COLLAR_HEIGHT_MM = 30;
+/** Nắp thăm: inward-folded top seat lip around frame mouth (20 mm) */
+export const HATCH_INWARD_SEAT_LIP_MM = 20;
+/** Nắp thăm: removable lid downward skirt folded toward duct body (10 mm) */
+export const HATCH_LID_SKIRT_MM = 10;
+/** Cửa thăm tôn: inward door leaf return (10 mm) + inner C-channel stiffener return (15 mm) */
+export const ACCESS_DOOR_SHEET_EDGE_FOLD_MM = 10;
+export const ACCESS_DOOR_SHEET_INNER_STIFFENER_MM = 15;
+/** Ống ren chờ: defaults D25 × L50 mm */
+export const DEFAULT_THREADED_NIPPLE_DIAMETER_MM = 25;
+export const DEFAULT_THREADED_NIPPLE_LENGTH_MM = 50;
+/** Tai treo: default 50 × 50 × 50 mm, t = 2 mm, oval D12 */
+export const DEFAULT_LUG_WIDTH_MM = 50;
+export const DEFAULT_LUG_BASE_LEG_MM = 50;
+export const DEFAULT_LUG_PROJECT_LEG_MM = 50;
+export const DEFAULT_LUG_THICKNESS_MM = 2;
+
+export function getFeatureCategory(item: FaceFeatureItem): FaceFeatureCategory {
+  return item.featureCategory ?? 'hole_collar';
+}
+
+export function doesFeatureCutHole(item: FaceFeatureItem): boolean {
+  return getFeatureCategory(item) !== 'hanging_lug';
+}
+
+/**
+ * Maps user-facing hinge edge ('left' | 'right' | 'top' | 'bottom' when looking from outside)
+ * onto face-local coordinate axis ('x' | 'z') and sign (-1 | +1) matching getFaceBasis3D.
+ */
+export function resolveAccessDoorHingeLocalEdge(
+  face: FaceId,
+  hingeEdge: AccessDoorHingeEdge
+): { localAxis: 'x' | 'z'; sideSign: -1 | 1 } {
+  switch (face) {
+    case 'top':
+      if (hingeEdge === 'left') return { localAxis: 'x', sideSign: 1 };
+      if (hingeEdge === 'right') return { localAxis: 'x', sideSign: -1 };
+      if (hingeEdge === 'top') return { localAxis: 'z', sideSign: -1 };
+      return { localAxis: 'z', sideSign: 1 };
+    case 'bottom':
+      if (hingeEdge === 'left') return { localAxis: 'x', sideSign: -1 };
+      if (hingeEdge === 'right') return { localAxis: 'x', sideSign: 1 };
+      if (hingeEdge === 'top') return { localAxis: 'z', sideSign: -1 };
+      return { localAxis: 'z', sideSign: 1 };
+    case 'right':
+      if (hingeEdge === 'left') return { localAxis: 'z', sideSign: 1 };
+      if (hingeEdge === 'right') return { localAxis: 'z', sideSign: -1 };
+      if (hingeEdge === 'top') return { localAxis: 'x', sideSign: 1 };
+      return { localAxis: 'x', sideSign: -1 };
+    case 'left':
+      if (hingeEdge === 'left') return { localAxis: 'z', sideSign: -1 };
+      if (hingeEdge === 'right') return { localAxis: 'z', sideSign: 1 };
+      if (hingeEdge === 'top') return { localAxis: 'x', sideSign: -1 };
+      return { localAxis: 'x', sideSign: 1 };
+    case 'cap_c1':
+      if (hingeEdge === 'left') return { localAxis: 'x', sideSign: -1 };
+      if (hingeEdge === 'right') return { localAxis: 'x', sideSign: 1 };
+      if (hingeEdge === 'top') return { localAxis: 'z', sideSign: 1 };
+      return { localAxis: 'z', sideSign: -1 };
+    case 'cap_c2':
+      if (hingeEdge === 'left') return { localAxis: 'x', sideSign: -1 };
+      if (hingeEdge === 'right') return { localAxis: 'x', sideSign: 1 };
+      if (hingeEdge === 'top') return { localAxis: 'z', sideSign: -1 };
+      return { localAxis: 'z', sideSign: 1 };
+  }
+}
+
+/** Concise top-left selection pill label shared across 3D ViewportOverlays & pure-2D view */
+export function formatFeaturePillLabel(item: FaceFeatureItem): { prefix: string; code: string } {
+  const cat = getFeatureCategory(item);
+  const faceName = FACE_SHORT_LABELS[item.face];
+  if (cat === 'inspection_hatch') {
+    return {
+      prefix: 'Đang chọn:',
+      code: `Nắp thăm ${Math.round(item.rectWidthMm)}×${Math.round(item.rectLengthMm)} (${faceName})`,
+    };
+  }
+  if (cat === 'access_door') {
+    const varTxt = item.accessDoorVariant === 'ei_fire' ? 'EI' : 'Tôn';
+    return {
+      prefix: 'Đang chọn:',
+      code: `Cửa thăm ${varTxt} ${Math.round(item.rectWidthMm)}×${Math.round(item.rectLengthMm)} (${faceName})`,
+    };
+  }
+  if (cat === 'threaded_nipple') {
+    return {
+      prefix: 'Đang chọn:',
+      code: `Ống ren D${Math.round(item.diameterMm)}×${Math.round(item.nippleLengthMm ?? DEFAULT_THREADED_NIPPLE_LENGTH_MM)} (${faceName})`,
+    };
+  }
+  if (cat === 'hanging_lug') {
+    const st = item.lugStyle === 'u_bracket' ? 'U' : 'V';
+    return {
+      prefix: 'Đang chọn:',
+      code: `Tai treo ${st} ${Math.round(item.lugWidthMm ?? DEFAULT_LUG_WIDTH_MM)}×${Math.round(item.lugProjectLegMm ?? DEFAULT_LUG_PROJECT_LEG_MM)} (${faceName})`,
+    };
+  }
+  const shape =
+    item.holeType === 'round'
+      ? `Tròn Ø${Math.round(item.diameterMm)}`
+      : item.holeType === 'oval'
+        ? `Elip D${Math.round(item.diameterMm)}`
+        : `Vuông ${Math.round(item.rectWidthMm)}×${Math.round(item.rectLengthMm)}`;
+  return {
+    prefix: 'Đang chọn lỗ:',
+    code: `${shape} (${faceName})`,
+  };
+}
+
 function round1(v: number): number {
   return Math.round(v * 10) / 10;
 }
@@ -50,7 +166,13 @@ function fmtNum(v: number): string {
  *   - Axis 1 (Ngang mặt bịt W): local X, refA = Trái (-W/2), refB = Phải (+W/2)
  *   - Axis 2 (Cao mặt bịt H): local Z, refA = Trên (cap_c1: +H/2, cap_c2: -H/2), refB = Dưới
  */
-export function getFaceAxisFrame(face: FaceId, W: number, H: number, L: number): FaceAxisFrame {
+export function getFaceAxisFrame(
+  face: FaceId,
+  W: number,
+  H: number,
+  L: number,
+  activeCaps?: { c1EndCap?: boolean; c2EndCap?: boolean }
+): FaceAxisFrame {
   switch (face) {
     case 'top':
       return {
@@ -73,6 +195,11 @@ export function getFaceAxisFrame(face: FaceId, W: number, H: number, L: number):
           refALabel: 'Trái',
           refBLabel: 'Phải',
           refASign: 1, // top ex = (-1, 0, 0) => +X local is world -X (Trái)
+        },
+        mirrorCapability: {
+          canMirrorAlongLength: true,
+          canMirrorAcrossWidth: true,
+          oppositeFaceId: 'bottom',
         },
       };
     case 'bottom':
@@ -97,6 +224,11 @@ export function getFaceAxisFrame(face: FaceId, W: number, H: number, L: number):
           refBLabel: 'Phải',
           refASign: -1, // bottom ex = (+1, 0, 0) => -X local is world -X (Trái)
         },
+        mirrorCapability: {
+          canMirrorAlongLength: true,
+          canMirrorAcrossWidth: true,
+          oppositeFaceId: 'top',
+        },
       };
     case 'left':
       return {
@@ -119,6 +251,11 @@ export function getFaceAxisFrame(face: FaceId, W: number, H: number, L: number):
           refALabel: 'Trên',
           refBLabel: 'Dưới',
           refASign: -1, // left ex = (0, -1, 0) => -X local is world +Y (Trên)
+        },
+        mirrorCapability: {
+          canMirrorAlongLength: true,
+          canMirrorAcrossWidth: true,
+          oppositeFaceId: 'right',
         },
       };
     case 'right':
@@ -143,6 +280,11 @@ export function getFaceAxisFrame(face: FaceId, W: number, H: number, L: number):
           refBLabel: 'Dưới',
           refASign: 1, // right ex = (0, +1, 0) => +X local is world +Y (Trên)
         },
+        mirrorCapability: {
+          canMirrorAlongLength: true,
+          canMirrorAcrossWidth: true,
+          oppositeFaceId: 'left',
+        },
       };
     case 'cap_c1':
       return {
@@ -165,6 +307,11 @@ export function getFaceAxisFrame(face: FaceId, W: number, H: number, L: number):
           refALabel: 'Trên',
           refBLabel: 'Dưới',
           refASign: 1, // cap_c1 ez = (0, +1, 0) => +Z is Trên
+        },
+        mirrorCapability: {
+          canMirrorAlongLength: true,
+          canMirrorAcrossWidth: true,
+          oppositeFaceId: activeCaps ? (activeCaps.c2EndCap ? 'cap_c2' : null) : 'cap_c2',
         },
       };
     case 'cap_c2':
@@ -189,8 +336,65 @@ export function getFaceAxisFrame(face: FaceId, W: number, H: number, L: number):
           refBLabel: 'Dưới',
           refASign: -1, // cap_c2 ez = (0, -1, 0) => -Z is Trên
         },
+        mirrorCapability: {
+          canMirrorAlongLength: true,
+          canMirrorAcrossWidth: true,
+          oppositeFaceId: activeCaps ? (activeCaps.c1EndCap ? 'cap_c1' : null) : 'cap_c1',
+        },
       };
   }
+}
+
+/** Convenience accessor returning live `FaceMetrics` (including active end-cap `oppositeFaceId`) */
+export function getFaceMetrics(face: FaceId, config: DuctConfig): FaceMetrics {
+  return getFaceAxisFrame(face, config.W, config.H, config.L, {
+    c1EndCap: config.c1.type === 'end_cap',
+    c2EndCap: config.c2.type === 'end_cap',
+  });
+}
+
+/**
+ * Centralized pure face-bounds clamp helper used by ALL mirroring, duplication, and 3D/2D drag operations.
+ * Takes active `FaceMetrics` + feature bounding footprint and returns valid in-bounds margins,
+ * face-local `(centerX, centerZ)`, and `wasClamped` flag.
+ * Future non-rectangular faces (Côn thu trapezoid, Cút, Z, Tê) only need to extend boundary evaluation here.
+ */
+export function clampToFaceBounds(
+  frame: FaceMetrics,
+  targetMarginAxis1A: number,
+  targetMarginAxis2A: number,
+  footprintSpanAxis1Mm: number,
+  footprintSpanAxis2Mm: number
+): FaceBoundsClampResult {
+  const span1 = Math.max(0, footprintSpanAxis1Mm);
+  const span2 = Math.max(0, footprintSpanAxis2Mm);
+  const maxM1 = Math.max(0, frame.axis1.spanMm - span1);
+  const maxM2 = Math.max(0, frame.axis2.spanMm - span2);
+
+  const clampedM1A = round1(Math.max(0, Math.min(maxM1, targetMarginAxis1A)));
+  const clampedM2A = round1(Math.max(0, Math.min(maxM2, targetMarginAxis2A)));
+  const clampedM1B = round1(Math.max(0, maxM1 - clampedM1A));
+  const clampedM2B = round1(Math.max(0, maxM2 - clampedM2A));
+
+  const wasClamped =
+    Math.abs(clampedM1A - targetMarginAxis1A) > 0.05 ||
+    Math.abs(clampedM2A - targetMarginAxis2A) > 0.05;
+
+  const c1 = frame.axis1.refASign * (frame.axis1.spanMm * 0.5 - clampedM1A - span1 * 0.5);
+  const c2 = frame.axis2.refASign * (frame.axis2.spanMm * 0.5 - clampedM2A - span2 * 0.5);
+
+  const centerX = frame.axis1.localAxis === 'x' ? c1 : c2;
+  const centerZ = frame.axis1.localAxis === 'z' ? c1 : c2;
+
+  return {
+    marginAxis1A: clampedM1A,
+    marginAxis1B: clampedM1B,
+    marginAxis2A: clampedM2A,
+    marginAxis2B: clampedM2B,
+    centerX: round1(centerX),
+    centerZ: round1(centerZ),
+    wasClamped,
+  };
 }
 
 export function generateFaceFeatureId(): string {
@@ -273,86 +477,140 @@ function findFreeSlotAlongAxis(
 }
 
 /**
- * Creates a new Phase 8A Hole + Straight Collar (Cách A: 'rect' Vuông or 'round' Tròn).
- * Automatically scans free gaps along the face (min 30 mm between hole edges) when siblings exist
- * on the same face so new holes never blindly overlap existing holes.
+ * Creates a new Phase 8A / 8B face feature:
+ * - 'rect' / 'round': Lỗ trổ & Cổ trích thẳng rời (Cách A)
+ * - 'inspection_hatch': Nắp thăm (300×300 mặc định, nhô 30 mm, bẻ vào 20 mm, nắp bẻ 10 mm, 4 tai chuồn)
+ * - 'access_door': Cửa thăm (300×300 mặc định, lắp chìm, Tôn / EI)
+ * - 'threaded_nipple': Ống ren chờ (D25 × L50 mặc định, khoét lỗ tròn ØD)
+ * - 'hanging_lug': Tai treo (50×50×50×2 mặc định, V / U, lỗ oval D12, KHÔNG khoét lỗ)
+ *
+ * Automatically scans free gaps along the face (min 30 mm between edges) when siblings exist
+ * on the same face so new items never blindly overlap existing ones.
  */
 export function createDefaultFaceFeature(
   face: FaceId,
   W: number,
   H: number,
   L: number,
-  kind: CreationHoleKind = 'round',
+  kind: CreationFeatureKind = 'round',
   configForSpacing?: DuctConfig
 ): FaceFeatureItem {
   const frame = getFaceAxisFrame(face, W, H, L);
-  const defaultDiam = 200;
-  const defaultRectW = Math.min(200, Math.max(80, Math.round((frame.axis2.spanMm * 0.5) / 10) * 10));
-  const defaultRectL = Math.min(200, Math.max(80, Math.round((frame.axis1.spanMm * 0.25) / 10) * 10));
+  const category: FaceFeatureCategory =
+    kind === 'rect' || kind === 'round' ? 'hole_collar' : kind;
+
+  let holeType: FaceFeatureItem['holeType'] = kind === 'rect' ? 'rect' : 'round';
+  let defaultDiam = 200;
+  let defaultRectW = Math.min(200, Math.max(80, Math.round((frame.axis2.spanMm * 0.5) / 10) * 10));
+  let defaultRectL = Math.min(200, Math.max(80, Math.round((frame.axis1.spanMm * 0.25) / 10) * 10));
   const defaultOvalMargin = Math.max(10, Math.round((frame.axis2.spanMm * 0.15) / 5) * 5);
   const defaultOvalB = Math.max(60, Math.round(frame.axis2.spanMm - defaultOvalMargin * 2));
 
-  const newSpan1 =
-    kind === 'rect'
-      ? frame.isEndCap
-        ? defaultRectW
-        : defaultRectL
-      : defaultDiam;
-  const newSpan2 =
-    kind === 'rect'
-      ? frame.isEndCap
-        ? defaultRectL
-        : defaultRectW
-      : defaultDiam;
+  if (category === 'inspection_hatch' || category === 'access_door') {
+    holeType = 'rect';
+    // Workshop default 200×200 (trimmed only if host face is smaller than 220 mm so it fits cleanly)
+    const maxSafeW = Math.max(80, Math.floor((frame.axis2.spanMm - 20) / 20) * 20);
+    const maxSafeL = Math.max(80, Math.floor((frame.axis1.spanMm - 20) / 20) * 20);
+    defaultRectW = frame.axis2.spanMm >= 220 ? 200 : Math.min(200, maxSafeW);
+    defaultRectL = frame.axis1.spanMm >= 220 ? 200 : Math.min(200, maxSafeL);
+  } else if (category === 'threaded_nipple') {
+    holeType = 'round';
+    defaultDiam = DEFAULT_THREADED_NIPPLE_DIAMETER_MM;
+  } else if (category === 'hanging_lug') {
+    holeType = 'rect';
+    defaultRectW = DEFAULT_LUG_WIDTH_MM;
+    defaultRectL = DEFAULT_LUG_BASE_LEG_MM;
+  }
+
+  let newSpan1: number;
+  let newSpan2: number;
+  if (category === 'hanging_lug') {
+    newSpan1 = DEFAULT_LUG_WIDTH_MM;
+    newSpan2 = DEFAULT_LUG_BASE_LEG_MM;
+  } else if (holeType === 'rect') {
+    newSpan1 = frame.isEndCap ? defaultRectW : defaultRectL;
+    newSpan2 = frame.isEndCap ? defaultRectL : defaultRectW;
+  } else {
+    newSpan1 = defaultDiam;
+    newSpan2 = defaultDiam;
+  }
 
   let axis1Centered = true;
   let axis1OffsetMm = Math.max(0, round1((frame.axis1.spanMm - newSpan1) * 0.5));
   let axis2Centered = true;
   let axis2OffsetMm = Math.max(0, round1((frame.axis2.spanMm - newSpan2) * 0.5));
 
-  // Smart non-overlapping placement when this face already has existing holes
+  // Tai treo default placement: flush near top bend line on side walls (2 mm from Trên, 80 mm from Kết nối 1)
+  if (category === 'hanging_lug') {
+    const safeEdge1 = Math.max(
+      10,
+      Math.min(80, Math.floor(((frame.axis1.spanMm - newSpan1) * 0.25) / 10) * 10)
+    );
+    axis1Centered = false;
+    axis1OffsetMm = safeEdge1;
+    axis2Centered = false;
+    axis2OffsetMm = face === 'left' || face === 'right' ? 2 : Math.min(20, Math.max(0, round1((frame.axis2.spanMm - newSpan2) * 0.2)));
+  }
+
+  // Smart non-overlapping placement when this face already has existing features
   if (configForSpacing) {
     const siblings = (configForSpacing.faceFeatures ?? []).filter(
       (f) => f.enabled && f.face === face
     );
     if (siblings.length > 0) {
       const resolvedSiblings = siblings.map((s) => resolveFaceFeature(s, configForSpacing, []));
-      const centeredM2Start = (frame.axis2.spanMm - newSpan2) * 0.5;
-      const centeredM2End = centeredM2Start + newSpan2;
+      const laneM2Start = axis2Centered ? (frame.axis2.spanMm - newSpan2) * 0.5 : axis2OffsetMm;
+      const laneM2End = laneM2Start + newSpan2;
 
       // Pass 1: Find free slot along Axis 1 (longitudinal L on body walls, W on end caps)
       const occAxis1: [number, number][] = [];
       for (const rs of resolvedSiblings) {
         const s2Start = rs.marginAxis2A;
         const s2End = rs.marginAxis2A + rs.holeSpanAxis2;
-        // Only treat sibling as blocking our centered Axis-2 lane if Axis-2 bands are within 30 mm
-        if (s2End + AUTO_PLACE_MIN_GAP_MM > centeredM2Start && s2Start - AUTO_PLACE_MIN_GAP_MM < centeredM2End) {
+        if (
+          s2End + AUTO_PLACE_MIN_GAP_MM > laneM2Start &&
+          s2Start - AUTO_PLACE_MIN_GAP_MM < laneM2End
+        ) {
           occAxis1.push([rs.marginAxis1A, rs.marginAxis1A + rs.holeSpanAxis1]);
         }
       }
 
-      const slot1 = findFreeSlotAlongAxis(frame.axis1.spanMm, newSpan1, occAxis1, AUTO_PLACE_MIN_GAP_MM);
+      const slot1 = findFreeSlotAlongAxis(
+        frame.axis1.spanMm,
+        newSpan1,
+        occAxis1,
+        AUTO_PLACE_MIN_GAP_MM
+      );
       if (slot1 !== null) {
         axis1OffsetMm = slot1;
-        axis1Centered = Math.abs(slot1 - (frame.axis1.spanMm - newSpan1) * 0.5) < 0.5;
+        axis1Centered =
+          category !== 'hanging_lug' && Math.abs(slot1 - (frame.axis1.spanMm - newSpan1) * 0.5) < 0.5;
       } else {
-        // Pass 2: Axis 1 is full in center lane — scan free slot along Axis 2
-        const centeredM1Start = (frame.axis1.spanMm - newSpan1) * 0.5;
-        const centeredM1End = centeredM1Start + newSpan1;
+        // Pass 2: Axis 1 is full in chosen lane — scan free slot along Axis 2
+        const laneM1Start = axis1Centered ? (frame.axis1.spanMm - newSpan1) * 0.5 : axis1OffsetMm;
+        const laneM1End = laneM1Start + newSpan1;
         const occAxis2: [number, number][] = [];
         for (const rs of resolvedSiblings) {
           const s1Start = rs.marginAxis1A;
           const s1End = rs.marginAxis1A + rs.holeSpanAxis1;
-          if (s1End + AUTO_PLACE_MIN_GAP_MM > centeredM1Start && s1Start - AUTO_PLACE_MIN_GAP_MM < centeredM1End) {
+          if (
+            s1End + AUTO_PLACE_MIN_GAP_MM > laneM1Start &&
+            s1Start - AUTO_PLACE_MIN_GAP_MM < laneM1End
+          ) {
             occAxis2.push([rs.marginAxis2A, rs.marginAxis2A + rs.holeSpanAxis2]);
           }
         }
-        const slot2 = findFreeSlotAlongAxis(frame.axis2.spanMm, newSpan2, occAxis2, AUTO_PLACE_MIN_GAP_MM);
+        const slot2 = findFreeSlotAlongAxis(
+          frame.axis2.spanMm,
+          newSpan2,
+          occAxis2,
+          AUTO_PLACE_MIN_GAP_MM
+        );
         if (slot2 !== null) {
           axis2OffsetMm = slot2;
-          axis2Centered = Math.abs(slot2 - (frame.axis2.spanMm - newSpan2) * 0.5) < 0.5;
+          axis2Centered =
+            category !== 'hanging_lug' && Math.abs(slot2 - (frame.axis2.spanMm - newSpan2) * 0.5) < 0.5;
         }
-        // Pass 3 (fallback): truly no space left -> keep centered so non-blocking yellow overlap warning fires
       }
     }
   }
@@ -360,8 +618,9 @@ export function createDefaultFaceFeature(
   return {
     id: generateFaceFeatureId(),
     enabled: true,
+    featureCategory: category,
     face,
-    holeType: kind,
+    holeType,
     rectWidthMm: defaultRectW,
     rectLengthMm: defaultRectL,
     diameterMm: defaultDiam,
@@ -378,13 +637,374 @@ export function createDefaultFaceFeature(
     axis2Ref: 'refA',
     axis2OffsetMm,
     axis2Centered,
-    attachmentType: 'straight_collar',
+    attachmentType: category === 'hole_collar' ? 'straight_collar' : 'none',
     collarLengthMm: DEFAULT_COLLAR_LENGTH_MM,
     rollBeadsEnabled: true,
     rectBaseFlangeWidthMm: DEFAULT_RECT_BASE_FLANGE_MM,
     rectBaseEdgeOverrides: {},
     rectOuterEnd: createDefaultEndConnection('plain'),
+    // Đợt 8B defaults
+    accessDoorVariant: 'sheet_metal',
+    accessDoorHingeEdge: 'right',
+    accessDoorHingeCount: 2,
+    accessDoorLatchCount: 2,
+    nippleLengthMm: DEFAULT_THREADED_NIPPLE_LENGTH_MM,
+    lugStyle: 'v_bracket',
+    lugWidthMm: DEFAULT_LUG_WIDTH_MM,
+    lugBaseLegMm: DEFAULT_LUG_BASE_LEG_MM,
+    lugProjectLegMm: DEFAULT_LUG_PROJECT_LEG_MM,
+    lugThicknessMm: DEFAULT_LUG_THICKNESS_MM,
+    lugHoleDiameterMm: 12,
+    lugHoleShape: 'oval',
+    lugRotationDeg: 0,
   };
+}
+
+const LUG_DEDUP_THRESHOLD_MM = 18;
+
+/** Returns the opposite duct face from live `FaceMetrics.mirrorCapability` */
+export function getOppositeFaceId(face: FaceId, config: DuctConfig): FaceId | null {
+  return getFaceMetrics(face, config).mirrorCapability.oppositeFaceId;
+}
+
+/** Matches `getLugBaseAngleRad` in `accessories3D.ts` so reflection math stays 100% synced with 3D geometry */
+function getLugBaseAngleRadForRules(face: FaceId): number {
+  switch (face) {
+    case 'right':
+      return 0;
+    case 'left':
+      return Math.PI;
+    case 'cap_c1':
+      return Math.PI * 0.5;
+    case 'cap_c2':
+      return -Math.PI * 0.5;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * Reflects a Tai treo U (`⊂`) orientation cleanly across the center of `mirroredLocalAxis` ('x' or 'z'):
+ * - If the U-spine/opening direction runs ALONG `mirroredLocalAxis`, flips 180° to mirror cleanly.
+ * - If it runs PERPENDICULAR to `mirroredLocalAxis`, keeps the angle unchanged.
+ */
+function mirrorULugRotationAcrossLocalAxis(
+  face: FaceId,
+  rot: HangingLugRotationDeg,
+  mirroredLocalAxis: 'x' | 'z'
+): HangingLugRotationDeg {
+  const baseRad = getLugBaseAngleRadForRules(face);
+  const totalRad = baseRad + (rot * Math.PI) / 180;
+  const dx = Math.cos(totalRad);
+  const dz = Math.sin(totalRad);
+  const rx = mirroredLocalAxis === 'x' ? -dx : dx;
+  const rz = mirroredLocalAxis === 'z' ? -dz : dz;
+  const relDeg = ((Math.atan2(rz, rx) - baseRad) * 180) / Math.PI;
+  const snapped = ((Math.round(relDeg / 90) * 90) % 360 + 360) % 360;
+  return snapped as HangingLugRotationDeg;
+}
+
+/** Flips hanging lug rotation cleanly when mirroring onto the opposite face */
+function mirrorLugRotationToOppositeFace(
+  face: FaceId,
+  rot: HangingLugRotationDeg
+): HangingLugRotationDeg {
+  if (face === 'left' || face === 'right') {
+    // left <-> right: 0->0 (UP), 180->180 (DOWN), 90<->270 (preserve Kết nối 1 / Kết nối 2!)
+    return (((360 - rot) % 360) as HangingLugRotationDeg);
+  }
+  if (face === 'top' || face === 'bottom') {
+    // top <-> bottom: ex flips sign (-X vs +X), ez stays +Z => 0<->180, 90->90, 270->270
+    return (((540 - rot) % 360) as HangingLugRotationDeg);
+  }
+  // cap_c1 <-> cap_c2: base angles already mirror ex/ez => rotation unchanged
+  return rot;
+}
+
+/**
+ * Picks the nearest edge anchor (`refA` vs `refB`) so mirrored 4-corner lugs cling to their
+ * nearest duct corners even when the user later resizes `W / H / L`!
+ */
+function pickNearestEdgeAnchor(
+  marginA: number,
+  marginB: number,
+  fallbackRef: PositionRefEdge
+): { ref: PositionRefEdge; offsetMm: number } {
+  if (marginA < marginB - 0.05) {
+    return { ref: 'refA', offsetMm: round1(marginA) };
+  }
+  if (marginB < marginA - 0.05) {
+    return { ref: 'refB', offsetMm: round1(marginB) };
+  }
+  return {
+    ref: fallbackRef,
+    offsetMm: round1(fallbackRef === 'refA' ? marginA : marginB),
+  };
+}
+
+/**
+ * Mirrors hanging lug(s) longitudinally along Axis 1 (`Kết nối 1 <-> Kết nối 2`) on the SAME face:
+ * - For `Tai treo V`: mirrors the selected V-lug keeping transverse distance & rotation unchanged.
+ * - For `Tai treo U`: mirrors ALL enabled U-lugs on the current face (so `Đối xứng ngang` -> `Đối xứng dọc`
+ *   yields all 4 corners in either tap order!) and reflects U-spine orientation 180° if spine runs along length.
+ * - Always respects `FaceMirrorCapability.canMirrorAlongLength`, clamps via `clampToFaceBounds`,
+ *   anchors copies to their nearest edges, and skips near-duplicate positions.
+ */
+export function buildMirrorLugAlongLength(
+  source: FaceFeatureItem,
+  config: DuctConfig
+): FaceFeatureItem[] {
+  if (getFeatureCategory(source) !== 'hanging_lug') return [];
+  const frame = getFaceMetrics(source.face, config);
+  if (!frame.mirrorCapability.canMirrorAlongLength) return [];
+
+  const isU = source.lugStyle === 'u_bracket';
+  const sourceStyle = source.lugStyle ?? 'v_bracket';
+  const existingSameFace = (config.faceFeatures ?? []).filter(
+    (f) => f.enabled && f.face === source.face && getFeatureCategory(f) === 'hanging_lug'
+  );
+  const existingCoords = existingSameFace.map((f) => {
+    const r = resolveFaceFeature(f, config, []);
+    return { cx: r.centerX, cz: r.centerZ };
+  });
+
+  const lugsToMirror = isU
+    ? existingSameFace.filter((f) => (f.lugStyle ?? 'v_bracket') === sourceStyle)
+    : [source];
+
+  const created: FaceFeatureItem[] = [];
+  for (const lug of lugsToMirror) {
+    const res = resolveFaceFeature(lug, config, []);
+    // Mirror across Axis 1 center while preserving Axis 2 position, clamped via centralized clampToFaceBounds
+    const clamped = clampToFaceBounds(
+      frame,
+      res.marginAxis1B,
+      res.marginAxis2A,
+      res.holeSpanAxis1,
+      res.holeSpanAxis2
+    );
+
+    const anchor1 = pickNearestEdgeAnchor(
+      clamped.marginAxis1A,
+      clamped.marginAxis1B,
+      lug.axis1Ref === 'refA' ? 'refB' : 'refA'
+    );
+    const anchor2 = lug.axis2Centered
+      ? null
+      : pickNearestEdgeAnchor(clamped.marginAxis2A, clamped.marginAxis2B, lug.axis2Ref);
+
+    const rot = lug.lugRotationDeg ?? 0;
+    const nextRot = isU
+      ? mirrorULugRotationAcrossLocalAxis(lug.face, rot, frame.axis1.localAxis)
+      : rot;
+
+    const candidate: FaceFeatureItem = {
+      ...lug,
+      id: generateFaceFeatureId(),
+      axis1Ref: anchor1.ref,
+      axis1Centered: false,
+      axis1OffsetMm: anchor1.offsetMm,
+      ...(anchor2
+        ? {
+            axis2Ref: anchor2.ref,
+            axis2Centered: false,
+            axis2OffsetMm: anchor2.offsetMm,
+          }
+        : {}),
+      lugRotationDeg: nextRot,
+    };
+
+    const candRes = resolveFaceFeature(candidate, config, []);
+    const isDup = existingCoords.some(
+      (p) => Math.hypot(p.cx - candRes.centerX, p.cz - candRes.centerZ) < LUG_DEDUP_THRESHOLD_MM
+    );
+    if (!isDup) {
+      existingCoords.push({ cx: candRes.centerX, cz: candRes.centerZ });
+      created.push(candidate);
+    }
+  }
+  return created;
+}
+
+/** Backward-compatible alias for `buildMirrorLugAlongLength` */
+export const buildMirrorLugSameFace = buildMirrorLugAlongLength;
+
+/**
+ * Mirrors ALL hanging lugs of the same style on `source.face` across Axis 2 (`mép 1 <-> mép 2`,
+ * e.g. `Trái <-> Phải` on `Trên`) on the SAME face — specifically designed for `Tai treo U` 4-corner placement
+ * without EVER pushing lugs down to the opposite `Dưới` face!
+ * - Reflects U-spine orientation 180° if spine runs across width, keeps unchanged if along length.
+ * - Anchors copies to their nearest edges via `clampToFaceBounds` and deduplicates within 18 mm.
+ */
+export function buildMirrorLugAcrossWidth(
+  source: FaceFeatureItem,
+  config: DuctConfig
+): FaceFeatureItem[] {
+  if (getFeatureCategory(source) !== 'hanging_lug') return [];
+  const frame = getFaceMetrics(source.face, config);
+  if (!frame.mirrorCapability.canMirrorAcrossWidth) return [];
+
+  const isU = source.lugStyle === 'u_bracket';
+  const sourceStyle = source.lugStyle ?? 'v_bracket';
+  const existingSameFace = (config.faceFeatures ?? []).filter(
+    (f) => f.enabled && f.face === source.face && getFeatureCategory(f) === 'hanging_lug'
+  );
+  const existingCoords = existingSameFace.map((f) => {
+    const r = resolveFaceFeature(f, config, []);
+    return { cx: r.centerX, cz: r.centerZ };
+  });
+
+  const lugsToMirror = existingSameFace.filter(
+    (f) => (f.lugStyle ?? 'v_bracket') === sourceStyle
+  );
+  if (lugsToMirror.length === 0) return [];
+
+  const created: FaceFeatureItem[] = [];
+  for (const lug of lugsToMirror) {
+    const res = resolveFaceFeature(lug, config, []);
+    // Mirror across Axis 2 center while preserving Axis 1 position, clamped via centralized clampToFaceBounds
+    const clamped = clampToFaceBounds(
+      frame,
+      res.marginAxis1A,
+      res.marginAxis2B,
+      res.holeSpanAxis1,
+      res.holeSpanAxis2
+    );
+
+    const anchor1 = lug.axis1Centered
+      ? null
+      : pickNearestEdgeAnchor(clamped.marginAxis1A, clamped.marginAxis1B, lug.axis1Ref);
+    const anchor2 = pickNearestEdgeAnchor(
+      clamped.marginAxis2A,
+      clamped.marginAxis2B,
+      lug.axis2Ref === 'refA' ? 'refB' : 'refA'
+    );
+
+    const rot = lug.lugRotationDeg ?? 0;
+    const nextRot = isU
+      ? mirrorULugRotationAcrossLocalAxis(lug.face, rot, frame.axis2.localAxis)
+      : rot;
+
+    const candidate: FaceFeatureItem = {
+      ...lug,
+      id: generateFaceFeatureId(),
+      ...(anchor1
+        ? {
+            axis1Ref: anchor1.ref,
+            axis1Centered: false,
+            axis1OffsetMm: anchor1.offsetMm,
+          }
+        : {}),
+      axis2Ref: anchor2.ref,
+      axis2Centered: false,
+      axis2OffsetMm: anchor2.offsetMm,
+      lugRotationDeg: nextRot,
+    };
+
+    const candRes = resolveFaceFeature(candidate, config, []);
+    const isDup = existingCoords.some(
+      (p) => Math.hypot(p.cx - candRes.centerX, p.cz - candRes.centerZ) < LUG_DEDUP_THRESHOLD_MM
+    );
+    if (!isDup) {
+      existingCoords.push({ cx: candRes.centerX, cz: candRes.centerZ });
+      created.push(candidate);
+    }
+  }
+  return created;
+}
+
+/**
+ * Mirrors ALL hanging lugs of the same style on `source.face` onto `mirrorCapability.oppositeFaceId`
+ * (Trái <-> Phải, Trên <-> Dưới, Bịt 1 <-> Bịt 2) with edge-anchored clamping & flipped orientation,
+ * skipping any target position that already has a lug nearby.
+ */
+export function buildMirrorLugsToOppositeFace(
+  source: FaceFeatureItem,
+  config: DuctConfig
+): FaceFeatureItem[] {
+  if (getFeatureCategory(source) !== 'hanging_lug') return [];
+  const sourceFrame = getFaceMetrics(source.face, config);
+  const oppFace = sourceFrame.mirrorCapability.oppositeFaceId;
+  if (!oppFace) return [];
+
+  const oppFrame = getFaceMetrics(oppFace, config);
+  const sourceStyle = source.lugStyle ?? 'v_bracket';
+  const sourceFaceLugs = (config.faceFeatures ?? []).filter(
+    (f) =>
+      f.enabled &&
+      f.face === source.face &&
+      getFeatureCategory(f) === 'hanging_lug' &&
+      (f.lugStyle ?? 'v_bracket') === sourceStyle
+  );
+  if (sourceFaceLugs.length === 0) return [];
+
+  const existingOppCoords = (config.faceFeatures ?? [])
+    .filter((f) => f.enabled && f.face === oppFace && getFeatureCategory(f) === 'hanging_lug')
+    .map((f) => {
+      const r = resolveFaceFeature(f, config, []);
+      return { cx: r.centerX, cz: r.centerZ };
+    });
+
+  const created: FaceFeatureItem[] = [];
+  for (const lug of sourceFaceLugs) {
+    const res = resolveFaceFeature(lug, config, []);
+    const rot = lug.lugRotationDeg ?? 0;
+
+    // Preserve nearest-edge distance cleanly on opposite face and clamp via centralized clampToFaceBounds
+    const targetM1A =
+      lug.axis1Ref === 'refB'
+        ? oppFrame.axis1.spanMm - res.holeSpanAxis1 - res.marginAxis1B
+        : res.marginAxis1A;
+    const targetM2A =
+      lug.axis2Ref === 'refB'
+        ? oppFrame.axis2.spanMm - res.holeSpanAxis2 - res.marginAxis2B
+        : res.marginAxis2A;
+
+    const clamped = clampToFaceBounds(
+      oppFrame,
+      targetM1A,
+      targetM2A,
+      res.holeSpanAxis1,
+      res.holeSpanAxis2
+    );
+
+    const anchor1 = lug.axis1Centered
+      ? null
+      : pickNearestEdgeAnchor(clamped.marginAxis1A, clamped.marginAxis1B, lug.axis1Ref);
+    const anchor2 = lug.axis2Centered
+      ? null
+      : pickNearestEdgeAnchor(clamped.marginAxis2A, clamped.marginAxis2B, lug.axis2Ref);
+
+    const candidate: FaceFeatureItem = {
+      ...lug,
+      id: generateFaceFeatureId(),
+      face: oppFace,
+      ...(anchor1
+        ? {
+            axis1Ref: anchor1.ref,
+            axis1Centered: false,
+            axis1OffsetMm: anchor1.offsetMm,
+          }
+        : {}),
+      ...(anchor2
+        ? {
+            axis2Ref: anchor2.ref,
+            axis2Centered: false,
+            axis2OffsetMm: anchor2.offsetMm,
+          }
+        : {}),
+      lugRotationDeg: mirrorLugRotationToOppositeFace(lug.face, rot),
+    };
+    const candRes = resolveFaceFeature(candidate, config, []);
+    const isDup = existingOppCoords.some(
+      (p) => Math.hypot(p.cx - candRes.centerX, p.cz - candRes.centerZ) < LUG_DEDUP_THRESHOLD_MM
+    );
+    if (!isDup) {
+      existingOppCoords.push({ cx: candRes.centerX, cz: candRes.centerZ });
+      created.push(candidate);
+    }
+  }
+  return created;
 }
 
 /**
@@ -410,12 +1030,20 @@ export function duplicateFaceFeature(
     }
   }
 
+  const clamped = clampToFaceBounds(
+    resolved.frame,
+    nextOffset1,
+    resolved.marginAxis2A,
+    resolved.holeSpanAxis1,
+    resolved.holeSpanAxis2
+  );
+
   return {
     ...source,
     id: generateFaceFeatureId(),
     axis1Ref: 'refA',
     axis1Centered: false,
-    axis1OffsetMm: round1(nextOffset1),
+    axis1OffsetMm: clamped.marginAxis1A,
     rectBaseEdgeOverrides: { ...source.rectBaseEdgeOverrides },
     rectOuterEnd: {
       ...source.rectOuterEnd,
@@ -451,17 +1079,24 @@ export function resolveFaceFeature(
   config: DuctConfig,
   siblingsOnSameFace: readonly FaceFeatureItem[] = []
 ): ResolvedFaceFeature {
-  const { W, H, L } = config;
-  const frame = getFaceAxisFrame(item.face, W, H, L);
+  const frame = getFaceMetrics(item.face, config);
   const warnings: FaceFeatureWarning[] = [];
+  const featureCategory = getFeatureCategory(item);
+  const cutsHole = featureCategory !== 'hanging_lug';
 
   const isHoleExact = item.diameterToleranceMode === 'hole_exact';
-  const nomD = Math.max(20, item.diameterMm);
+  const nomD =
+    featureCategory === 'threaded_nipple'
+      ? Math.max(10, item.diameterMm)
+      : Math.max(20, item.diameterMm);
 
   let holeSpanAxis1 = 0;
   let holeSpanAxis2 = 0;
   let holeDiameterMm = nomD;
-  let collarDiameterMm = Math.max(10, nomD - COLLAR_DIAMETER_GAP_MM);
+  let collarDiameterMm =
+    featureCategory === 'threaded_nipple'
+      ? nomD
+      : Math.max(10, nomD - COLLAR_DIAMETER_GAP_MM);
 
   let ovalHoleBMm = nomD;
   let ovalHoleAMm = nomD;
@@ -478,7 +1113,31 @@ export function resolveFaceFeature(
 
   let cutoutAreaMm2 = 0;
 
-  if (item.holeType === 'rect') {
+  if (featureCategory === 'hanging_lug') {
+    const lugW = Math.max(20, item.lugWidthMm ?? DEFAULT_LUG_WIDTH_MM);
+    const lugBase = Math.max(20, item.lugBaseLegMm ?? DEFAULT_LUG_BASE_LEG_MM);
+    const rot = item.lugRotationDeg ?? 0;
+    const isRot90 = rot === 90 || rot === 270;
+    // Base footprint on face plane
+    if (frame.isEndCap) {
+      holeSpanAxis1 = isRot90 ? lugBase : lugW;
+      holeSpanAxis2 = isRot90 ? lugW : lugBase;
+    } else {
+      holeSpanAxis1 = isRot90 ? lugBase : lugW;
+      holeSpanAxis2 = isRot90 ? lugW : lugBase;
+    }
+    cutoutAreaMm2 = 0; // Tai treo NEVER cuts a hole or subtracts S Phôi!
+  } else if (featureCategory === 'threaded_nipple') {
+    holeDiameterMm = nomD;
+    collarDiameterMm = nomD;
+    holeSpanAxis1 = holeDiameterMm;
+    holeSpanAxis2 = holeDiameterMm;
+    cutoutAreaMm2 = Math.PI * (holeDiameterMm * 0.5) * (holeDiameterMm * 0.5);
+  } else if (
+    featureCategory === 'inspection_hatch' ||
+    featureCategory === 'access_door' ||
+    item.holeType === 'rect'
+  ) {
     const rw = Math.max(15, item.rectWidthMm);
     const rl = Math.max(15, item.rectLengthMm);
     if (frame.isEndCap) {
@@ -571,10 +1230,8 @@ export function resolveFaceFeature(
     const s = axisInfo.refASign;
 
     if (isTwoMarginOvalOnThisAxis) {
-      // Exact margin from refA = ovalMargin1Mm, from refB = ovalMargin2Mm
       const m1 = item.ovalMargin1Mm;
       const m2 = item.ovalMargin2Mm;
-      // When B was clamped (degenerate <= 20), keep center between the two margin lines
       const midFromA = m1 + (span - m1 - m2) * 0.5;
       const center = s * (span * 0.5 - midFromA);
       const marginA = span * 0.5 - s * center - holeSpan * 0.5;
@@ -596,7 +1253,10 @@ export function resolveFaceFeature(
     return { center, marginA: span - holeSpan - offsetMm, marginB: offsetMm };
   };
 
-  const isOvalTwoMargins = item.holeType === 'oval' && item.ovalSizingMode === 'two_margins';
+  const isOvalTwoMargins =
+    featureCategory === 'hole_collar' &&
+    item.holeType === 'oval' &&
+    item.ovalSizingMode === 'two_margins';
   const res1 = resolveAxisCenterAndMargins(
     frame.axis1,
     holeSpanAxis1,
@@ -643,14 +1303,14 @@ export function resolveFaceFeature(
 
   // --- Non-blocking boundary, flange/seam clearance, and overlap warnings ---
   const minMargin = Math.min(res1.marginA, res1.marginB, res2.marginA, res2.marginB);
+  const subjectWord = featureCategory === 'hanging_lug' ? 'Tai treo' : 'Lỗ khoét';
   if (minMargin < -0.5) {
     warnings.push({
       code: 'out_of_bounds',
-      message: `Lỗ khoét đang vượt ra ngoài biên mặt ${FACE_SHORT_LABELS[item.face]} (${fmtNum(minMargin)} mm).`,
+      message: `${subjectWord} đang vượt ra ngoài biên mặt ${FACE_SHORT_LABELS[item.face]} (${fmtNum(minMargin)} mm).`,
     });
   } else {
-    // Check flange/notch proximity on body walls
-    if (isBodyWall(item.face)) {
+    if (isBodyWall(item.face) && cutsHole) {
       const c1Clr = getEndNotchClearanceMm(config.c1);
       const c2Clr = getEndNotchClearanceMm(config.c2);
       if (res1.marginA < c1Clr) {
@@ -665,8 +1325,8 @@ export function resolveFaceFeature(
         });
       }
     }
-    // For round & oval collars with 10 mm inward flange, warn if closer than 10 mm to any face boundary
     if (
+      featureCategory === 'hole_collar' &&
       (item.holeType === 'round' || item.holeType === 'oval') &&
       item.attachmentType === 'straight_collar' &&
       minMargin < ROUND_OVAL_INWARD_FLANGE_MM - 0.5
@@ -689,7 +1349,7 @@ export function resolveFaceFeature(
     if (dx < minDx - 0.5 && dz < minDz - 0.5) {
       warnings.push({
         code: 'overlap',
-        message: `Đang chồng lấn với lỗ "${otherRes.shortLabel}" trên cùng ${FACE_LABELS[item.face]}.`,
+        message: `Đang chồng lấn với "${otherRes.shortLabel}" trên cùng ${FACE_LABELS[item.face]}.`,
       });
       break;
     }
@@ -697,7 +1357,26 @@ export function resolveFaceFeature(
 
   let shortLabel: string;
   let detailLabel: string;
-  if (item.holeType === 'rect') {
+  if (featureCategory === 'inspection_hatch') {
+    shortLabel = `Nắp thăm ${fmtNum(item.rectWidthMm)}×${fmtNum(item.rectLengthMm)}`;
+    detailLabel = 'Khung nhô 30 • Nắp bẻ 10 • 4 tai chuồn';
+  } else if (featureCategory === 'access_door') {
+    const isEI = item.accessDoorVariant === 'ei_fire';
+    shortLabel = `Cửa thăm ${isEI ? 'EI' : 'Tôn'} ${fmtNum(item.rectWidthMm)}×${fmtNum(item.rectLengthMm)}`;
+    detailLabel = isEI ? 'Lắp chìm • Tấm chống cháy EI' : 'Lắp chìm • Cánh tôn gờ 10+15 mm';
+  } else if (featureCategory === 'threaded_nipple') {
+    const nL = Math.max(15, item.nippleLengthMm ?? DEFAULT_THREADED_NIPPLE_LENGTH_MM);
+    shortLabel = `Ống ren D${fmtNum(holeDiameterMm)}×${fmtNum(nL)}`;
+    detailLabel = `Lỗ Ø${fmtNum(holeDiameterMm)} • Hàn tôn + ren ngoài`;
+  } else if (featureCategory === 'hanging_lug') {
+    const isU = item.lugStyle === 'u_bracket';
+    const lw = Math.max(20, item.lugWidthMm ?? DEFAULT_LUG_WIDTH_MM);
+    const lp = Math.max(20, item.lugProjectLegMm ?? DEFAULT_LUG_PROJECT_LEG_MM);
+    const hd = item.lugHoleDiameterMm ?? 12;
+    const hs = item.lugHoleShape === 'round' ? 'Tròn' : 'Oval';
+    shortLabel = `Tai treo ${isU ? 'U' : 'V'} ${fmtNum(lw)}×${fmtNum(lp)}`;
+    detailLabel = `Lỗ ${hs} D${hd} • Không khoét lỗ`;
+  } else if (item.holeType === 'rect') {
     shortLabel = `Vuông ${fmtNum(item.rectWidthMm)}×${fmtNum(item.rectLengthMm)}`;
     detailLabel =
       item.attachmentType === 'straight_collar'
@@ -717,8 +1396,19 @@ export function resolveFaceFeature(
         : `Lỗ ${fmtNum(ovalHoleBMm)}×${fmtNum(ovalHoleAMm)} • S=${fmtNum(ovalStraightSMm)}`;
   }
 
+  const resolvedLength =
+    featureCategory === 'threaded_nipple'
+      ? Math.max(15, item.nippleLengthMm ?? DEFAULT_THREADED_NIPPLE_LENGTH_MM)
+      : featureCategory === 'inspection_hatch'
+        ? HATCH_COLLAR_HEIGHT_MM
+        : featureCategory === 'hanging_lug'
+          ? Math.max(20, item.lugProjectLegMm ?? DEFAULT_LUG_PROJECT_LEG_MM)
+          : Math.max(15, item.collarLengthMm);
+
   return {
     item,
+    featureCategory,
+    cutsHole,
     frame,
     holeSpanX,
     holeSpanZ,
@@ -739,7 +1429,7 @@ export function resolveFaceFeature(
     ovalStraightSMm: round1(ovalStraightSMm),
     ovalMajorLocalAxis,
     ovalSqueezeUserAxis,
-    collarLengthMm: Math.max(15, item.collarLengthMm),
+    collarLengthMm: resolvedLength,
     inwardFlangeMm: ROUND_OVAL_INWARD_FLANGE_MM,
     rectBaseSides,
     cutoutAreaMm2,
@@ -772,7 +1462,7 @@ export function resolveFeaturesForFace(config: DuctConfig, face: FaceId): Resolv
   return sameFace.map((item) => resolveFaceFeature(item, config, sameFace));
 }
 
-/** Computes total cutout area (m²) across a given set of faces (for S Phôi subtraction) */
+/** Computes total cutout area (m²) & real cutout hole count across a given set of faces (excludes Tai treo!) */
 export function computeCutoutAreaForFacesM2(
   config: DuctConfig,
   faces: readonly FaceId[]
@@ -782,7 +1472,7 @@ export function computeCutoutAreaForFacesM2(
   let areaM2 = 0;
   let count = 0;
   for (const rf of all) {
-    if (faceSet.has(rf.item.face)) {
+    if (faceSet.has(rf.item.face) && rf.cutsHole) {
       areaM2 += rf.cutoutAreaM2;
       count++;
     }
@@ -862,7 +1552,10 @@ export function getOvalSqueezeSuggestion(
   const squeezeSpanMm =
     targetOrientation === 'along_axis1' ? frame.axis2.spanMm : frame.axis1.spanMm;
 
-  const needed = item.holeType === 'round' && res.holeDiameterMm > squeezeSpanMm - 20 + 0.05;
+  const needed =
+    getFeatureCategory(item) === 'hole_collar' &&
+    item.holeType === 'round' &&
+    res.holeDiameterMm > squeezeSpanMm - 20 + 0.05;
   let suggestedMarginMm = 10;
   if (squeezeSpanMm - 20 < 40) {
     suggestedMarginMm = Math.max(0, Math.floor((squeezeSpanMm - 30) * 0.5));
@@ -952,7 +1645,7 @@ export function buildDisableOvalPatch(
 
 /**
  * Computes snapped, face-clamped patch & floating tooltip text when dragging a selected
- * hole/collar directly on a 3D or 2D duct face.
+ * hole/collar/accessory directly on a 3D or 2D duct face.
  *
  * Special Oval rule: dragging transversely auto-unlocks `ovalSymmetric: false` and shifts
  * `(ovalMargin1Mm, ovalMargin2Mm)` symmetrically while keeping `B_hole` strictly invariant!
@@ -975,29 +1668,43 @@ export function computeDraggedFeaturePatch(
   const rawM2A =
     frame.axis2.spanMm * 0.5 - frame.axis2.refASign * targetC2 - res.holeSpanAxis2 * 0.5;
 
-  const maxM1 = Math.max(0, frame.axis1.spanMm - res.holeSpanAxis1);
-  const maxM2 = Math.max(0, frame.axis2.spanMm - res.holeSpanAxis2);
+  const rawClamped = clampToFaceBounds(
+    frame,
+    rawM1A,
+    rawM2A,
+    res.holeSpanAxis1,
+    res.holeSpanAxis2
+  );
 
-  const snapAndClamp = (raw: number, currentM: number, maxM: number): number => {
-    const clamped = Math.max(0, Math.min(maxM, raw));
+  const snapScalar = (clampedRaw: number, currentM: number): number => {
     const deadzone = snapStep > 0 ? snapStep * 0.45 : 0.5;
-    if (Math.abs(clamped - currentM) < deadzone) {
-      return round1(Math.max(0, Math.min(maxM, currentM)));
+    if (Math.abs(clampedRaw - currentM) < deadzone) {
+      return currentM;
     }
-    if (snapStep <= 0) return round1(Math.max(0, Math.min(maxM, Math.round(clamped))));
-    const snapped = Math.round(clamped / snapStep) * snapStep;
-    return round1(Math.max(0, Math.min(maxM, snapped)));
+    if (snapStep <= 0) return Math.round(clampedRaw);
+    return Math.round(clampedRaw / snapStep) * snapStep;
   };
 
-  const nextM1A = snapAndClamp(rawM1A, res.marginAxis1A, maxM1);
-  const nextM2A = snapAndClamp(rawM2A, res.marginAxis2A, maxM2);
+  const snapped = clampToFaceBounds(
+    frame,
+    snapScalar(rawClamped.marginAxis1A, res.marginAxis1A),
+    snapScalar(rawClamped.marginAxis2A, res.marginAxis2A),
+    res.holeSpanAxis1,
+    res.holeSpanAxis2
+  );
+
+  const nextM1A = snapped.marginAxis1A;
+  const nextM2A = snapped.marginAxis2A;
 
   const moved1 = Math.abs(nextM1A - res.marginAxis1A) > 0.05;
   const moved2 = Math.abs(nextM2A - res.marginAxis2A) > 0.05;
   const changed = moved1 || moved2;
 
   const patch: Partial<FaceFeatureItem> = {};
-  const isOvalTwoMargins = item.holeType === 'oval' && item.ovalSizingMode === 'two_margins';
+  const isOvalTwoMargins =
+    getFeatureCategory(item) === 'hole_collar' &&
+    item.holeType === 'oval' &&
+    item.ovalSizingMode === 'two_margins';
 
   // Axis 1 update
   if (isOvalTwoMargins && res.ovalSqueezeUserAxis === 'axis1') {
@@ -1010,8 +1717,7 @@ export function computeDraggedFeaturePatch(
     }
   } else if (moved1) {
     patch.axis1Centered = false;
-    patch.axis1OffsetMm =
-      item.axis1Ref === 'refA' ? nextM1A : round1(Math.max(0, maxM1 - nextM1A));
+    patch.axis1OffsetMm = item.axis1Ref === 'refA' ? nextM1A : snapped.marginAxis1B;
   }
 
   // Axis 2 update
@@ -1025,8 +1731,7 @@ export function computeDraggedFeaturePatch(
     }
   } else if (moved2) {
     patch.axis2Centered = false;
-    patch.axis2OffsetMm =
-      item.axis2Ref === 'refA' ? nextM2A : round1(Math.max(0, maxM2 - nextM2A));
+    patch.axis2OffsetMm = item.axis2Ref === 'refA' ? nextM2A : snapped.marginAxis2B;
   }
 
   const axis1Prefix = frame.isEndCap ? frame.axis1.refALabel : 'KN1';
