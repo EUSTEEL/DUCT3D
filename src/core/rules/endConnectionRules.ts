@@ -200,6 +200,56 @@ export function getEndAllowanceMm(conn: EndConnectionConfig): number {
   return getPieceEndAllowanceMm(conn, ['top', 'bottom', 'left', 'right']);
 }
 
+/**
+ * Longitudinal seam notch depth intruding into the duct body length `L` (mm)
+ * for one end connection (shared single source of truth for 2D/DXF notches & dynamic L_min).
+ */
+export function getSeamNotchDepthIntoBody(conn: EndConnectionConfig): number {
+  switch (conn.type) {
+    case 'tdc_tdf':
+      return 12; // Khấu tổng 60 mm = 48 mm bích + 12 mm vào thân L
+    case 'nep_c':
+      return 12.5; // Khấu góc 25 mm = 12.5 mm mép uốn + 12.5 mm vào thân L
+    case 'bich_v_out': {
+      if (conn.bichVSpec === 'V80x30') return 0; // Cánh 30 lọt lòng, đầu ống cắt thẳng +0 mm
+      const { vSize } = getBichVDimensions(conn.bichVSpec);
+      return vSize + 5;
+    }
+    case 'bich_v_in': {
+      const spec = conn.bichVSpec === 'V80x30' ? 'V40x40' : conn.bichVSpec;
+      const { vSize } = getBichVDimensions(spec);
+      return vSize + 5;
+    }
+    case 'bich_u':
+    case 'lcct':
+    case 'be_chan':
+    case 'plain':
+    case 'end_cap':
+      return 0;
+  }
+}
+
+/**
+ * Physical 3D inward axial depth (mm) occupied along body length `L` by detached end hardware
+ * (Bích V axial leg, Bích U wrap leg, LCCT inner screen frame), used to prevent 3D collisions.
+ */
+export function getAccessoryInwardDepthMm(conn: EndConnectionConfig): number {
+  switch (conn.type) {
+    case 'bich_v_out':
+      return getBichVDimensions(conn.bichVSpec).legAxial;
+    case 'bich_v_in': {
+      const spec = conn.bichVSpec === 'V80x30' ? 'V40x40' : conn.bichVSpec;
+      return getBichVDimensions(spec).legAxial;
+    }
+    case 'bich_u':
+      return Math.max(15, Math.min(120, conn.bichUWrapLeg));
+    case 'lcct':
+      return 11; // Khung lưới sâu ~9 mm đặt lọt sau mép bẻ 20 mm
+    default:
+      return 0;
+  }
+}
+
 export function getEndAllowanceLabel(
   conn: EndConnectionConfig,
   walls: readonly WallId[] = ['top', 'bottom', 'left', 'right']

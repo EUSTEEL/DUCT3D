@@ -18,6 +18,14 @@ interface ViewportOverlaysProps {
   inspectorOpen: boolean;
   dragSnapStep?: 10 | 20 | 50 | 0;
   onChangeDragSnapStep?: (step: 10 | 20 | 50 | 0) => void;
+  flangeDragSupported?: boolean;
+  flangeDragEnabled?: boolean;
+  onToggleFlangeDrag?: () => void;
+  alwaysShowDragSnapBar?: boolean;
+  dragSnapBarTitle?: string;
+  statusDimsText?: string;
+  splitModeLabelOverride?: string;
+  onResetProduct?: () => void;
   onClearSelection: () => void;
   onOpenInspector: (target: NonNullable<SelectionTarget>) => void;
   onExpandSidebar: () => void;
@@ -32,6 +40,14 @@ export function ViewportOverlays({
   inspectorOpen,
   dragSnapStep = 10,
   onChangeDragSnapStep,
+  flangeDragSupported = false,
+  flangeDragEnabled = false,
+  onToggleFlangeDrag,
+  alwaysShowDragSnapBar = false,
+  dragSnapBarTitle,
+  statusDimsText,
+  splitModeLabelOverride,
+  onResetProduct,
   onClearSelection,
   onOpenInspector,
   onExpandSidebar,
@@ -125,10 +141,16 @@ export function ViewportOverlays({
               })()
     : null;
 
+  const showSnapBar =
+    Boolean(onChangeDragSnapStep) &&
+    (selection?.kind === 'feature' ||
+      (flangeDragSupported && flangeDragEnabled) ||
+      alwaysShowDragSnapBar);
+
   return (
     <>
-      {/* Top-Left Floating Expand Button & Selected Target Pill */}
-      <div className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2">
+      {/* Top-Left Floating Expand Button, Selected Target Pill, Flange Drag Switch & Snap Bar */}
+      <div className="absolute top-3 left-3 z-20 flex max-w-[calc(100%-9.5rem)] flex-wrap items-center gap-2">
         {!sidebarOpen && (
           <button
             id="btn-expand-sidebar"
@@ -139,6 +161,41 @@ export function ViewportOverlays({
           >
             <PanelLeftOpen className="h-4 w-4 text-sky-400" />
             <span>Bảng điều khiển</span>
+          </button>
+        )}
+
+        {flangeDragSupported && onToggleFlangeDrag && (
+          <button
+            id="btn-toggle-flange-drag"
+            type="button"
+            role="switch"
+            aria-checked={flangeDragEnabled}
+            onClick={onToggleFlangeDrag}
+            title={
+              flangeDragEnabled
+                ? 'Đang BẬT: Giữ chuột trái kéo trực tiếp đầu kết nối trên 3D để đổi dạng côn thu (bấm để tắt)'
+                : 'Đang TẮT: Khóa kéo thả đầu bích để xoay camera tự do (bấm để bật kéo thả mặt bích 3D)'
+            }
+            className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-[11px] font-semibold shadow-lg backdrop-blur-md transition-all ${
+              flangeDragEnabled
+                ? 'border-sky-400/65 bg-sky-500/22 text-sky-100 hover:bg-sky-500/30'
+                : 'border-[#27354c] bg-[#0e1522]/90 text-slate-300 hover:border-[#394d6d] hover:text-white'
+            }`}
+          >
+            <Move className={`h-3.5 w-3.5 ${flangeDragEnabled ? 'text-sky-300' : 'text-slate-400'}`} />
+            <span>Kéo thả mặt bích</span>
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                flangeDragEnabled ? 'bg-sky-400' : 'bg-slate-600/80'
+              }`}
+            >
+              <span
+                className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${
+                  flangeDragEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                }`}
+              />
+            </span>
           </button>
         )}
 
@@ -172,11 +229,14 @@ export function ViewportOverlays({
           </div>
         )}
 
-        {selection?.kind === 'feature' && onChangeDragSnapStep && (
+        {showSnapBar && onChangeDragSnapStep && (
           <div
             id="pill-drag-snap-bar"
             className="inline-flex items-center gap-0.5 rounded-lg border border-[#2a3b55] bg-[#0e1522]/92 px-1.5 py-1 text-[10.5px] text-slate-300 shadow-lg backdrop-blur-md"
-            title="Giữ chuột trái kéo trực tiếp cổ / lỗ đang chọn trên mặt ống"
+            title={
+              dragSnapBarTitle ??
+              'Giữ chuột trái kéo trực tiếp cổ / lỗ đang chọn trên mặt ống'
+            }
           >
             <Move className="mr-0.5 h-3 w-3 text-sky-400" />
             <span className="mr-1 hidden sm:inline">Bước kéo:</span>
@@ -201,6 +261,22 @@ export function ViewportOverlays({
           </div>
         )}
       </div>
+
+      {/* Top-Right Shared Reset Button (`Về mặc định` — applies across all products) */}
+      {onResetProduct && (
+        <div className="absolute top-3 right-3 z-20">
+          <button
+            id="btn-reset-product"
+            type="button"
+            onClick={onResetProduct}
+            title="Đặt lại toàn bộ thông số của sản phẩm đang mở về cấu hình mặc định ban đầu"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#28364d] bg-[#0e141e]/90 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 shadow-lg backdrop-blur-md transition-colors hover:border-amber-400/55 hover:bg-[#1a2434] hover:text-amber-100"
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-amber-300" />
+            <span>Về mặc định</span>
+          </button>
+        </div>
+      )}
 
       {/* Bottom-Left: Compact Status Pill / Technical Color Legend */}
       <div className={`pointer-events-none absolute bottom-3 left-3 z-10 flex flex-col gap-1.5 ${compact ? 'max-w-[58%]' : ''}`}>
@@ -231,7 +307,7 @@ export function ViewportOverlays({
 
         <div className="inline-flex w-fit flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border border-[#222e40] bg-[#0e141e]/80 px-2.5 py-1 font-mono text-[10.5px] text-slate-300 backdrop-blur-md">
           <span className="font-semibold text-sky-300">
-            {config.W} × {config.H} × L{config.L} mm
+            {statusDimsText ?? `${config.W} × ${config.H} × L${config.L} mm`}
           </span>
           <span className="text-slate-600">|</span>
           <span className="font-sans text-slate-200">
@@ -243,7 +319,8 @@ export function ViewportOverlays({
               <span className="font-sans text-amber-200/90">{endsSummary}</span>
               <span className="text-slate-600">|</span>
               <span className={`font-sans ${config.freeMergeMode ? 'font-semibold text-emerald-300' : 'text-slate-300'}`}>
-                {config.freeMergeMode ? 'Ghép mảnh tự do' : SPLIT_MODE_LABELS[config.splitMode]}
+                {splitModeLabelOverride ??
+                  (config.freeMergeMode ? 'Ghép mảnh tự do' : SPLIT_MODE_LABELS[config.splitMode])}
               </span>
               <span className="text-slate-600">|</span>
               <span

@@ -14,6 +14,7 @@ import {
   evaluateSplitForConfig,
   normalizeThicknessForMaterial,
 } from './core/rules/ductRules';
+import { createDefaultEndConnection } from './core/rules/endConnectionRules';
 import {
   DEFAULT_WORKSHOP_SETTINGS,
   loadWorkshopSettings,
@@ -36,6 +37,7 @@ import type {
   SidebarTab,
   SplitMode,
   ViewportMode,
+  WallId,
   WorkshopSettings,
 } from './core/types/duct';
 import { FlatPattern2DViewer } from './core/ui/FlatPattern2DViewer';
@@ -58,6 +60,20 @@ import {
   type FeatureDragSnapStep,
 } from './addons/face-features';
 import {
+  buildReducerFlatPattern,
+  CON_THU_VUONG_VUONG_PRODUCT,
+  createDefaultReducerConfig,
+  enforceMinReducerLength,
+  REDUCER_SPLIT_LABELS,
+  ReducerAssembly,
+  ReducerBlankAnalysisTab,
+  ReducerLsxTab,
+  ReducerParamsTab,
+  ReducerSelectionUI,
+  resolveReducerPieces,
+  type ReducerConfig,
+} from './products/con-thu-vuong-vuong';
+import {
   BlankAnalysisTab,
   buildStraightDuctFlatPattern,
   DuctAssembly,
@@ -66,9 +82,23 @@ import {
 } from './products/ong-vuong-thang';
 import { DEFAULT_PRODUCT_ID, getProductById } from './products/registry';
 
+function createFreshStraightDuctConfig(): DuctConfig {
+  return {
+    ...DEFAULT_DUCT_CONFIG,
+    c1: createDefaultEndConnection(DEFAULT_DUCT_CONFIG.c1.type),
+    c2: createDefaultEndConnection(DEFAULT_DUCT_CONFIG.c2.type),
+    seamOverrides: {},
+    customEdgeStates: {},
+    faceFeatures: [],
+  };
+}
+
 export function App() {
   const [activeProductId, setActiveProductId] = useState<string>(DEFAULT_PRODUCT_ID);
-  const [config, setConfig] = useState<DuctConfig>(DEFAULT_DUCT_CONFIG);
+  const [config, setConfig] = useState<DuctConfig>(() => createFreshStraightDuctConfig());
+  const [reducerConfig, setReducerConfig] = useState<ReducerConfig>(() =>
+    createDefaultReducerConfig()
+  );
   const [workshopSettings, setWorkshopSettings] = useState<WorkshopSettings>(() =>
     loadWorkshopSettings()
   );
@@ -80,6 +110,7 @@ export function App() {
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [freeMergeNotice, setFreeMergeNotice] = useState<FreeMergeNotice | null>(null);
+  const [flangeDragEnabled, setFlangeDragEnabled] = useState<boolean>(false);
   const [dragSnapStep, setDragSnapStep] = useState<FeatureDragSnapStep>(10);
   const [focusPartRequest, setFocusPartRequest] = useState<{ partCode: string; seq: number } | null>(
     null
@@ -103,28 +134,209 @@ export function App() {
   } | null>(null);
 
   const activeProduct = useMemo(() => getProductById(activeProductId), [activeProductId]);
+  const isReducer = activeProduct.id === CON_THU_VUONG_VUONG_PRODUCT.id;
 
   const handleSelectProduct = useCallback((productId: string) => {
     const nextProduct = getProductById(productId);
     if (nextProduct.status !== 'active') return;
     setActiveProductId(nextProduct.id);
+    setFlangeDragEnabled(false);
     setSelection(null);
     setInspectorOpen(false);
     setContextMenu(null);
     setFreeMergeNotice(null);
+    setCameraCommand((prev) => ({ preset: 'iso', seq: prev.seq + 1 }));
     if (!nextProduct.capabilities.flatPatternSupported) {
       setViewportMode('3d');
     }
   }, []);
+
+  /**
+   * Shared system-wide `Về mặc định` reset handler (wired via core ProductDefinition + ViewportOverlays):
+   * Resets all active product parameters, cleans faceFeatures, turns off flange drag, zeroes explode/unfold,
+   * clears selection, closes floating inspectors/menus, and restores standard ISO camera view.
+   */
+  const handleResetActiveProductToDefault = useCallback(() => {
+    if (activeProduct.id === CON_THU_VUONG_VUONG_PRODUCT.id) {
+      const fresh = activeProduct.createDefaultConfig
+        ? (activeProduct.createDefaultConfig() as ReducerConfig)
+        : createDefaultReducerConfig();
+      setReducerConfig(fresh);
+    } else {
+      setConfig(createFreshStraightDuctConfig());
+    }
+    setFlangeDragEnabled(false);
+    setSelection(null);
+    setInspectorOpen(false);
+    setContextMenu(null);
+    setFreeMergeNotice(null);
+    setCameraCommand((prev) => ({ preset: 'iso', seq: prev.seq + 1 }));
+  }, [activeProduct]);
 
   // Persist Workshop Settings to localStorage automatically
   useEffect(() => {
     saveWorkshopSettings(workshopSettings);
   }, [workshopSettings]);
 
-  const flatPatternDoc = useMemo(
+  const straightFlatPatternDoc = useMemo(
     () => buildStraightDuctFlatPattern(config, workshopSettings),
     [config, workshopSettings]
+  );
+
+  const reducerFlatPatternDoc = useMemo(
+    () => buildReducerFlatPattern(reducerConfig, workshopSettings),
+    [reducerConfig, workshopSettings]
+  );
+
+  const flatPatternDoc = isReducer ? reducerFlatPatternDoc : straightFlatPatternDoc;
+
+  // Reducer-specific state callbacks (100% isolated from straight duct state; auto-enforces dynamic L_min)
+  const handlePatchReducerConfig = useCallback((patch: Partial<ReducerConfig>) => {
+    setReducerConfig((prev) => enforceMinReducerLength({ ...prev, ...patch }));
+  }, []);
+
+  const handleReducerSheetMaterialChange = useCallback((material: SheetMaterialType) => {
+    setReducerConfig((prev) => ({
+      ...prev,
+      sheetMaterial: material,
+      thickness: normalizeThicknessForMaterial(prev.thickness, material),
+    }));
+  }, []);
+
+  const handleUpdateReducerEndConnection = useCallback(
+    (end: 'c1' | 'c2', patch: Partial<EndConnectionConfig>) => {
+      setReducerConfig((prev) =>
+        enforceMinReducerLength({
+          ...prev,
+          [end]: { ...prev[end], ...patch },
+        })
+      );
+    },
+    []
+  );
+
+  const handleApplyReducerEndToBoth = useCallback((sourceEnd: 'c1' | 'c2') => {
+    setReducerConfig((prev) => {
+      const src = prev[sourceEnd];
+      const cloned: EndConnectionConfig = {
+        ...src,
+        beChanEdges: { ...src.beChanEdges },
+        endCapEdgeSeams: { ...src.endCapEdgeSeams },
+      };
+      return enforceMinReducerLength({
+        ...prev,
+        c1: sourceEnd === 'c1' ? prev.c1 : cloned,
+        c2: sourceEnd === 'c2' ? prev.c2 : cloned,
+      });
+    });
+  }, []);
+
+  const handleCopyReducerC1ToC2 = useCallback(() => {
+    handleApplyReducerEndToBoth('c1');
+  }, [handleApplyReducerEndToBoth]);
+
+  const handleUpdateReducerWallTransition = useCallback(
+    (
+      endKey: 'c1' | 'c2',
+      wall: WallId,
+      patch: { enabled?: boolean; lengthMm?: number | null }
+    ) => {
+      setReducerConfig((prev) =>
+        enforceMinReducerLength({
+          ...prev,
+          squareTransitions: {
+            ...prev.squareTransitions,
+            [endKey]: {
+              ...prev.squareTransitions[endKey],
+              [wall]: {
+                ...prev.squareTransitions[endKey][wall],
+                ...patch,
+              },
+            },
+          },
+        })
+      );
+    },
+    []
+  );
+
+  const handleUpdateReducerCornerSeam = useCallback(
+    (
+      cornerId: CornerId,
+      patch: { seamType?: SeamType; weldOverlapWidth?: number; inverted?: boolean }
+    ) => {
+      setReducerConfig((prev) => ({
+        ...prev,
+        seamOverrides: {
+          ...prev.seamOverrides,
+          [cornerId]: {
+            ...prev.seamOverrides[cornerId],
+            ...patch,
+          },
+        },
+      }));
+    },
+    []
+  );
+
+  const handleResetReducerCornerOverrides = useCallback(() => {
+    setReducerConfig((prev) => ({ ...prev, seamOverrides: {} }));
+  }, []);
+
+  const handleSwapReducerSeams = useCallback(() => {
+    setReducerConfig((prev) => ({ ...prev, swapSeamRoles: !prev.swapSeamRoles }));
+  }, []);
+
+  const handleDragReducerEndOffset = useCallback((offsetX: number, offsetY: number) => {
+    setReducerConfig((prev) => enforceMinReducerLength({ ...prev, offsetX, offsetY }));
+  }, []);
+
+  // DuctScene / TopToolbar / ViewportOverlays bridge config when Côn thu vuông - vuông is active
+  const reducerSceneBridgeConfig = useMemo<DuctConfig>(
+    () => ({
+      ...DEFAULT_DUCT_CONFIG,
+      W: Math.max(reducerConfig.A, reducerConfig.C) + Math.abs(reducerConfig.offsetX),
+      H: Math.max(reducerConfig.B, reducerConfig.D) + Math.abs(reducerConfig.offsetY),
+      L: reducerConfig.L,
+      sheetMaterial: reducerConfig.sheetMaterial,
+      thickness: reducerConfig.thickness,
+      splitMode: '4_piece',
+      freeMergeMode: false,
+      c1: reducerConfig.c1,
+      c2: reducerConfig.c2,
+      seamState: reducerConfig.seamState,
+      explode: reducerConfig.explode,
+      unfoldProgress: reducerConfig.unfoldProgress,
+      stiffenerRibs: reducerConfig.stiffenerRibs,
+      showFaceLabels: reducerConfig.showFaceLabels,
+      materialMode: reducerConfig.materialMode,
+    }),
+    [reducerConfig]
+  );
+
+  const reducerMeta = useMemo(() => resolveReducerPieces(reducerConfig), [reducerConfig]);
+
+  const handleToolbarPatch = useCallback(
+    (patch: Partial<DuctConfig>) => {
+      if (isReducer) {
+        const rPatch: Partial<ReducerConfig> = {};
+        if (patch.materialMode !== undefined) rPatch.materialMode = patch.materialMode;
+        if (patch.seamState !== undefined) rPatch.seamState = patch.seamState;
+        if (patch.explode !== undefined) rPatch.explode = patch.explode;
+        if (patch.unfoldProgress !== undefined) rPatch.unfoldProgress = patch.unfoldProgress;
+        if (patch.showFaceLabels !== undefined) rPatch.showFaceLabels = patch.showFaceLabels;
+        if (patch.stiffenerRibs !== undefined) rPatch.stiffenerRibs = patch.stiffenerRibs;
+        if (Object.keys(rPatch).length > 0) {
+          setReducerConfig((prev) => ({ ...prev, ...rPatch }));
+        }
+        return;
+      }
+      if (patch.freeMergeMode === false) {
+        setFreeMergeNotice(null);
+      }
+      setConfig((prev) => ({ ...prev, ...patch }));
+    },
+    [isReducer]
   );
 
   const handleWorkshopSettingsChange = useCallback((nextSettings: WorkshopSettings) => {
@@ -738,47 +950,84 @@ export function App() {
           onSelectTab={setActiveTab}
           onCollapse={() => setSidebarOpen(false)}
           paramsContent={
-            <ParamsTab
-              config={config}
-              workshopSettings={workshopSettings}
-              selection={selection}
-              onSelectTarget={handleSelectTarget}
-              onOpenInspector={handleOpenInspector}
-              onChange={handlePatchConfig}
-              onDimensionChange={handleDimensionChange}
-              onSheetMaterialChange={handleSheetMaterialChange}
-              onCopyC1ToC2={handleCopyC1ToC2}
-              onSelectSplitMode={handleSelectSplitMode}
-              onToggleAutoSplit={handleToggleAutoSplit}
-              onToggleFreeMergeMode={handleToggleFreeMergeMode}
-              onSetEdgeMode={handleSetEdgeMode}
-              onApplyFreeMergePreset={handleApplyFreeMergePreset}
-              onSwapSeams={handleSwapSeams}
-              onAddFaceFeature={handleAddFaceFeature}
-              onDeleteFaceFeature={handleDeleteFaceFeature}
-              onClearAllFaceFeatures={handleClearAllFaceFeatures}
-            />
+            isReducer ? (
+              <ReducerParamsTab
+                config={reducerConfig}
+                workshopSettings={workshopSettings}
+                selection={selection}
+                onSelectTarget={handleSelectTarget}
+                onOpenInspector={handleOpenInspector}
+                onChange={handlePatchReducerConfig}
+                onSheetMaterialChange={handleReducerSheetMaterialChange}
+                onCopyC1ToC2={handleCopyReducerC1ToC2}
+                onSwapSeams={handleSwapReducerSeams}
+                onUpdateWallTransition={handleUpdateReducerWallTransition}
+              />
+            ) : (
+              <ParamsTab
+                config={config}
+                workshopSettings={workshopSettings}
+                selection={selection}
+                onSelectTarget={handleSelectTarget}
+                onOpenInspector={handleOpenInspector}
+                onChange={handlePatchConfig}
+                onDimensionChange={handleDimensionChange}
+                onSheetMaterialChange={handleSheetMaterialChange}
+                onCopyC1ToC2={handleCopyC1ToC2}
+                onSelectSplitMode={handleSelectSplitMode}
+                onToggleAutoSplit={handleToggleAutoSplit}
+                onToggleFreeMergeMode={handleToggleFreeMergeMode}
+                onSetEdgeMode={handleSetEdgeMode}
+                onApplyFreeMergePreset={handleApplyFreeMergePreset}
+                onSwapSeams={handleSwapSeams}
+                onAddFaceFeature={handleAddFaceFeature}
+                onDeleteFaceFeature={handleDeleteFaceFeature}
+                onClearAllFaceFeatures={handleClearAllFaceFeatures}
+              />
+            )
           }
           lsxContent={
-            <LsxTab
-              config={config}
-              workshopSettings={workshopSettings}
-              onApplyConfig={handlePatchConfig}
-            />
+            isReducer ? (
+              <ReducerLsxTab
+                config={reducerConfig}
+                onApplyConfig={handlePatchReducerConfig}
+              />
+            ) : (
+              <LsxTab
+                config={config}
+                workshopSettings={workshopSettings}
+                onApplyConfig={handlePatchConfig}
+              />
+            )
           }
           blankContent={
-            <BlankAnalysisTab
-              config={config}
-              workshopSettings={workshopSettings}
-              flatPatternDoc={flatPatternDoc}
-              selectedPartCode={selectedPartCode}
-              onSelectPart={(partCode) =>
-                handleSelectTarget(partCode ? { kind: 'piece', partCode } : null)
-              }
-              onOpenPartInspector={(partCode) =>
-                handleOpenInspector({ kind: 'piece', partCode })
-              }
-            />
+            isReducer ? (
+              <ReducerBlankAnalysisTab
+                config={reducerConfig}
+                workshopSettings={workshopSettings}
+                flatPatternDoc={flatPatternDoc}
+                selectedPartCode={selectedPartCode}
+                onSelectPart={(partCode) =>
+                  handleSelectTarget(partCode ? { kind: 'piece', partCode } : null)
+                }
+                onOpenPartInspector={(partCode) =>
+                  handleOpenInspector({ kind: 'piece', partCode })
+                }
+              />
+            ) : (
+              <BlankAnalysisTab
+                config={config}
+                workshopSettings={workshopSettings}
+                flatPatternDoc={flatPatternDoc}
+                selectedPartCode={selectedPartCode}
+                onSelectPart={(partCode) =>
+                  handleSelectTarget(partCode ? { kind: 'piece', partCode } : null)
+                }
+                onOpenPartInspector={(partCode) =>
+                  handleOpenInspector({ kind: 'piece', partCode })
+                }
+              />
+            )
           }
         />
       )}
@@ -786,12 +1035,12 @@ export function App() {
       {/* Right Main Workspace: Quick Toolbar + 3D / 2D / Split Viewport */}
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <TopToolbar
-          config={config}
+          config={isReducer ? reducerSceneBridgeConfig : config}
           viewportMode={effectiveViewportMode}
           onChangeViewportMode={setViewportMode}
           capabilities={activeProduct.capabilities}
-          onChange={handlePatchConfig}
-          onSwapSeams={handleSwapSeams}
+          onChange={handleToolbarPatch}
+          onSwapSeams={isReducer ? handleSwapReducerSeams : handleSwapSeams}
           onOpenWorkshopSettings={() => setSettingsModalOpen(true)}
         />
 
@@ -801,7 +1050,7 @@ export function App() {
           }`}
         >
           {/* Smart Auto-Resolve Info Toast for Face–Edge Free-Merge Mode */}
-          {freeMergeNotice && (
+          {!isReducer && freeMergeNotice && (
             <div
               id="free-merge-cycle-toast"
               role="status"
@@ -852,30 +1101,62 @@ export function App() {
             }`}
           >
             <DuctScene
-              config={config}
+              config={isReducer ? reducerSceneBridgeConfig : config}
               cameraCommand={cameraCommand}
               active={show3D}
               onSelectTarget={handleSelectTarget}
               onOpenContextMenu={handleOpenContextMenu}
             >
-              <DuctAssembly
-                config={config}
-                ribPitchMm={workshopSettings.ribPitchMm}
-                selection={selection}
-                dragSnapStep={dragSnapStep}
-                onUpdateFaceFeature={handleUpdateFaceFeature}
-                onSelectTarget={handleSelectTarget}
-                onOpenInspector={handleOpenInspector}
-              />
+              {isReducer ? (
+                <ReducerAssembly
+                  config={reducerConfig}
+                  ribPitchMm={workshopSettings.ribPitchMm}
+                  selection={selection}
+                  flangeDragEnabled={flangeDragEnabled}
+                  dragSnapStep={dragSnapStep}
+                  onDragEndOffset={handleDragReducerEndOffset}
+                  onSelectTarget={handleSelectTarget}
+                  onOpenInspector={handleOpenInspector}
+                />
+              ) : (
+                <DuctAssembly
+                  config={config}
+                  ribPitchMm={workshopSettings.ribPitchMm}
+                  selection={selection}
+                  dragSnapStep={dragSnapStep}
+                  onUpdateFaceFeature={handleUpdateFaceFeature}
+                  onSelectTarget={handleSelectTarget}
+                  onOpenInspector={handleOpenInspector}
+                />
+              )}
             </DuctScene>
             {show3D && (
               <ViewportOverlays
-                config={config}
+                config={isReducer ? reducerSceneBridgeConfig : config}
                 sidebarOpen={sidebarOpen}
                 selection={selection}
                 inspectorOpen={inspectorOpen}
                 dragSnapStep={dragSnapStep}
                 onChangeDragSnapStep={setDragSnapStep}
+                flangeDragSupported={Boolean(activeProduct.capabilities.flangeDragSupported)}
+                flangeDragEnabled={flangeDragEnabled}
+                onToggleFlangeDrag={() => setFlangeDragEnabled((prev) => !prev)}
+                dragSnapBarTitle={
+                  isReducer
+                    ? 'Bước lưới khi kéo thả mặt bích trên 3D (luôn tự hít Cân & Phẳng mặt)'
+                    : undefined
+                }
+                statusDimsText={
+                  isReducer
+                    ? `${reducerConfig.A}×${reducerConfig.B} → ${reducerConfig.C}×${reducerConfig.D} • L${reducerConfig.L} mm`
+                    : undefined
+                }
+                splitModeLabelOverride={
+                  isReducer
+                    ? `${reducerMeta.classification.shortLabel} • ${REDUCER_SPLIT_LABELS[reducerMeta.effectiveSplitMode]}`
+                    : undefined
+                }
+                onResetProduct={handleResetActiveProductToDefault}
                 onClearSelection={() => handleSelectTarget(null)}
                 onOpenInspector={handleOpenInspector}
                 onExpandSidebar={() => setSidebarOpen(true)}
@@ -890,12 +1171,12 @@ export function App() {
             <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
               <FlatPattern2DViewer
                 document={flatPatternDoc}
-                technicalMode={config.materialMode === 'technical'}
+                technicalMode={(isReducer ? reducerConfig.materialMode : config.materialMode) === 'technical'}
                 selection={selection}
                 onSelectTarget={handleSelectTarget}
                 onOpenInspector={handleOpenInspector}
                 onOpenContextMenu={handleOpenContextMenu}
-                onDragFeature2D={handleDragFeature2D}
+                onDragFeature2D={isReducer ? undefined : handleDragFeature2D}
                 focusPartRequest={focusPartRequest}
                 dxfSupported={activeProduct.capabilities.dxfSupported}
                 compact={isSplit}
@@ -943,7 +1224,7 @@ export function App() {
                           </button>
                         </div>
                       )}
-                      {selection?.kind === 'feature' && (
+                      {!isReducer && selection?.kind === 'feature' && (
                         <div
                           id="pill-drag-snap-bar"
                           className="inline-flex items-center gap-0.5 rounded-lg border border-[#2a3b55] bg-[#0e1522]/92 px-1.5 py-1 text-[10.5px] text-slate-300 shadow-lg backdrop-blur-md"
@@ -981,48 +1262,67 @@ export function App() {
       </main>
 
       {/* Right-Click CAD Context Menu & Compact Floating Inspector Card (Double-Click to Open) */}
-      <SelectionContextUI
-        config={config}
-        workshopSettings={workshopSettings}
-        flatPatternDoc={flatPatternDoc}
-        selection={selection}
-        inspectorOpen={inspectorOpen}
-        contextMenu={contextMenu}
-        onCloseContextMenu={() => setContextMenu(null)}
-        onSelectTarget={handleSelectTarget}
-        onOpenInspector={handleOpenInspector}
-        onCloseInspector={handleCloseInspector}
-        onFocusPiece={handleFocusPiece}
-        onUpdateEndConnection={handleUpdateEndConnection}
-        onApplyEndToBoth={handleApplyEndToBoth}
-        onUpdateCornerSeam={handleUpdateCornerSeam}
-        onResetCornerOverrides={handleResetCornerOverrides}
-        onSetEdgeMode={handleSetEdgeMode}
-        onSwapEdgeMerge={handleSwapEdgeMerge}
-        onPatchConfig={handlePatchConfig}
-        onAddFaceFeature={handleAddFaceFeature}
-        onDeleteFaceFeature={handleDeleteFaceFeature}
-        renderFeatureInspector={(featureId) => {
-          const feat = config.faceFeatures?.find((f) => f.id === featureId);
-          if (!feat) {
-            return <p className="text-slate-400">Phụ kiện / lỗ trổ này không còn tồn tại.</p>;
-          }
-          return (
-            <FaceFeatureInspector
-              feature={feat}
-              config={config}
-              dragSnapStep={dragSnapStep}
-              onChangeDragSnapStep={setDragSnapStep}
-              onUpdateFeature={handleUpdateFaceFeature}
-              onAddFeatureBatch={handleAddFaceFeatureBatch}
-              onReplaceCategoryFeatures={handleReplaceCategoryFeatures}
-              onUpdateCategoryFeatures={handleUpdateCategoryFeatures}
-              onAddSingleFeature={handleAddFaceFeature}
-              onDeleteFeature={handleDeleteFaceFeature}
-            />
-          );
-        }}
-      />
+      {isReducer ? (
+        <ReducerSelectionUI
+          config={reducerConfig}
+          flatPatternDoc={flatPatternDoc}
+          selection={selection}
+          inspectorOpen={inspectorOpen}
+          contextMenu={contextMenu}
+          onCloseContextMenu={() => setContextMenu(null)}
+          onSelectTarget={handleSelectTarget}
+          onOpenInspector={handleOpenInspector}
+          onCloseInspector={handleCloseInspector}
+          onFocusPiece={handleFocusPiece}
+          onUpdateEndConnection={handleUpdateReducerEndConnection}
+          onApplyEndToBoth={handleApplyReducerEndToBoth}
+          onUpdateCornerSeam={handleUpdateReducerCornerSeam}
+          onResetCornerOverrides={handleResetReducerCornerOverrides}
+        />
+      ) : (
+        <SelectionContextUI
+          config={config}
+          workshopSettings={workshopSettings}
+          flatPatternDoc={flatPatternDoc}
+          selection={selection}
+          inspectorOpen={inspectorOpen}
+          contextMenu={contextMenu}
+          onCloseContextMenu={() => setContextMenu(null)}
+          onSelectTarget={handleSelectTarget}
+          onOpenInspector={handleOpenInspector}
+          onCloseInspector={handleCloseInspector}
+          onFocusPiece={handleFocusPiece}
+          onUpdateEndConnection={handleUpdateEndConnection}
+          onApplyEndToBoth={handleApplyEndToBoth}
+          onUpdateCornerSeam={handleUpdateCornerSeam}
+          onResetCornerOverrides={handleResetCornerOverrides}
+          onSetEdgeMode={handleSetEdgeMode}
+          onSwapEdgeMerge={handleSwapEdgeMerge}
+          onPatchConfig={handlePatchConfig}
+          onAddFaceFeature={handleAddFaceFeature}
+          onDeleteFaceFeature={handleDeleteFaceFeature}
+          renderFeatureInspector={(featureId) => {
+            const feat = config.faceFeatures?.find((f) => f.id === featureId);
+            if (!feat) {
+              return <p className="text-slate-400">Phụ kiện / lỗ trổ này không còn tồn tại.</p>;
+            }
+            return (
+              <FaceFeatureInspector
+                feature={feat}
+                config={config}
+                dragSnapStep={dragSnapStep}
+                onChangeDragSnapStep={setDragSnapStep}
+                onUpdateFeature={handleUpdateFaceFeature}
+                onAddFeatureBatch={handleAddFaceFeatureBatch}
+                onReplaceCategoryFeatures={handleReplaceCategoryFeatures}
+                onUpdateCategoryFeatures={handleUpdateCategoryFeatures}
+                onAddSingleFeature={handleAddFaceFeature}
+                onDeleteFeature={handleDeleteFaceFeature}
+              />
+            );
+          }}
+        />
+      )}
 
       {/* Workshop / Machine Settings Popup Modal */}
       <WorkshopSettingsModal

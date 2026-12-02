@@ -24,7 +24,7 @@ export function ProductSelector({
   const [open, setOpen] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<ProductGroupId, boolean>>({
     ong_thang: true,
-    con_thu: false,
+    con_thu: true,
     cut_vuong: false,
     z_vuong: false,
     te_chac: false,

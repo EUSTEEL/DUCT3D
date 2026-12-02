@@ -11,7 +11,7 @@ import {
   getBichVDimensions,
   getEndCapEdgeSeam,
 } from '../rules/endConnectionRules';
-import { computeRibLayout, getEndCapPartCode, getWallLength } from '../rules/ductRules';
+import { computeRibLayout, DEFAULT_DUCT_CONFIG, getEndCapPartCode, getWallLength } from '../rules/ductRules';
 import { resolveFoldGraph, type ResolvedFoldGraph } from '../foldGraph/foldGraph';
 
 export { MM_TO_M };
@@ -1836,3 +1836,117 @@ export function buildAllEndAccessories(
 
   return accessories;
 }
+
+/**
+ * Reusable single-end detached accessory builder for fittings whose two ends
+ * have different dimensions and/or XY offsets (e.g., Côn thu vuông - vuông, Cút, Z).
+ * Reuses the exact core builders for TDC corner brackets, Bích V ngoài/trong, Bích U,
+ * LCCT screen frames, and detached End Cap panels without touching straight-duct logic.
+ */
+export function buildSingleEndAccessories(params: {
+  endKey: 'c1' | 'c2';
+  endSign: 1 | -1;
+  conn: EndConnectionConfig;
+  widthMm: number;
+  heightMm: number;
+  zPlaneMm: number;
+  centerXMm?: number;
+  centerYMm?: number;
+  thicknessMm: number;
+  stiffenerRibs: boolean;
+  ribPitchMm?: number;
+  seamLockProgress: number;
+  explodeRatio: number;
+  endCapPartCode?: string;
+}): BuiltAccessoryMesh[] {
+  const {
+    endKey,
+    endSign,
+    conn,
+    widthMm: W,
+    heightMm: H,
+    zPlaneMm,
+    centerXMm = 0,
+    centerYMm = 0,
+    thicknessMm: t,
+    stiffenerRibs,
+    ribPitchMm = 210,
+    seamLockProgress,
+    explodeRatio,
+    endCapPartCode,
+  } = params;
+
+  const L = Math.abs(zPlaneMm) * 2;
+  const items: BuiltAccessoryMesh[] = [];
+
+  switch (conn.type) {
+    case 'tdc_tdf':
+      items.push(...buildTdcCornerBrackets(endKey, endSign, W, H, L, t, explodeRatio));
+      break;
+    case 'bich_v_out':
+    case 'bich_v_in':
+      items.push(buildBichVFrame(endKey, endSign, conn, W, H, L, t, explodeRatio));
+      break;
+    case 'bich_u':
+      items.push(buildBichUFrame(endKey, endSign, conn, W, H, L, t, explodeRatio));
+      break;
+    case 'lcct':
+      if (conn.showLcctMesh) {
+        items.push(...buildLcctScreen(endKey, endSign, W, H, L, t, explodeRatio));
+      }
+      break;
+    case 'end_cap': {
+      const tempCfg: DuctConfig = {
+        ...DEFAULT_DUCT_CONFIG,
+        W,
+        H,
+        L,
+        thickness: t as DuctConfig['thickness'],
+        stiffenerRibs,
+        c1: endKey === 'c1' ? conn : DEFAULT_DUCT_CONFIG.c1,
+        c2: endKey === 'c2' ? conn : DEFAULT_DUCT_CONFIG.c2,
+      };
+      items.push(
+        buildEndCapPanel(
+          endKey,
+          endSign,
+          conn,
+          tempCfg,
+          seamLockProgress,
+          explodeRatio,
+          ribPitchMm,
+          endCapPartCode
+        )
+      );
+      break;
+    }
+    case 'nep_c':
+    case 'plain':
+    case 'be_chan':
+      break;
+  }
+
+  // Translate built geometries & inner face labels to end's XY center (e.g. offsetX / offsetY of Kết nối 2)
+  if (Math.abs(centerXMm) > 1e-4 || Math.abs(centerYMm) > 1e-4) {
+    const dxM = centerXMm * MM_TO_M;
+    const dyM = centerYMm * MM_TO_M;
+    for (const acc of items) {
+      acc.geometry.translate(dxM, dyM, 0);
+      acc.geometry.computeBoundingBox();
+      acc.geometry.computeBoundingSphere();
+      if (acc.edgesGeometry) {
+        acc.edgesGeometry.translate(dxM, dyM, 0);
+        acc.edgesGeometry.computeBoundingBox();
+        acc.edgesGeometry.computeBoundingSphere();
+      }
+      if (acc.faceLabels) {
+        for (const lbl of acc.faceLabels) {
+          lbl.position = [lbl.position[0] + dxM, lbl.position[1] + dyM, lbl.position[2]];
+        }
+      }
+    }
+  }
+
+  return items;
+}
+

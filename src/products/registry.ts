@@ -1,4 +1,5 @@
 import type { ProductDefinition, ProductGroupMeta } from '../core/types/product';
+import { CON_THU_VUONG_VUONG_PRODUCT } from './con-thu-vuong-vuong';
 import { ONG_VUONG_THANG_PRODUCT } from './ong-vuong-thang';
 
 export const DEFAULT_PRODUCT_ID = ONG_VUONG_THANG_PRODUCT.id;
@@ -23,21 +24,7 @@ export const PRODUCT_REGISTRY: readonly ProductDefinition[] = [
   ONG_VUONG_THANG_PRODUCT,
 
   // 2. Côn thu
-  {
-    id: 'con-thu-vuong-vuong',
-    name: 'Côn thu vuông - vuông',
-    shortName: 'Côn vuông - vuông',
-    group: 'con_thu',
-    groupLabel: 'Côn thu',
-    description: 'Côn thu đồng tâm hoặc lệch tâm nối hai tiết diện chữ nhật.',
-    status: 'coming_soon',
-    capabilities: {
-      unfoldSupported: true,
-      flatPatternSupported: true,
-      dxfSupported: true,
-      freeMergeSupported: false,
-    },
-  },
+  CON_THU_VUONG_VUONG_PRODUCT,
   {
     id: 'con-thu-vuong-tron',
     name: 'Côn thu vuông - tròn',

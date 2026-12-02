@@ -23,6 +23,8 @@ export interface ProductCapabilities {
   dxfSupported: boolean;
   /** True when the product supports interactive Face–Edge free-merge topology (`Ghép tự do`) */
   freeMergeSupported?: boolean;
+  /** True when the product supports interactive 3D flange dragging (`Kéo thả mặt bích`) */
+  flangeDragSupported?: boolean;
 }
 
 export interface ProductDefinition {
@@ -34,6 +36,8 @@ export interface ProductDefinition {
   description: string;
   status: ProductStatus;
   capabilities: ProductCapabilities;
+  /** Optional factory producing a fresh deep-cloned default configuration for `Về mặc định` */
+  createDefaultConfig?: () => unknown;
 }
 
 export interface ProductGroupMeta {
