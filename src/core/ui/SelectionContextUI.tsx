@@ -73,7 +73,10 @@ type AddFaceFeatureKind =
   | 'inspection_hatch'
   | 'access_door'
   | 'threaded_nipple'
-  | 'hanging_lug';
+  | 'hanging_lug'
+  | 'tie_rod'
+  | 'inner_v_stiffener'
+  | 'outer_v_frame';
 
 function formatFeatureSummary(
   feat: NonNullable<DuctConfig['faceFeatures']>[number] | undefined
@@ -113,6 +116,37 @@ function formatFeatureSummary(
       badge: `Mặt ${faceShort}`,
       title: `Tai treo ${style} ${w}×${b}`,
       subtitle: `D${feat.lugHoleDiameterMm ?? 12} • Không khoét`,
+    };
+  }
+  if (cat === 'tie_rod') {
+    const sz = feat.tieRodSize ?? 'M10';
+    const holeD = sz === 'M12' ? 14 : 12;
+    const axLbl = feat.tieRodAxis === 'horizontal' ? 'Trái ↔ Phải' : 'Trên ↔ Dưới';
+    return {
+      badge: axLbl,
+      title: `Tyren tăng cứng ${sz}`,
+      subtitle: `2 lỗ Ø${holeD} • Nhô 5 mm`,
+    };
+  }
+  if (cat === 'inner_v_stiffener') {
+    const sp = (feat.stiffenerVSpec ?? 'V30x30').replace('x', '×');
+    const tv = feat.stiffenerVThicknessMm ?? 2;
+    return {
+      badge: `Mặt ${faceShort}`,
+      title: `Thanh V trong ${sp}`,
+      subtitle: `Dày ${tv} mm • Không khoét`,
+    };
+  }
+  if (cat === 'outer_v_frame') {
+    const sp = (feat.stiffenerVSpec ?? 'V30x30').replace('x', '×');
+    const tv = feat.stiffenerVThicknessMm ?? 2;
+    const sub = feat.outerVFrameTieRodEnabled
+      ? `Dày ${tv} mm • ${feat.outerVFrameTieRodCount ?? 2}× ${feat.tieRodSize ?? 'M10'}`
+      : `Dày ${tv} mm • Bọc 4 mặt ngoài`;
+    return {
+      badge: '4 mặt ngoài',
+      title: `Khung V ngoài ${sp}`,
+      subtitle: sub,
     };
   }
   const shapeText =
@@ -376,6 +410,46 @@ export function SelectionContextUI({
                         className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-center text-[10.5px] font-medium text-emerald-200 transition-colors hover:border-emerald-400/60 hover:bg-emerald-500/20 hover:text-white"
                       >
                         Tai treo
+                      </button>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-[#1f2e44] bg-[#0c1320] p-1">
+                    <div className="mb-1 px-1 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+                      Gia cường
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      <button
+                        id="ctx-add-face-feature-tie-rod"
+                        type="button"
+                        onClick={() => {
+                          onAddFaceFeature?.(targetFace, 'tie_rod');
+                          onCloseContextMenu();
+                        }}
+                        className="rounded border border-amber-500/30 bg-amber-500/10 px-1 py-1 text-center text-[10px] font-medium text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white"
+                      >
+                        Tyren
+                      </button>
+                      <button
+                        id="ctx-add-face-feature-inner-v"
+                        type="button"
+                        onClick={() => {
+                          onAddFaceFeature?.(targetFace, 'inner_v_stiffener');
+                          onCloseContextMenu();
+                        }}
+                        className="rounded border border-amber-500/30 bg-amber-500/10 px-1 py-1 text-center text-[10px] font-medium text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white"
+                      >
+                        Thanh V trong
+                      </button>
+                      <button
+                        id="ctx-add-face-feature-outer-v"
+                        type="button"
+                        onClick={() => {
+                          onAddFaceFeature?.(targetFace, 'outer_v_frame');
+                          onCloseContextMenu();
+                        }}
+                        className="rounded border border-amber-500/30 bg-amber-500/10 px-1 py-1 text-center text-[10px] font-medium text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white"
+                      >
+                        Khung V ngoài
                       </button>
                     </div>
                   </div>
@@ -1272,6 +1346,37 @@ export function SelectionContextUI({
                                 className="rounded border border-emerald-500/35 bg-emerald-500/12 px-2 py-1 text-center text-[10.5px] font-semibold text-emerald-200 transition-colors hover:border-emerald-400/65 hover:bg-emerald-500/22 hover:text-white"
                               >
                                 Tai treo
+                              </button>
+                            </div>
+                          </div>
+                          <div className="border-t border-sky-500/20 pt-1.5">
+                            <div className="mb-1 text-[10px] font-semibold text-slate-300">
+                              Gia cường:
+                            </div>
+                            <div className="grid grid-cols-3 gap-1">
+                              <button
+                                id="btn-inspector-add-tie-rod"
+                                type="button"
+                                onClick={() => onAddFaceFeature?.(targetFace, 'tie_rod')}
+                                className="rounded border border-amber-500/35 bg-amber-500/12 px-1.5 py-1 text-center text-[10px] font-semibold text-amber-200 transition-colors hover:border-amber-400/65 hover:bg-amber-500/22 hover:text-white"
+                              >
+                                Tyren
+                              </button>
+                              <button
+                                id="btn-inspector-add-inner-v"
+                                type="button"
+                                onClick={() => onAddFaceFeature?.(targetFace, 'inner_v_stiffener')}
+                                className="rounded border border-amber-500/35 bg-amber-500/12 px-1.5 py-1 text-center text-[10px] font-semibold text-amber-200 transition-colors hover:border-amber-400/65 hover:bg-amber-500/22 hover:text-white"
+                              >
+                                Thanh V trong
+                              </button>
+                              <button
+                                id="btn-inspector-add-outer-v"
+                                type="button"
+                                onClick={() => onAddFaceFeature?.(targetFace, 'outer_v_frame')}
+                                className="rounded border border-amber-500/35 bg-amber-500/12 px-1.5 py-1 text-center text-[10px] font-semibold text-amber-200 transition-colors hover:border-amber-400/65 hover:bg-amber-500/22 hover:text-white"
+                              >
+                                Khung V ngoài
                               </button>
                             </div>
                           </div>

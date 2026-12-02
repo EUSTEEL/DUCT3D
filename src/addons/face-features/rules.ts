@@ -1,6 +1,6 @@
 import { FACE_LABELS, FACE_SHORT_LABELS, isBodyWall } from '../../core/foldGraph/foldGraph';
 import { createDefaultEndConnection, getBichVDimensions } from '../../core/rules/endConnectionRules';
-import type { DuctConfig, EndConnectionConfig, FaceId } from '../../core/types/duct';
+import type { DuctConfig, EndConnectionConfig, FaceId, WallId } from '../../core/types/duct';
 import type {
   AccessDoorHingeEdge,
   CollarSideId,
@@ -21,6 +21,11 @@ import type {
   RectCollarBaseMode,
   ResolvedCollarSide,
   ResolvedFaceFeature,
+  StiffenerVSpec,
+  StiffenerVThickness,
+  TieRodAxis,
+  TieRodPatternCount,
+  TieRodSize,
 } from './types';
 
 /** Uniform circumferential installation gap: 1.5 mm per side = 3 mm on diameter */
@@ -55,12 +60,168 @@ export const DEFAULT_LUG_BASE_LEG_MM = 50;
 export const DEFAULT_LUG_PROJECT_LEG_MM = 50;
 export const DEFAULT_LUG_THICKNESS_MM = 2;
 
+// --- Đợt 8C workshop standard constants (separated cleanly for future company table updates) ---
+export const TIE_ROD_LAYOUT_SPEC = {
+  /** Reference straight duct length from workshop standard drawing (mm) */
+  referenceLengthMm: 1110,
+  /** Outer-row inset from duct ends at referenceLengthMm (mm) */
+  referenceEndInsetMm: 280,
+  /** Proportional inset ratio applied to any duct length L: d = round(L * 280 / 1110) */
+  endInsetRatio: 280 / 1110,
+  /** Threaded rod protrusion past exterior hex nut outer face (mm) */
+  outerTipProtrusionMm: 5,
+  /** Minimum clearance from duct ends / adjacent walls when clamping rod centers (mm) */
+  minEdgeClearanceMm: 25,
+  /** Laser DXF cutout hole diameter by rod size (mm) */
+  holeDiameterBySize: {
+    M10: 12,
+    M12: 14,
+  } as const,
+  /** Nominal rod shaft outer diameter by rod size (mm) */
+  rodDiameterBySize: {
+    M10: 10,
+    M12: 12,
+  } as const,
+} as const;
+
+export const DEFAULT_STIFFENER_V_SPEC: StiffenerVSpec = 'V30x30';
+export const DEFAULT_STIFFENER_V_THICKNESS_MM: StiffenerVThickness = 2;
+
+export function getStiffenerVLegMm(spec: StiffenerVSpec = DEFAULT_STIFFENER_V_SPEC): number {
+  switch (spec) {
+    case 'V40x40':
+      return 40;
+    case 'V50x50':
+      return 50;
+    default:
+      return 30;
+  }
+}
+
+export function getTieRodHoleDiameterMm(size: TieRodSize = 'M10'): number {
+  return TIE_ROD_LAYOUT_SPEC.holeDiameterBySize[size];
+}
+
+export function getTieRodDiameterMm(size: TieRodSize = 'M10'): number {
+  return TIE_ROD_LAYOUT_SPEC.rodDiameterBySize[size];
+}
+
+/** Default tie-rod axis runs parallel to the SHORTER side between W and H (W >= H -> Trên ↔ Dưới; H > W -> Trái ↔ Phải) */
+export function getDefaultTieRodAxis(W: number, H: number): TieRodAxis {
+  return W >= H ? 'vertical' : 'horizontal';
+}
+
+export function getTieRodPrimaryFace(axis: TieRodAxis): WallId {
+  return axis === 'vertical' ? 'top' : 'right';
+}
+
+export function getTieRodOppositeFace(axis: TieRodAxis): WallId {
+  return axis === 'vertical' ? 'bottom' : 'left';
+}
+
+export function getTieRodAxisFromFace(face: FaceId, W: number, H: number): TieRodAxis {
+  if (face === 'top' || face === 'bottom') return 'vertical';
+  if (face === 'left' || face === 'right') return 'horizontal';
+  return getDefaultTieRodAxis(W, H);
+}
+
+/**
+ * Axial offset (mm along world +Z relative to Khung V ngoài center) where through-frame tie rods
+ * penetrate the middle of the V-angle axial wrap leg, guaranteed clear of the standing flange leg.
+ */
+export function getOuterVFrameAxialRodOffsetMm(tv: number): number {
+  return -tv * 0.5;
+}
+
+/** Computes the 7 proportional workshop tie-rod center coordinates `(sFromRefA, lFromC1)` for a face span `S` and duct length `L` */
+export function computeTieRodPatternPoints(
+  pattern: TieRodPatternCount,
+  S: number,
+  L: number
+): { sMm: number; lMm: number; isCenterS: boolean; isCenterL: boolean }[] {
+  const rawD = Math.round(L * TIE_ROD_LAYOUT_SPEC.endInsetRatio);
+  const minSafe = Math.min(L * 0.35, Math.max(TIE_ROD_LAYOUT_SPEC.minEdgeClearanceMm, 35));
+  const d = Math.max(minSafe, Math.min(L * 0.45, rawD));
+  const halfS = S * 0.5;
+  const halfL = L * 0.5;
+
+  const makeRow = (cols: number[], lMm: number, isCenterL: boolean) =>
+    cols.map((frac) => ({
+      sMm: round1(S * frac),
+      lMm: round1(lMm),
+      isCenterS: Math.abs(frac - 0.5) < 1e-6,
+      isCenterL,
+    }));
+
+  switch (pattern) {
+    case 1:
+      return [{ sMm: round1(halfS), lMm: round1(halfL), isCenterS: true, isCenterL: true }];
+    case 2:
+      return [
+        { sMm: round1(halfS), lMm: round1(d), isCenterS: true, isCenterL: false },
+        { sMm: round1(halfS), lMm: round1(L - d), isCenterS: true, isCenterL: false },
+      ];
+    case 4:
+      return [
+        ...makeRow([1 / 3, 2 / 3], d, false),
+        ...makeRow([1 / 3, 2 / 3], L - d, false),
+      ];
+    case 5:
+      return [
+        ...makeRow([1 / 3, 2 / 3], d, false),
+        { sMm: round1(halfS), lMm: round1(halfL), isCenterS: true, isCenterL: true },
+        ...makeRow([1 / 3, 2 / 3], L - d, false),
+      ];
+    case 6:
+      return [
+        ...makeRow([1 / 4, 2 / 4, 3 / 4], d, false),
+        ...makeRow([1 / 4, 2 / 4, 3 / 4], L - d, false),
+      ];
+    case 7:
+      return [
+        ...makeRow([1 / 4, 2 / 4, 3 / 4], d, false),
+        { sMm: round1(halfS), lMm: round1(halfL), isCenterS: true, isCenterL: true },
+        ...makeRow([1 / 4, 2 / 4, 3 / 4], L - d, false),
+      ];
+    case 9:
+      return [
+        ...makeRow([1 / 4, 2 / 4, 3 / 4], d, false),
+        ...makeRow([1 / 4, 2 / 4, 3 / 4], halfL, true),
+        ...makeRow([1 / 4, 2 / 4, 3 / 4], L - d, false),
+      ];
+  }
+}
+
+/** Resolves clamped transverse center positions (mm from Trái/Trên) for tie rods passing through an Outer V Frame */
+export function resolveOuterVFrameTieRodPositionsMm(
+  item: FaceFeatureItem,
+  config: DuctConfig
+): number[] {
+  const axis = item.tieRodAxis ?? getDefaultTieRodAxis(config.W, config.H);
+  const spanS = axis === 'vertical' ? config.W : config.H;
+  const count = Math.max(1, Math.min(4, Math.round(item.outerVFrameTieRodCount ?? 2)));
+  const minClear = Math.min(spanS * 0.4, 28);
+  const custom = item.outerVFrameTieRodPositionsMm;
+
+  const out: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const defaultPos = round1((spanS * (i + 1)) / (count + 1));
+    const raw =
+      custom && custom.length === count && Number.isFinite(custom[i]) ? custom[i] : defaultPos;
+    out.push(round1(Math.max(minClear, Math.min(spanS - minClear, raw))));
+  }
+  return out;
+}
+
 export function getFeatureCategory(item: FaceFeatureItem): FaceFeatureCategory {
   return item.featureCategory ?? 'hole_collar';
 }
 
 export function doesFeatureCutHole(item: FaceFeatureItem): boolean {
-  return getFeatureCategory(item) !== 'hanging_lug';
+  const cat = getFeatureCategory(item);
+  if (cat === 'hanging_lug' || cat === 'inner_v_stiffener') return false;
+  if (cat === 'outer_v_frame') return Boolean(item.outerVFrameTieRodEnabled);
+  return true;
 }
 
 /**
@@ -133,6 +294,31 @@ export function formatFeaturePillLabel(item: FaceFeatureItem): { prefix: string;
     return {
       prefix: 'Đang chọn:',
       code: `Tai treo ${st} ${Math.round(item.lugWidthMm ?? DEFAULT_LUG_WIDTH_MM)}×${Math.round(item.lugProjectLegMm ?? DEFAULT_LUG_PROJECT_LEG_MM)} (${faceName})`,
+    };
+  }
+  if (cat === 'tie_rod') {
+    const sz = item.tieRodSize ?? 'M10';
+    const axisLbl = item.tieRodAxis === 'horizontal' ? 'Trái↔Phải' : 'Trên↔Dưới';
+    return {
+      prefix: 'Đang chọn:',
+      code: `Tyren ${sz} (${axisLbl})`,
+    };
+  }
+  if (cat === 'inner_v_stiffener') {
+    const spec = (item.stiffenerVSpec ?? DEFAULT_STIFFENER_V_SPEC).replace('x', '×');
+    return {
+      prefix: 'Đang chọn:',
+      code: `Thanh V trong ${spec} (${faceName})`,
+    };
+  }
+  if (cat === 'outer_v_frame') {
+    const spec = (item.stiffenerVSpec ?? DEFAULT_STIFFENER_V_SPEC).replace('x', '×');
+    const rodNote = item.outerVFrameTieRodEnabled
+      ? ` + ${item.outerVFrameTieRodCount ?? 2}× ${item.tieRodSize ?? 'M10'}`
+      : '';
+    return {
+      prefix: 'Đang chọn:',
+      code: `Khung V ngoài ${spec}${rodNote}`,
     };
   }
   const shape =
@@ -495,9 +681,20 @@ export function createDefaultFaceFeature(
   kind: CreationFeatureKind = 'round',
   configForSpacing?: DuctConfig
 ): FaceFeatureItem {
-  const frame = getFaceAxisFrame(face, W, H, L);
   const category: FaceFeatureCategory =
     kind === 'rect' || kind === 'round' ? 'hole_collar' : kind;
+
+  const defaultTieAxis = getDefaultTieRodAxis(W, H);
+  const effectiveFace: FaceId =
+    category === 'tie_rod'
+      ? getTieRodPrimaryFace(defaultTieAxis)
+      : category === 'outer_v_frame'
+        ? 'top'
+        : category === 'inner_v_stiffener' && !isBodyWall(face)
+          ? 'top'
+          : face;
+
+  const frame = getFaceAxisFrame(effectiveFace, W, H, L);
 
   let holeType: FaceFeatureItem['holeType'] = kind === 'rect' ? 'rect' : 'round';
   let defaultDiam = 200;
@@ -520,6 +717,13 @@ export function createDefaultFaceFeature(
     holeType = 'rect';
     defaultRectW = DEFAULT_LUG_WIDTH_MM;
     defaultRectL = DEFAULT_LUG_BASE_LEG_MM;
+  } else if (category === 'tie_rod') {
+    holeType = 'round';
+    defaultDiam = getTieRodHoleDiameterMm('M10');
+  } else if (category === 'inner_v_stiffener' || category === 'outer_v_frame') {
+    holeType = 'rect';
+    defaultRectW = frame.axis2.spanMm;
+    defaultRectL = getStiffenerVLegMm(DEFAULT_STIFFENER_V_SPEC);
   }
 
   let newSpan1: number;
@@ -527,6 +731,9 @@ export function createDefaultFaceFeature(
   if (category === 'hanging_lug') {
     newSpan1 = DEFAULT_LUG_WIDTH_MM;
     newSpan2 = DEFAULT_LUG_BASE_LEG_MM;
+  } else if (category === 'inner_v_stiffener' || category === 'outer_v_frame') {
+    newSpan1 = getStiffenerVLegMm(DEFAULT_STIFFENER_V_SPEC);
+    newSpan2 = frame.axis2.spanMm;
   } else if (holeType === 'rect') {
     newSpan1 = frame.isEndCap ? defaultRectW : defaultRectL;
     newSpan2 = frame.isEndCap ? defaultRectL : defaultRectW;
@@ -549,14 +756,21 @@ export function createDefaultFaceFeature(
     axis1Centered = false;
     axis1OffsetMm = safeEdge1;
     axis2Centered = false;
-    axis2OffsetMm = face === 'left' || face === 'right' ? 2 : Math.min(20, Math.max(0, round1((frame.axis2.spanMm - newSpan2) * 0.2)));
+    axis2OffsetMm =
+      effectiveFace === 'left' || effectiveFace === 'right'
+        ? 2
+        : Math.min(20, Math.max(0, round1((frame.axis2.spanMm - newSpan2) * 0.2)));
   }
 
   // Smart non-overlapping placement when this face already has existing features
   if (configForSpacing) {
-    const siblings = (configForSpacing.faceFeatures ?? []).filter(
-      (f) => f.enabled && f.face === face
-    );
+    const siblings = (configForSpacing.faceFeatures ?? []).filter((f) => {
+      if (!f.enabled) return false;
+      if (category === 'inner_v_stiffener' || category === 'outer_v_frame') {
+        return getFeatureCategory(f) === category && f.face === effectiveFace;
+      }
+      return f.face === effectiveFace;
+    });
     if (siblings.length > 0) {
       const resolvedSiblings = siblings.map((s) => resolveFaceFeature(s, configForSpacing, []));
       const laneM2Start = axis2Centered ? (frame.axis2.spanMm - newSpan2) * 0.5 : axis2OffsetMm;
@@ -585,7 +799,7 @@ export function createDefaultFaceFeature(
         axis1OffsetMm = slot1;
         axis1Centered =
           category !== 'hanging_lug' && Math.abs(slot1 - (frame.axis1.spanMm - newSpan1) * 0.5) < 0.5;
-      } else {
+      } else if (category !== 'inner_v_stiffener' && category !== 'outer_v_frame') {
         // Pass 2: Axis 1 is full in chosen lane — scan free slot along Axis 2
         const laneM1Start = axis1Centered ? (frame.axis1.spanMm - newSpan1) * 0.5 : axis1OffsetMm;
         const laneM1End = laneM1Start + newSpan1;
@@ -619,7 +833,7 @@ export function createDefaultFaceFeature(
     id: generateFaceFeatureId(),
     enabled: true,
     featureCategory: category,
-    face,
+    face: effectiveFace,
     holeType,
     rectWidthMm: defaultRectW,
     rectLengthMm: defaultRectL,
@@ -657,7 +871,71 @@ export function createDefaultFaceFeature(
     lugHoleDiameterMm: 12,
     lugHoleShape: 'oval',
     lugRotationDeg: 0,
+    // Đợt 8C defaults
+    tieRodSize: 'M10',
+    tieRodAxis: defaultTieAxis,
+    stiffenerVSpec: DEFAULT_STIFFENER_V_SPEC,
+    stiffenerVThicknessMm: DEFAULT_STIFFENER_V_THICKNESS_MM,
+    outerVFrameTieRodEnabled: false,
+    outerVFrameTieRodCount: 2,
   };
+}
+
+/**
+ * Generates a full batch of independently editable & draggable `tie_rod` items following one of the
+ * 7 proportional workshop patterns (1, 2, 4, 5, 6, 7, 9 thanh; reference L = 1110 mm, d = 280 mm).
+ * Each rod is edge-anchored to its nearest duct end / wall edge (or centered when on a center line).
+ */
+export function buildTieRodPatternBatch(
+  pattern: TieRodPatternCount,
+  config: DuctConfig,
+  opts?: { size?: TieRodSize; axis?: TieRodAxis }
+): FaceFeatureItem[] {
+  const size: TieRodSize = opts?.size ?? 'M10';
+  const axis: TieRodAxis = opts?.axis ?? getDefaultTieRodAxis(config.W, config.H);
+  const primaryFace = getTieRodPrimaryFace(axis);
+  const spanS = axis === 'vertical' ? config.W : config.H;
+  const holeD = getTieRodHoleDiameterMm(size);
+  const frame = getFaceMetrics(primaryFace, config);
+  const pts = computeTieRodPatternPoints(pattern, spanS, config.L);
+
+  return pts.map((pt) => {
+    const base = createDefaultFaceFeature(primaryFace, config.W, config.H, config.L, 'tie_rod');
+    const clamped = clampToFaceBounds(
+      frame,
+      pt.lMm - holeD * 0.5,
+      pt.sMm - holeD * 0.5,
+      holeD,
+      holeD
+    );
+    const a1 = pt.isCenterL
+      ? { ref: 'refA' as PositionRefEdge, offsetMm: clamped.marginAxis1A, centered: true }
+      : {
+          ...pickNearestEdgeAnchor(clamped.marginAxis1A, clamped.marginAxis1B, 'refA'),
+          centered: false,
+        };
+    const a2 = pt.isCenterS
+      ? { ref: 'refA' as PositionRefEdge, offsetMm: clamped.marginAxis2A, centered: true }
+      : {
+          ...pickNearestEdgeAnchor(clamped.marginAxis2A, clamped.marginAxis2B, 'refA'),
+          centered: false,
+        };
+
+    return {
+      ...base,
+      id: generateFaceFeatureId(),
+      face: primaryFace,
+      diameterMm: holeD,
+      tieRodSize: size,
+      tieRodAxis: axis,
+      axis1Ref: a1.ref,
+      axis1OffsetMm: a1.offsetMm,
+      axis1Centered: a1.centered,
+      axis2Ref: a2.ref,
+      axis2OffsetMm: a2.offsetMm,
+      axis2Centered: a2.centered,
+    };
+  });
 }
 
 const LUG_DEDUP_THRESHOLD_MM = 18;
@@ -1082,21 +1360,29 @@ export function resolveFaceFeature(
   const frame = getFaceMetrics(item.face, config);
   const warnings: FaceFeatureWarning[] = [];
   const featureCategory = getFeatureCategory(item);
-  const cutsHole = featureCategory !== 'hanging_lug';
+  // Note: for outer_v_frame, the frame itself is non-cutout (cutsHole=false); its through-rod holes are projected separately in resolveFeaturesForFace!
+  const cutsHole =
+    featureCategory !== 'hanging_lug' &&
+    featureCategory !== 'inner_v_stiffener' &&
+    featureCategory !== 'outer_v_frame';
 
   const isHoleExact = item.diameterToleranceMode === 'hole_exact';
   const nomD =
-    featureCategory === 'threaded_nipple'
-      ? Math.max(10, item.diameterMm)
-      : Math.max(20, item.diameterMm);
+    featureCategory === 'tie_rod'
+      ? getTieRodHoleDiameterMm(item.tieRodSize ?? 'M10')
+      : featureCategory === 'threaded_nipple'
+        ? Math.max(10, item.diameterMm)
+        : Math.max(20, item.diameterMm);
 
   let holeSpanAxis1 = 0;
   let holeSpanAxis2 = 0;
   let holeDiameterMm = nomD;
   let collarDiameterMm =
-    featureCategory === 'threaded_nipple'
-      ? nomD
-      : Math.max(10, nomD - COLLAR_DIAMETER_GAP_MM);
+    featureCategory === 'tie_rod'
+      ? getTieRodDiameterMm(item.tieRodSize ?? 'M10')
+      : featureCategory === 'threaded_nipple'
+        ? nomD
+        : Math.max(10, nomD - COLLAR_DIAMETER_GAP_MM);
 
   let ovalHoleBMm = nomD;
   let ovalHoleAMm = nomD;
@@ -1127,6 +1413,18 @@ export function resolveFaceFeature(
       holeSpanAxis2 = isRot90 ? lugW : lugBase;
     }
     cutoutAreaMm2 = 0; // Tai treo NEVER cuts a hole or subtracts S Phôi!
+  } else if (featureCategory === 'inner_v_stiffener' || featureCategory === 'outer_v_frame') {
+    const leg = getStiffenerVLegMm(item.stiffenerVSpec ?? DEFAULT_STIFFENER_V_SPEC);
+    holeSpanAxis1 = leg;
+    holeSpanAxis2 = Math.max(20, frame.axis2.spanMm - (featureCategory === 'inner_v_stiffener' ? 6 : 0));
+    cutoutAreaMm2 = 0; // Steel V bars/frames themselves NEVER subtract S Phôi!
+  } else if (featureCategory === 'tie_rod') {
+    const rodSize = item.tieRodSize ?? 'M10';
+    holeDiameterMm = getTieRodHoleDiameterMm(rodSize);
+    collarDiameterMm = getTieRodDiameterMm(rodSize);
+    holeSpanAxis1 = holeDiameterMm;
+    holeSpanAxis2 = holeDiameterMm;
+    cutoutAreaMm2 = Math.PI * (holeDiameterMm * 0.5) * (holeDiameterMm * 0.5);
   } else if (featureCategory === 'threaded_nipple') {
     holeDiameterMm = nomD;
     collarDiameterMm = nomD;
@@ -1341,6 +1639,15 @@ export function resolveFaceFeature(
   // Overlap check against other enabled features on the same face
   for (const other of siblingsOnSameFace) {
     if (!other.enabled || other.id === item.id || other.face !== item.face) continue;
+    const otherCat = getFeatureCategory(other);
+    if (
+      featureCategory === 'inner_v_stiffener' ||
+      featureCategory === 'outer_v_frame' ||
+      otherCat === 'inner_v_stiffener' ||
+      otherCat === 'outer_v_frame'
+    ) {
+      if (otherCat !== featureCategory) continue;
+    }
     const otherRes = resolveFaceFeature(other, config, []);
     const dx = Math.abs(centerX - otherRes.centerX);
     const dz = Math.abs(centerZ - otherRes.centerZ);
@@ -1376,6 +1683,27 @@ export function resolveFaceFeature(
     const hs = item.lugHoleShape === 'round' ? 'Tròn' : 'Oval';
     shortLabel = `Tai treo ${isU ? 'U' : 'V'} ${fmtNum(lw)}×${fmtNum(lp)}`;
     detailLabel = `Lỗ ${hs} D${hd} • Không khoét lỗ`;
+  } else if (featureCategory === 'tie_rod') {
+    const sz = item.tieRodSize ?? 'M10';
+    const axis = item.tieRodAxis ?? getTieRodAxisFromFace(item.face, config.W, config.H);
+    const axisLbl = axis === 'horizontal' ? 'Trái ↔ Phải' : 'Trên ↔ Dưới';
+    shortLabel = `Tyren ${sz} (Ø${fmtNum(holeDiameterMm)})`;
+    detailLabel = `Xuyên ${axisLbl} • 2 lỗ Ø${fmtNum(holeDiameterMm)}`;
+  } else if (featureCategory === 'inner_v_stiffener') {
+    const spec = (item.stiffenerVSpec ?? DEFAULT_STIFFENER_V_SPEC).replace('x', '×');
+    const tv = item.stiffenerVThicknessMm ?? DEFAULT_STIFFENER_V_THICKNESS_MM;
+    shortLabel = `Thanh V trong ${spec}`;
+    detailLabel = `Dày ${tv} mm • Hàn lòng trong`;
+  } else if (featureCategory === 'outer_v_frame') {
+    const spec = (item.stiffenerVSpec ?? DEFAULT_STIFFENER_V_SPEC).replace('x', '×');
+    const tv = item.stiffenerVThicknessMm ?? DEFAULT_STIFFENER_V_THICKNESS_MM;
+    const rodCount = Math.max(1, Math.min(4, Math.round(item.outerVFrameTieRodCount ?? 2)));
+    const rodSz = item.tieRodSize ?? 'M10';
+    const rodHole = getTieRodHoleDiameterMm(rodSz);
+    shortLabel = `Khung V ngoài ${spec}`;
+    detailLabel = item.outerVFrameTieRodEnabled
+      ? `Dày ${tv} mm • ${rodCount}× Tyren ${rodSz} (Ø${rodHole})`
+      : `Dày ${tv} mm • Bọc 4 mặt ngoài`;
   } else if (item.holeType === 'rect') {
     shortLabel = `Vuông ${fmtNum(item.rectWidthMm)}×${fmtNum(item.rectLengthMm)}`;
     detailLabel =
@@ -1403,10 +1731,14 @@ export function resolveFaceFeature(
         ? HATCH_COLLAR_HEIGHT_MM
         : featureCategory === 'hanging_lug'
           ? Math.max(20, item.lugProjectLegMm ?? DEFAULT_LUG_PROJECT_LEG_MM)
-          : Math.max(15, item.collarLengthMm);
+          : featureCategory === 'inner_v_stiffener' || featureCategory === 'outer_v_frame'
+            ? getStiffenerVLegMm(item.stiffenerVSpec ?? DEFAULT_STIFFENER_V_SPEC)
+            : Math.max(15, item.collarLengthMm);
 
   return {
     item,
+    isDragAxis1Only:
+      featureCategory === 'inner_v_stiffener' || featureCategory === 'outer_v_frame',
     featureCategory,
     cutsHole,
     frame,
@@ -1453,28 +1785,116 @@ export function resolveAllFaceFeatures(config: DuctConfig): ResolvedFaceFeature[
     .map((item) => resolveFaceFeature(item, config, list));
 }
 
-/** Resolves all enabled features attached specifically to one target face */
+/**
+ * Resolves all enabled features & projected opposite-face cutouts on ONE target face:
+ * - Standard single-face items on `face`
+ * - Opposite-face aligned Ø12/Ø14 hole projections for through-duct `tie_rod` items
+ * - Through-frame Ø12/Ø14 hole projections on both pierced walls when `outer_v_frame.outerVFrameTieRodEnabled === true`
+ */
 export function resolveFeaturesForFace(config: DuctConfig, face: FaceId): ResolvedFaceFeature[] {
   const list = config.faceFeatures ?? [];
   if (face === 'cap_c1' && config.c1.type !== 'end_cap') return [];
   if (face === 'cap_c2' && config.c2.type !== 'end_cap') return [];
   const sameFace = list.filter((f) => f.enabled && f.face === face);
-  return sameFace.map((item) => resolveFaceFeature(item, config, sameFace));
+  const out: ResolvedFaceFeature[] = sameFace.map((item) =>
+    resolveFaceFeature(item, config, sameFace)
+  );
+
+  // Project opposite-face holes for standalone `tie_rod` items
+  if (isBodyWall(face)) {
+    const oppFrame = getFaceMetrics(face, config);
+    for (const item of list) {
+      if (!item.enabled) continue;
+      const cat = getFeatureCategory(item);
+      if (cat === 'tie_rod') {
+        const axis = item.tieRodAxis ?? getTieRodAxisFromFace(item.face, config.W, config.H);
+        const primaryFace = getTieRodPrimaryFace(axis);
+        const oppFace = getTieRodOppositeFace(axis);
+        // Primary face item already added above; synthesize exact mirrored cutout on opposite wall
+        if (item.face === primaryFace && face === oppFace) {
+          const primaryRes = resolveFaceFeature(item, config, []);
+          out.push({
+            ...primaryRes,
+            virtualId: `${item.id}-opp`,
+            isOppositeProjection: true,
+            frame: oppFrame,
+            centerX: round1(-primaryRes.centerX),
+            centerZ: primaryRes.centerZ,
+          });
+        }
+      } else if (cat === 'outer_v_frame' && item.outerVFrameTieRodEnabled) {
+        const axis = item.tieRodAxis ?? getDefaultTieRodAxis(config.W, config.H);
+        const piercedA = getTieRodPrimaryFace(axis);
+        const piercedB = getTieRodOppositeFace(axis);
+        if (face === piercedA || face === piercedB) {
+          const frameRes = resolveFaceFeature(item, config, []);
+          const tv = item.stiffenerVThicknessMm ?? DEFAULT_STIFFENER_V_THICKNESS_MM;
+          const rodSz = item.tieRodSize ?? 'M10';
+          const holeD = getTieRodHoleDiameterMm(rodSz);
+          const rodD = getTieRodDiameterMm(rodSz);
+          const rodZ = round1(frameRes.centerZ + getOuterVFrameAxialRodOffsetMm(tv));
+          const sPositions = resolveOuterVFrameTieRodPositionsMm(item, config);
+          const holeArea = Math.PI * (holeD * 0.5) * (holeD * 0.5);
+
+          sPositions.forEach((sPos, ri) => {
+            const c2 = oppFrame.axis2.refASign * (oppFrame.axis2.spanMm * 0.5 - sPos);
+            const m1A = round1(oppFrame.axis1.spanMm * 0.5 - rodZ - holeD * 0.5);
+            const m1B = round1(oppFrame.axis1.spanMm - holeD - m1A);
+            const m2A = round1(sPos - holeD * 0.5);
+            const m2B = round1(oppFrame.axis2.spanMm - holeD - m2A);
+            out.push({
+              ...frameRes,
+              virtualId: `${item.id}-vr-${face}-${ri}`,
+              isDragAxis1Only: true,
+              featureCategory: 'tie_rod',
+              cutsHole: true,
+              frame: oppFrame,
+              holeSpanX: holeD,
+              holeSpanZ: holeD,
+              holeSpanAxis1: holeD,
+              holeSpanAxis2: holeD,
+              centerX: round1(c2),
+              centerZ: rodZ,
+              marginAxis1A: m1A,
+              marginAxis1B: m1B,
+              marginAxis2A: m2A,
+              marginAxis2B: m2B,
+              holeDiameterMm: holeD,
+              collarDiameterMm: rodD,
+              cutoutAreaMm2: holeArea,
+              cutoutAreaM2: holeArea / 1_000_000,
+              warnings: [],
+              shortLabel: `Lỗ tyren ${rodSz} Ø${holeD}`,
+              detailLabel: `Xuyên khung V ngoài`,
+            });
+          });
+        }
+      }
+    }
+  }
+
+  return out;
 }
 
-/** Computes total cutout area (m²) & real cutout hole count across a given set of faces (excludes Tai treo!) */
+/**
+ * Computes total cutout area (m²) & real cutout hole count across a given set of faces.
+ * Sums per-face resolved cutouts so through-duct `tie_rod` and `outer_v_frame` (with tie-rods enabled)
+ * deduct accurately on BOTH pierced faces, while excluding `Tai treo`, `Thanh V trong` & plain `Khung V ngoài`!
+ */
 export function computeCutoutAreaForFacesM2(
   config: DuctConfig,
   faces: readonly FaceId[]
 ): { areaM2: number; count: number } {
-  const faceSet = new Set<FaceId>(faces);
-  const all = resolveAllFaceFeatures(config);
+  const uniqueFaces = Array.from(new Set<FaceId>(faces));
   let areaM2 = 0;
   let count = 0;
-  for (const rf of all) {
-    if (faceSet.has(rf.item.face) && rf.cutsHole) {
-      areaM2 += rf.cutoutAreaM2;
-      count++;
+  for (const face of uniqueFaces) {
+    const faceRes = resolveFeaturesForFace(config, face);
+    for (const rf of faceRes) {
+      if (rf.cutsHole) {
+        areaM2 += rf.cutoutAreaM2;
+        count++;
+      }
     }
   }
   return { areaM2, count };
@@ -1650,6 +2070,25 @@ export function buildDisableOvalPatch(
  * Special Oval rule: dragging transversely auto-unlocks `ovalSymmetric: false` and shifts
  * `(ovalMargin1Mm, ovalMargin2Mm)` symmetrically while keeping `B_hole` strictly invariant!
  */
+/** Safe end clearance (mm) keeping Thanh V trong & Khung V ngoài clear of end flanges when sliding along L */
+export function getStiffenerEndClearanceMm(conn: EndConnectionConfig): number {
+  switch (conn.type) {
+    case 'bich_v_out':
+      return getBichVDimensions(conn.bichVSpec).legAxial + 6;
+    case 'bich_v_in': {
+      const spec = conn.bichVSpec === 'V80x30' ? 'V40x40' : conn.bichVSpec;
+      return getBichVDimensions(spec).legAxial + 6;
+    }
+    case 'bich_u':
+      return Math.max(15, conn.bichUWrapLeg) + 6;
+    case 'tdc_tdf':
+    case 'nep_c':
+      return 18;
+    default:
+      return 10;
+  }
+}
+
 export function computeDraggedFeaturePatch(
   item: FaceFeatureItem,
   config: DuctConfig,
@@ -1659,14 +2098,17 @@ export function computeDraggedFeaturePatch(
 ): DragFeatureResult {
   const res = resolveFaceFeature(item, config);
   const { frame } = res;
+  const cat = getFeatureCategory(item);
+  const axis1Only = cat === 'inner_v_stiffener' || cat === 'outer_v_frame';
 
   const targetC1 = frame.axis1.localAxis === 'x' ? targetCenterX : targetCenterZ;
   const targetC2 = frame.axis2.localAxis === 'x' ? targetCenterX : targetCenterZ;
 
   const rawM1A =
     frame.axis1.spanMm * 0.5 - frame.axis1.refASign * targetC1 - res.holeSpanAxis1 * 0.5;
-  const rawM2A =
-    frame.axis2.spanMm * 0.5 - frame.axis2.refASign * targetC2 - res.holeSpanAxis2 * 0.5;
+  const rawM2A = axis1Only
+    ? res.marginAxis2A
+    : frame.axis2.spanMm * 0.5 - frame.axis2.refASign * targetC2 - res.holeSpanAxis2 * 0.5;
 
   const rawClamped = clampToFaceBounds(
     frame,
@@ -1675,6 +2117,19 @@ export function computeDraggedFeaturePatch(
     res.holeSpanAxis1,
     res.holeSpanAxis2
   );
+
+  // Additional safe end-flange clearance for Khung V ngoài / Thanh V trong so they never collide with end flanges
+  let minM1 = 0;
+  let maxM1 = Math.max(0, frame.axis1.spanMm - res.holeSpanAxis1);
+  if (axis1Only && !frame.isEndCap) {
+    const clr1 = getStiffenerEndClearanceMm(config.c1);
+    const clr2 = getStiffenerEndClearanceMm(config.c2);
+    if (clr1 + clr2 + res.holeSpanAxis1 <= frame.axis1.spanMm) {
+      minM1 = clr1;
+      maxM1 = round1(frame.axis1.spanMm - res.holeSpanAxis1 - clr2);
+    }
+  }
+  const safeRawM1 = Math.max(minM1, Math.min(maxM1, rawClamped.marginAxis1A));
 
   const snapScalar = (clampedRaw: number, currentM: number): number => {
     const deadzone = snapStep > 0 ? snapStep * 0.45 : 0.5;
@@ -1685,10 +2140,11 @@ export function computeDraggedFeaturePatch(
     return Math.round(clampedRaw / snapStep) * snapStep;
   };
 
+  const snappedM1 = Math.max(minM1, Math.min(maxM1, snapScalar(safeRawM1, res.marginAxis1A)));
   const snapped = clampToFaceBounds(
     frame,
-    snapScalar(rawClamped.marginAxis1A, res.marginAxis1A),
-    snapScalar(rawClamped.marginAxis2A, res.marginAxis2A),
+    snappedM1,
+    axis1Only ? res.marginAxis2A : snapScalar(rawClamped.marginAxis2A, res.marginAxis2A),
     res.holeSpanAxis1,
     res.holeSpanAxis2
   );
@@ -1697,14 +2153,12 @@ export function computeDraggedFeaturePatch(
   const nextM2A = snapped.marginAxis2A;
 
   const moved1 = Math.abs(nextM1A - res.marginAxis1A) > 0.05;
-  const moved2 = Math.abs(nextM2A - res.marginAxis2A) > 0.05;
+  const moved2 = !axis1Only && Math.abs(nextM2A - res.marginAxis2A) > 0.05;
   const changed = moved1 || moved2;
 
   const patch: Partial<FaceFeatureItem> = {};
   const isOvalTwoMargins =
-    getFeatureCategory(item) === 'hole_collar' &&
-    item.holeType === 'oval' &&
-    item.ovalSizingMode === 'two_margins';
+    cat === 'hole_collar' && item.holeType === 'oval' && item.ovalSizingMode === 'two_margins';
 
   // Axis 1 update
   if (isOvalTwoMargins && res.ovalSqueezeUserAxis === 'axis1') {
@@ -1736,7 +2190,9 @@ export function computeDraggedFeaturePatch(
 
   const axis1Prefix = frame.isEndCap ? frame.axis1.refALabel : 'KN1';
   const axis2Prefix = frame.axis2.refALabel;
-  const tooltipText = `${axis1Prefix}: ${fmtNum(nextM1A)} | ${axis2Prefix}: ${fmtNum(nextM2A)}`;
+  const tooltipText = axis1Only
+    ? `KN1: ${fmtNum(nextM1A)} | KN2: ${fmtNum(snapped.marginAxis1B)}`
+    : `${axis1Prefix}: ${fmtNum(nextM1A)} | ${axis2Prefix}: ${fmtNum(nextM2A)}`;
 
   return {
     patch,

@@ -7,6 +7,7 @@ import {
   Circle,
   CircleDot,
   DoorOpen,
+  Minus,
   PanelTop,
   Sliders,
   Square,
@@ -29,11 +30,12 @@ export interface FaceFeatureAccordionProps {
 }
 
 /**
- * Slim collapsible accordion for Left Sidebar ParamsTab (`Lỗ trổ & Phụ kiện mặt (N)`).
+ * Slim collapsible accordion for Left Sidebar ParamsTab (`Lỗ & Phụ kiện mặt (N)`).
  * Defaults CLOSED when N === 0 so the 320 px sidebar remains uncluttered.
- * Organized into 2 compact groups:
+ * Organized into 3 compact groups:
  * - Lỗ & Cổ trích: + Vuông | + Tròn (Cách A: Bóp Elip lives inside Tròn)
  * - Phụ kiện gắn mặt: Nắp thăm | Cửa thăm | Ống ren chờ | Tai treo
+ * - Gia cường: Tyren | Thanh V trong | Khung V ngoài
  */
 export function FaceFeatureAccordion({
   config,
@@ -74,7 +76,7 @@ export function FaceFeatureAccordion({
               e.stopPropagation();
               onClearAllFeatures();
             }}
-            title="Xóa toàn bộ lỗ trổ và phụ kiện gắn mặt"
+            title="Xóa toàn bộ lỗ trổ, phụ kiện gắn mặt và gia cường"
             className="inline-flex shrink-0 items-center gap-1 rounded border border-red-500/35 bg-red-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-red-200 transition-colors hover:border-red-400/60 hover:bg-red-500/24 hover:text-white"
           >
             <Trash2 className="h-2.5 w-2.5" />
@@ -84,7 +86,7 @@ export function FaceFeatureAccordion({
         <button
           type="button"
           onClick={() => setUserOpen(!isOpen)}
-          aria-label={isOpen ? 'Thu gọn mục Lỗ trổ & Phụ kiện mặt' : 'Mở rộng mục Lỗ trổ & Phụ kiện mặt'}
+          aria-label={isOpen ? 'Thu gọn mục Lỗ & Phụ kiện mặt' : 'Mở rộng mục Lỗ & Phụ kiện mặt'}
           className="shrink-0 rounded p-0.5 text-slate-400 transition-colors hover:text-white"
         >
           {isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
@@ -165,6 +167,40 @@ export function FaceFeatureAccordion({
             </div>
           </div>
 
+          {/* Group 3: Gia cường (Đợt 8C — Tyren | Thanh V trong | Khung V ngoài) */}
+          <div className="space-y-1">
+            <div className="px-0.5 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+              Gia cường
+            </div>
+            <div className="grid grid-cols-[minmax(0,0.82fr)_minmax(0,1.06fr)_minmax(0,1.12fr)] gap-1">
+              <button
+                id="btn-sidebar-add-tie-rod"
+                type="button"
+                onClick={() => triggerAdd('top', 'tie_rod')}
+                className="flex items-center justify-center gap-0.5 rounded-md border border-[#2d3d54] bg-[#162030] px-1 py-1.5 text-[10px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white"
+              >
+                <Minus className="h-3 w-3 shrink-0 rotate-90 text-amber-300" />
+                <span>Tyren</span>
+              </button>
+              <button
+                id="btn-sidebar-add-inner-v"
+                type="button"
+                onClick={() => triggerAdd('top', 'inner_v_stiffener')}
+                className="flex items-center justify-center rounded-md border border-[#2d3d54] bg-[#162030] px-1 py-1.5 text-[10px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white"
+              >
+                <span>Thanh V trong</span>
+              </button>
+              <button
+                id="btn-sidebar-add-outer-v"
+                type="button"
+                onClick={() => triggerAdd('top', 'outer_v_frame')}
+                className="flex items-center justify-center rounded-md border border-[#2d3d54] bg-[#162030] px-1 py-1.5 text-[10px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white"
+              >
+                <span>Khung V ngoài</span>
+              </button>
+            </div>
+          </div>
+
           {count === 0 ? (
             <p className="px-1 text-[10px] leading-snug text-slate-400">
               Chưa có lỗ trổ hay phụ kiện mặt nào. Bấm nút trên hoặc chuột phải lên bất kỳ mặt ống
@@ -191,7 +227,13 @@ export function FaceFeatureAccordion({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1 text-[11px] font-semibold">
                         <span className="shrink-0 rounded bg-[#1e2a3c] px-1 py-0.5 text-[9.5px] font-bold text-sky-300">
-                          {FACE_SHORT_LABELS[feat.face]}
+                          {rf.featureCategory === 'outer_v_frame'
+                            ? '4 mặt'
+                            : rf.featureCategory === 'tie_rod'
+                              ? feat.tieRodAxis === 'horizontal'
+                                ? 'Tr–Ph'
+                                : 'T–D'
+                              : FACE_SHORT_LABELS[feat.face]}
                         </span>
                         <span className="truncate">{rf.shortLabel}</span>
                         {hasWarn && (

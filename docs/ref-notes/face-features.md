@@ -95,4 +95,35 @@
   - **TUYỆT ĐỐI KHÔNG xuất vào file DXF** (cả layer `CUT` và `DIM`).
   - Trên khung xem **2D tương tác**, chỉ hiển thị dấu định vị nét đứt tham chiếu (`isReferenceOnly = true`) để người dùng chọn và kéo thả chỉnh vị trí trực tiếp theo bước lưới.
 
+---
+
+## Đợt 8C — Tyren tăng cứng, Thanh V gia cường lòng trong và Khung V gia cường ngoài
+
+### 1. Tyren tăng cứng xuyên 2 mặt đối diện (`tyren_tăng_cứng_toàn_cảnh.jpg`, `tyren_tăng_cứng_toàn_cảnh_2.jpg`, `tyren_tăng_cứng_nhìn_từ_mặt_trong_chi_tiết.jpg`, `tyren_tăng_cứng_phần_đầu_bên_ngoài_chi_tiết.jpg`)
+- **Đối chiếu cấu tạo thực tế từ 4 ảnh xưởng:**
+  - **Thanh tyren suốt ren mạ kẽm** xuyên vuông góc giữa 2 vách đối diện của ống gió, ưu tiên mặc định chạy song song **chiều ngắn hơn** giữa `W` và `H` (`W ≥ H` → `Trên ↔ Dưới`; `H > W` → `Trái ↔ Phải`, vẫn cho phép đổi trục tự do).
+  - **Cỡ tyren & lỗ khoét DXF:**
+    - **`M10` (mặc định):** thân ren `Ø10 mm` → khoét lỗ laser **`Ø12 mm`** trên **cả 2 mặt đối diện**.
+    - **`M12`:** thân ren `Ø12 mm` → khoét lỗ laser **`Ø14 mm`** trên **cả 2 mặt đối diện**.
+  - **Bộ phụ kiện khóa chặt 2 mặt (khớp từng chi tiết trên ảnh chụp mặt trong & mặt ngoài):**
+    - **Mặt trong lòng ống (`tyren_tăng_cứng_nhìn_từ_mặt_trong_chi_tiết.jpg`):** lớp **vòng keo silicon/chống xì mỏng** màu trắng xám áp sát mặt tôn trong → **long đen phẳng bản rộng** (`~30 mm` cho `M10`, `~36 mm` cho `M12`) → **ê-cu lục giác siết chặt mặt trong** để chặn cố định vách ống không bị móp vào trong.
+    - **Mặt ngoài vách ống (`tyren_tăng_cứng_phần_đầu_bên_ngoài_chi_tiết.jpg`):** **long đen phẳng bản rộng** áp sát mặt tôn ngoài → **ê-cu lục giác siết chặt mặt ngoài** → **đầu thanh ren cắt gọn nhô thừa đúng `5 mm`** tính từ mặt ngoài ê-cu.
+- **7 mẫu bố trí tỷ lệ chuẩn xưởng (`TIE_ROD_LAYOUT_SPEC` trong `rules.ts`):**
+  - Tham chiếu theo bản vẽ chuẩn xưởng `L = 1110 mm` với khoảng cách hàng ngoài tới 2 đầu ống `d = 280 mm`; với mọi chiều dài ống `L` khác, tự động tính tỷ lệ **`d = round(L × 280 / 1110)`** (có kẹp an toàn biên).
+  - 7 nút chọn nhanh **`1 | 2 | 4 | 5 | 6 | 7 | 9 thanh`** sinh ra các thanh tyren độc lập để sau đó người dùng vẫn thêm thanh lẻ, xóa bớt hoặc kéo thả trực tiếp từng thanh trên 3D/2D (`10 / 20 / 50 mm | Tự do`) — dịch chuyển 1 thanh tự động đồng bộ **cả 2 lỗ trên 2 mặt đối diện**.
+- **2D / DXF & `S Phôi`:** Khoét lỗ tròn `Ø12`/`Ø14` thật xuyên cả 2 mặt đối diện, ngắt gân tăng cứng tại lỗ, trừ đúng diện tích **cả 2 lỗ** vào `S Phôi`, xuất `LWPOLYLINE` 2 đỉnh cung `bulge = 1` trên layer `CUT` và `DIMENSION` trên layer `DIM`.
+
+### 2. Thanh V gia cường lòng trong (`inner_v_stiffener`)
+- **Cấu tạo thực tế:** 1 thanh thép góc V đơn (`V30×30` mặc định | `V40×40` | `V50×50`; độ dày `2` mặc định | `3` | `4 mm`) cắt đúng khẩu độ lọt lòng thành ống, **hàn áp sát mặt trong** của mặt được chọn (`Trên / Dưới / Trái / Phải`).
+- **Định vị & kéo thả:** Mặc định nằm giữa chiều dài ống `L`, chỉ trượt dọc theo chiều dài `L` (`10 / 20 / 50 mm | Tự do`), tự kẹp khoảng hở an toàn tránh chạm bích 2 đầu.
+- **2D / DXF & `S Phôi`:** **KHÔNG khoét lỗ**, **KHÔNG ngắt gân**, **KHÔNG trừ `S Phôi`**, **KHÔNG xuất vào DXF** (trên 2D Viewer chỉ hiện đường tâm nét đứt tham chiếu `isReferenceOnly = true` để kéo trượt dọc `L`).
+
+### 3. Khung V gia cường ngoài (`outer_v_frame`) & Tùy chọn `Xỏ tyren qua khung V ngoài`
+- **Cấu tạo thực tế khung V ngoài:** Khung thép góc V khép kín 4 mặt bọc mặt ngoài ống gió, dựng đồng bộ tuyệt đối chuẩn `Bích V ngoài` đã chốt trong `REF_NOTES.md` (2 thanh Trên/Dưới phủ bì, 2 thanh Trái/Phải lọt lòng, có bo góc gốc cán nóng và vát 45° cánh ôm sau; quy cách `V30×30` mặc định | `V40×40` | `V50×50`, dày `2` | `3` | `4 mm`).
+- **Tùy chọn đặc thù `Xỏ tyren qua khung V ngoài`** (công tắc bật/tắt gọn giống `Vết lõm V`, **mặc định TẮT**):
+  - Khi **TẮT:** khung V ngoài hoàn toàn **KHÔNG khoét lỗ**, **KHÔNG trừ `S Phôi`**, **KHÔNG xuất DXF**.
+  - Khi **BẬT:** chọn cỡ `M10 (Ø12)` / `M12 (Ø14)`, trục xỏ (`Trên ↔ Dưới` | `Trái ↔ Phải`), số thanh (`1..4`) và tọa độ ngang từng thanh (mặc định chia đều).
+  - **Hình học 3D chuẩn xưởng:** khoan lỗ xuyên **cả vách tôn lẫn cánh ôm trục dọc của khung V ngoài**; mặt trong vẫn có vòng keo + long đen + ê-cu tựa mặt tôn trong; **mặt ngoài có long đen + ê-cu tựa trực tiếp lên mặt ngoài cánh thép V ngoài + đầu ren nhô đúng `5 mm`** tính từ mặt ngoài ê-cu.
+  - **Đồng bộ vị trí & DXF:** khi trượt `Khung V ngoài` dọc theo `L`, toàn bộ khung V, các thanh tyren xỏ xuyên và 2 hàng lỗ khoét 2D/DXF trượt đồng bộ 100%; trong file DXF **chỉ xuất các lỗ tyren** (layer `CUT` + `DIM`) và trừ đúng diện tích `2 × N` lỗ tyren vào `S Phôi`.
+
 

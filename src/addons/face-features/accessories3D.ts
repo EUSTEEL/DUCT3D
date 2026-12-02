@@ -21,6 +21,8 @@ export type FeatureMeshMaterialKind =
   | 'threaded_steel'
   | 'ei_board'
   | 'latch_accent'
+  | 'v_steel'
+  | 'sealant_ring'
   | 'bracket'
   | 'structural_flange'
   | 'lcct_frame'
@@ -54,6 +56,10 @@ export interface BuiltAccessoryBundle3D {
   animatedParts: BuiltFeatureAnimatedPart[];
   explodeOutwardMm: number;
   unfoldOutwardMm: number;
+  /** If true, stays anchored to the folded duct frame during Tách mảnh (used for through-duct Tyren & 4-sided Khung V ngoài) */
+  stayFixedInDuctFrame?: boolean;
+  /** If true, meshes are already built in duct world coordinates (basePositionM = [0,0,0], identity quaternion) */
+  useWorldOrigin?: boolean;
 }
 
 // ---------------------------------------------------------------------------

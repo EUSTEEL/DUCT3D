@@ -434,10 +434,16 @@ export function FlatPattern2DViewer({
       selection.featureId === downTarget.featureId &&
       onDragFeature2D
     ) {
+      const clickedContourId = (e.target as Element | null)
+        ?.closest?.('[data-contour-id]')
+        ?.getAttribute('data-contour-id');
       let unitX = { x: 1, y: 0 };
       let unitZ = { x: 0, y: 1 };
       for (const piece of doc.pieces) {
-        const match = piece.innerContours?.find((ic) => ic.featureId === downTarget.featureId);
+        const match =
+          (clickedContourId
+            ? piece.innerContours?.find((ic) => ic.id === clickedContourId)
+            : undefined) ?? piece.innerContours?.find((ic) => ic.featureId === downTarget.featureId);
         if (match?.faceUnitX && match?.faceUnitZ) {
           unitX = match.faceUnitX;
           unitZ = match.faceUnitZ;
@@ -1181,6 +1187,7 @@ export function FlatPattern2DViewer({
                   return (
                     <g
                       key={ic.id}
+                      data-contour-id={ic.id}
                       data-feature-id={ic.featureId}
                       data-cutout-kind={isRefOnly ? 'ref_only' : (prim?.kind ?? 'rect')}
                       className={isHoleSel ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}

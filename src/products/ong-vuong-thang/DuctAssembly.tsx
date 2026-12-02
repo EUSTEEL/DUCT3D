@@ -160,7 +160,10 @@ function applyRigTransforms(
     if (!collarVisible) continue;
 
     const slideM = explodeRatio * collar.explodeOutwardMm * MM_TO_M;
-    const hostFaceGrp = hasLiveAssemblyInv ? faceGroupMap.get(collar.face) : undefined;
+    const hostFaceGrp =
+      hasLiveAssemblyInv && !collar.stayFixedInDuctFrame
+        ? faceGroupMap.get(collar.face)
+        : undefined;
     if (hostFaceGrp) {
       _tmpFaceLocal.copy(_tmpAssemblyInv).multiply(hostFaceGrp.matrixWorld);
       _tmpFaceLocal.decompose(_tmpFacePos, _tmpFaceQuat, _tmpFaceScale);
@@ -494,8 +497,8 @@ function WallBranch({
         />
       )}
 
-      {/* Interactive hit & selection-rim meshes for holes punched directly into this face (Phase 8A) */}
-      {node.holeInteractives.map((hi) => {
+      {/* Interactive hit & selection-rim meshes for holes punched directly into this face (Phase 8A/8B/8C) */}
+      {node.holeInteractives.map((hi, hiIdx) => {
         const featTarget: NonNullable<SelectionTarget> = {
           kind: 'feature',
           featureId: hi.featureId,
@@ -503,7 +506,7 @@ function WallBranch({
         const isFeatSel =
           selection?.kind === 'feature' && selection.featureId === hi.featureId;
         return (
-          <group key={`hole-${hi.featureId}`} name={`hole-${hi.featureId}`}>
+          <group key={`hole-${hi.featureId}-${hiIdx}`} name={`hole-${hi.featureId}`}>
             <mesh
               geometry={hi.hitGeometry}
               onPointerDown={(e) => onFeaturePointerDown(e, hi.featureId)}
@@ -897,8 +900,17 @@ export function DuctAssembly({
         metalness: 0.14,
         roughness: 0.44,
       }),
+      v_steel: (isTech
+        ? materialSet.structuralFlangeTechnical
+        : materialSet.structuralFlangeRealistic
+      ).clone(),
+      sealant_ring: new THREE.MeshStandardMaterial({
+        color: '#d4d8df',
+        metalness: 0.04,
+        roughness: 0.84,
+      }),
     }),
-    [isTech]
+    [isTech, materialSet]
   );
 
   const selectedFeatureHardwareMats = useMemo(
@@ -919,8 +931,18 @@ export function DuctAssembly({
         '#ff6b6b',
         0.14
       ),
+      v_steel: cloneMaterialWithSelectionGlow(
+        featureHardwareMats.v_steel,
+        '#38bdf8',
+        isTech ? 0.25 : 0.28
+      ),
+      sealant_ring: cloneMaterialWithSelectionGlow(
+        featureHardwareMats.sealant_ring,
+        '#7dd3fc',
+        0.16
+      ),
     }),
-    [featureHardwareMats]
+    [featureHardwareMats, isTech]
   );
 
   const extraFadeMaterials = useMemo(
@@ -941,10 +963,14 @@ export function DuctAssembly({
       featureHardwareMats.threaded_steel,
       featureHardwareMats.ei_board,
       featureHardwareMats.latch_accent,
+      featureHardwareMats.v_steel,
+      featureHardwareMats.sealant_ring,
       selectedFeatureHardwareMats.hardware_chrome,
       selectedFeatureHardwareMats.threaded_steel,
       selectedFeatureHardwareMats.ei_board,
       selectedFeatureHardwareMats.latch_accent,
+      selectedFeatureHardwareMats.v_steel,
+      selectedFeatureHardwareMats.sealant_ring,
     ],
     [
       collarMaterials,
@@ -1011,6 +1037,8 @@ export function DuctAssembly({
       featureHardwareMats.threaded_steel.dispose();
       featureHardwareMats.ei_board.dispose();
       featureHardwareMats.latch_accent.dispose();
+      featureHardwareMats.v_steel.dispose();
+      featureHardwareMats.sealant_ring.dispose();
     };
   }, [featureHardwareMats]);
 
@@ -1020,6 +1048,8 @@ export function DuctAssembly({
       selectedFeatureHardwareMats.threaded_steel.dispose();
       selectedFeatureHardwareMats.ei_board.dispose();
       selectedFeatureHardwareMats.latch_accent.dispose();
+      selectedFeatureHardwareMats.v_steel.dispose();
+      selectedFeatureHardwareMats.sealant_ring.dispose();
     };
   }, [selectedFeatureHardwareMats]);
 
@@ -1114,6 +1144,14 @@ export function DuctAssembly({
         return highlighted
           ? selectedFeatureHardwareMats.latch_accent
           : featureHardwareMats.latch_accent;
+      case 'v_steel':
+        return highlighted
+          ? selectedFeatureHardwareMats.v_steel
+          : featureHardwareMats.v_steel;
+      case 'sealant_ring':
+        return highlighted
+          ? selectedFeatureHardwareMats.sealant_ring
+          : featureHardwareMats.sealant_ring;
       default:
         return getAccessoryMaterial(kind, highlighted);
     }
@@ -1333,7 +1371,17 @@ export function DuctAssembly({
       const ey = new THREE.Vector3(axes.ey[0], axes.ey[1], axes.ey[2]);
       const ez = new THREE.Vector3(axes.ez[0], axes.ez[1], axes.ez[2]);
       const startHitWorld = e.point.clone();
-      const dragPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(ey, startHitWorld);
+      let planeNormal = ey;
+      if (startRes.isDragAxis1Only) {
+        // Choose a plane containing duct axis `ez` whose normal faces the camera so dragging works from top, side, or iso views!
+        const camDir = new THREE.Vector3();
+        camera.getWorldDirection(camDir);
+        const perp = camDir.clone().addScaledVector(ez, -camDir.dot(ez));
+        if (perp.lengthSq() > 1e-4) {
+          planeNormal = perp.normalize();
+        }
+      }
+      const dragPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(planeNormal, startHitWorld);
 
       const startClientX = e.nativeEvent.clientX;
       const startClientY = e.nativeEvent.clientY;

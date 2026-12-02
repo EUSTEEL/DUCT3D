@@ -15,6 +15,11 @@ import {
   type BuiltFeatureAnimatedPart,
   type BuiltFeatureSubmesh,
 } from './accessories3D';
+import {
+  buildInnerVStiffener3D,
+  buildOuterVFrame3D,
+  buildTieRod3D,
+} from './reinforcements3D';
 import type { CollarSideId, ResolvedFaceFeature } from './types';
 
 interface ZoneBuf {
@@ -140,7 +145,11 @@ function sampleHoleLoopCW(
     cat === 'access_door' ||
     (cat === 'hole_collar' && feat.holeType === 'rect');
   const isRound =
-    !isRect && (cat === 'threaded_nipple' || feat.holeType === 'round' || rf.ovalStraightSMm <= 0.05);
+    !isRect &&
+    (cat === 'tie_rod' ||
+      cat === 'threaded_nipple' ||
+      feat.holeType === 'round' ||
+      rf.ovalStraightSMm <= 0.05);
 
   if (isRect) {
     const x0 = Math.max(minX, cx - rf.holeSpanX * 0.5);
@@ -159,10 +168,10 @@ function sampleHoleLoopCW(
 
   if (isRound) {
     const r =
-      (cat === 'threaded_nipple' || feat.holeType === 'round'
+      (cat === 'tie_rod' || cat === 'threaded_nipple' || feat.holeType === 'round'
         ? rf.holeDiameterMm
         : rf.ovalHoleBMm) * 0.5;
-    const segs = 48;
+    const segs = cat === 'tie_rod' ? 28 : 48;
     const raw: THREE.Vector2[] = [];
     for (let i = 0; i < segs; i++) {
       // Negative angle -> CW in (x, z)
@@ -784,6 +793,8 @@ export interface BuiltCollarAttachment3D {
   outwardNormalWorld: [number, number, number];
   explodeOutwardMm: number;
   unfoldOutwardMm: number;
+  /** True for duct-spanning items (Tyren & Khung V ngoài) that stay fixed in folded duct frame while walls open during Tách mảnh */
+  stayFixedInDuctFrame?: boolean;
 }
 
 interface SweptLoopPoint {
@@ -1257,7 +1268,7 @@ export function buildCollarAttachment3D(
     -faceBasis.ey.z,
   ];
 
-  // Đợt 8B dedicated accessories (Nắp thăm, Cửa thăm Tôn/EI, Ống ren chờ, Tai treo)
+  /** Đợt 8B & 8C dedicated accessories & reinforcements */
   if (cat !== 'hole_collar') {
     const bundle =
       cat === 'inspection_hatch'
@@ -1266,7 +1277,13 @@ export function buildCollarAttachment3D(
           ? buildAccessDoor3D(rf, config)
           : cat === 'threaded_nipple'
             ? buildThreadedNipple3D(rf, config)
-            : buildHangingLug3D(rf, config);
+            : cat === 'hanging_lug'
+              ? buildHangingLug3D(rf, config)
+              : cat === 'tie_rod'
+                ? buildTieRod3D(rf, config)
+                : cat === 'inner_v_stiffener'
+                  ? buildInnerVStiffener3D(rf, config)
+                  : buildOuterVFrame3D(rf, config);
 
     return {
       id: `feat3d-${rf.item.id}`,
@@ -1276,11 +1293,12 @@ export function buildCollarAttachment3D(
       edgesGeometry: bundle.edgesGeometry,
       subAccessories: bundle.subAccessories,
       animatedParts: bundle.animatedParts,
-      basePositionM,
-      baseQuaternion,
+      basePositionM: bundle.useWorldOrigin ? [0, 0, 0] : basePositionM,
+      baseQuaternion: bundle.useWorldOrigin ? [0, 0, 0, 1] : baseQuaternion,
       outwardNormalWorld,
       explodeOutwardMm: bundle.explodeOutwardMm,
       unfoldOutwardMm: bundle.unfoldOutwardMm,
+      stayFixedInDuctFrame: bundle.stayFixedInDuctFrame,
     };
   }
 

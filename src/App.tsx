@@ -50,8 +50,10 @@ import {
   FaceFeatureInspector,
   FEATURE_DRAG_SNAP_STEPS,
   formatFeaturePillLabel,
+  getFeatureCategory,
   resolveFaceFeature,
   type CreationFeatureKind,
+  type FaceFeatureCategory,
   type FaceFeatureItem,
   type FeatureDragSnapStep,
 } from './addons/face-features';
@@ -592,6 +594,35 @@ export function App() {
     []
   );
 
+  const handleReplaceCategoryFeatures = useCallback(
+    (category: FaceFeatureCategory, items: FaceFeatureItem[]) => {
+      if (items.length === 0) return;
+      setConfig((prev) => {
+        const kept = (prev.faceFeatures ?? []).filter((f) => getFeatureCategory(f) !== category);
+        return {
+          ...prev,
+          faceFeatures: [...kept, ...items],
+        };
+      });
+      setContextMenu(null);
+      setSelection({ kind: 'feature', featureId: items[0].id });
+      setInspectorOpen(true);
+    },
+    []
+  );
+
+  const handleUpdateCategoryFeatures = useCallback(
+    (category: FaceFeatureCategory, patch: Partial<FaceFeatureItem>) => {
+      setConfig((prev) => ({
+        ...prev,
+        faceFeatures: (prev.faceFeatures ?? []).map((f) =>
+          getFeatureCategory(f) === category ? { ...f, ...patch } : f
+        ),
+      }));
+    },
+    []
+  );
+
   const handleDragFeature2D = useCallback(
     (
       featureId: string,
@@ -984,6 +1015,9 @@ export function App() {
               onChangeDragSnapStep={setDragSnapStep}
               onUpdateFeature={handleUpdateFaceFeature}
               onAddFeatureBatch={handleAddFaceFeatureBatch}
+              onReplaceCategoryFeatures={handleReplaceCategoryFeatures}
+              onUpdateCategoryFeatures={handleUpdateCategoryFeatures}
+              onAddSingleFeature={handleAddFaceFeature}
               onDeleteFeature={handleDeleteFaceFeature}
             />
           );

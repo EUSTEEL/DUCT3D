@@ -98,11 +98,15 @@ export function projectFaceHolesToPiece2D(
   const faceW2D = faceBoundsPiece2D.maxX - faceBoundsPiece2D.minX;
   const faceH2D = faceBoundsPiece2D.maxY - faceBoundsPiece2D.minY;
 
+  const seenRowDimY = new Set<number>();
+  const seenColDimX = new Set<number>();
+
   for (const rf of features) {
     const feat = rf.item;
     const cat = rf.featureCategory;
     const isRefOnly = !rf.cutsHole;
-    const cid = isRefOnly ? `ref-${feat.id}` : `hole-${feat.id}`;
+    const uniqueKey = rf.virtualId ?? feat.id;
+    const cid = isRefOnly ? `ref-${uniqueKey}` : `hole-${uniqueKey}`;
     const c = toPiece2D(rf.centerX, rf.centerZ);
     const hasWarning = rf.warnings.length > 0;
 
@@ -119,7 +123,10 @@ export function projectFaceHolesToPiece2D(
       (cat === 'hole_collar' && feat.holeType === 'rect');
     const isRoundShape =
       !isRectShape &&
-      (cat === 'threaded_nipple' || feat.holeType === 'round' || rf.ovalStraightSMm <= 0.05);
+      (cat === 'tie_rod' ||
+        cat === 'threaded_nipple' ||
+        feat.holeType === 'round' ||
+        rf.ovalStraightSMm <= 0.05);
 
     if (isRectShape) {
       const hx = rf.holeSpanX * 0.5;
@@ -156,8 +163,13 @@ export function projectFaceHolesToPiece2D(
       }));
       const w2d = round3(bboxMaxX - bboxMinX);
       const h2d = round3(bboxMaxY - bboxMinY);
+      const vSpecLbl = (feat.stiffenerVSpec ?? 'V30x30').replace('x', '×');
       const rectLabel = isRefOnly
-        ? `Tai ${feat.lugStyle === 'u_bracket' ? 'U' : 'V'}`
+        ? cat === 'inner_v_stiffener'
+          ? `V trong ${vSpecLbl}`
+          : cat === 'outer_v_frame'
+            ? `Khung ${vSpecLbl}`
+            : `Tai ${feat.lugStyle === 'u_bracket' ? 'U' : 'V'}`
         : cat === 'inspection_hatch'
           ? `Nắp ${fmtMm(w2d)}×${fmtMm(h2d)}`
           : cat === 'access_door'
@@ -182,7 +194,7 @@ export function projectFaceHolesToPiece2D(
       };
     } else if (isRoundShape) {
       const diam =
-        cat === 'threaded_nipple' || feat.holeType === 'round'
+        cat === 'tie_rod' || cat === 'threaded_nipple' || feat.holeType === 'round'
           ? rf.holeDiameterMm
           : rf.ovalHoleBMm;
       const r = diam * 0.5;
@@ -204,7 +216,12 @@ export function projectFaceHolesToPiece2D(
         id: cid,
         closed: true,
         featureId: feat.id,
-        label: cat === 'threaded_nipple' ? `Ren Ø${fmtMm(diam)}` : `Ø${fmtMm(diam)}`,
+        label:
+          cat === 'threaded_nipple'
+            ? `Ren Ø${fmtMm(diam)}`
+            : cat === 'tie_rod'
+              ? `Ø${fmtMm(diam)}`
+              : `Ø${fmtMm(diam)}`,
         hasWarning,
         vertices,
         segments,
@@ -284,11 +301,13 @@ export function projectFaceHolesToPiece2D(
       };
     }
 
-    contour.faceUnitX = { x: round3(unitX.x), y: round3(unitX.y) };
+    // Flip faceUnitX for opposite-face tie_rod projections so dragging either hole on 2D moves BOTH in exact pointer direction!
+    const xSign = rf.isOppositeProjection ? -1 : 1;
+    contour.faceUnitX = { x: round3(unitX.x * xSign), y: round3(unitX.y * xSign) };
     contour.faceUnitZ = { x: round3(unitZ.x), y: round3(unitZ.y) };
     innerContours.push(contour);
 
-    // Non-cutout reference accessories (Tai treo) MUST NEVER emit dimensions into 2D/DXF!
+    // Non-cutout reference accessories (Tai treo, Thanh V trong, plain Khung V ngoài) MUST NEVER emit dimensions into 2D/DXF!
     if (isRefOnly) continue;
 
     // Emit clean, non-cluttered hole size & edge-position dimensions (tier: 'hole')
@@ -299,10 +318,10 @@ export function projectFaceHolesToPiece2D(
     const roomLeft = bboxMinX - faceBoundsPiece2D.minX;
     const roomRight = faceBoundsPiece2D.maxX - bboxMaxX;
 
-    // 1. Hole width / diameter dimension
+    // 1. Hole width / diameter dimension (include Ø12 M10 & Ø14 M12 tie-rod holes cleanly!)
     const hDimOffset = roomAbove >= 36 ? -24 : roomBelow >= 36 ? 24 : -18;
     const hDimAnchor = hDimOffset < 0 ? bboxMinY : bboxMaxY;
-    if (wSpan >= 14) {
+    if (wSpan >= 10) {
       dimensions.push({
         axis: 'horizontal',
         start: round3(bboxMinX),
@@ -331,16 +350,23 @@ export function projectFaceHolesToPiece2D(
       });
     }
 
-    // 3. Clean edge-to-edge position dims inside the face when clearly readable (no clutter when <= 4 holes)
-    if (features.length <= 4) {
+    // 3. Clean edge-to-edge position dims inside the face (deduplicated per row/col so 4/6/7/9 tie-rod grids stay crystal clear!)
+    const rowBucket = Math.round(c.y / 8);
+    const colBucket = Math.round(c.x / 8);
+    const realHoleCount = features.filter((f) => f.cutsHole).length;
+    if (realHoleCount <= 10) {
+      const emitRowDim = realHoleCount <= 4 || !seenRowDimY.has(rowBucket);
+      const emitColDim = realHoleCount <= 4 || !seenColDimX.has(colBucket);
+
       // Vertical position dim from nearest horizontal face edge (e.g. Kết nối 1 / Kết nối 2)
       const useBottomEdge = roomBelow <= roomAbove && roomBelow >= 12;
       const useTopEdge = !useBottomEdge && roomAbove >= 12;
-      if ((useBottomEdge || useTopEdge) && faceH2D >= 80) {
+      if (emitRowDim && (useBottomEdge || useTopEdge) && faceH2D >= 80) {
         const yEdge = useBottomEdge ? faceBoundsPiece2D.maxY : faceBoundsPiece2D.minY;
         const yHoleEdge = useBottomEdge ? bboxMaxY : bboxMinY;
         const dist = Math.abs(yHoleEdge - yEdge);
         if (dist >= 10) {
+          seenRowDimY.add(rowBucket);
           dimensions.push({
             axis: 'vertical',
             start: round3(Math.min(yEdge, yHoleEdge)),
@@ -357,11 +383,12 @@ export function projectFaceHolesToPiece2D(
       // Horizontal position dim from nearest vertical face edge (e.g. Trái / Phải / Trên / Dưới)
       const useLeftEdge = roomLeft <= roomRight && roomLeft >= 12;
       const useRightEdge = !useLeftEdge && roomRight >= 12;
-      if ((useLeftEdge || useRightEdge) && faceW2D >= 80) {
+      if (emitColDim && (useLeftEdge || useRightEdge) && faceW2D >= 80) {
         const xEdge = useLeftEdge ? faceBoundsPiece2D.minX : faceBoundsPiece2D.maxX;
         const xHoleEdge = useLeftEdge ? bboxMinX : bboxMaxX;
         const dist = Math.abs(xHoleEdge - xEdge);
         if (dist >= 10) {
+          seenColDimX.add(colBucket);
           dimensions.push({
             axis: 'horizontal',
             start: round3(Math.min(xEdge, xHoleEdge)),

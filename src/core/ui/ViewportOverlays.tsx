@@ -87,6 +87,31 @@ export function ViewportOverlays({
                     code: `Tai treo ${style} D${feat.lugHoleDiameterMm ?? 12} (${faceName})`,
                   };
                 }
+                if (cat === 'tie_rod') {
+                  const sz = feat.tieRodSize ?? 'M10';
+                  const ax = feat.tieRodAxis === 'horizontal' ? 'Trái↔Phải' : 'Trên↔Dưới';
+                  return {
+                    prefix: 'Đang chọn:',
+                    code: `Tyren ${sz} (${ax})`,
+                  };
+                }
+                if (cat === 'inner_v_stiffener') {
+                  const sp = (feat.stiffenerVSpec ?? 'V30x30').replace('x', '×');
+                  return {
+                    prefix: 'Đang chọn:',
+                    code: `Thanh V trong ${sp} (${faceName})`,
+                  };
+                }
+                if (cat === 'outer_v_frame') {
+                  const sp = (feat.stiffenerVSpec ?? 'V30x30').replace('x', '×');
+                  const extra = feat.outerVFrameTieRodEnabled
+                    ? ` + ${feat.outerVFrameTieRodCount ?? 2}× ${feat.tieRodSize ?? 'M10'}`
+                    : '';
+                  return {
+                    prefix: 'Đang chọn:',
+                    code: `Khung V ngoài ${sp}${extra}`,
+                  };
+                }
                 const shape =
                   feat.holeType === 'round'
                     ? `Tròn Ø${Math.round(feat.diameterMm)}`

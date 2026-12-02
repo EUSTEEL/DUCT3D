@@ -7,6 +7,7 @@ export * from './types';
 export * from './rules';
 export * from './contour2D';
 export * from './accessories3D';
+export * from './reinforcements3D';
 export * from './geometry3D';
 export { FaceFeatureInspector, type FaceFeatureInspectorProps } from './ui/FaceFeatureInspector';
 export { FaceFeatureAccordion, type FaceFeatureAccordionProps } from './ui/FaceFeatureAccordion';

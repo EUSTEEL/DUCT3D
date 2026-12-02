@@ -4,6 +4,7 @@ import {
   Link2,
   Lock,
   Move,
+  Plus,
   RotateCcw,
   Trash2,
   Unlink2,
@@ -39,14 +40,23 @@ import {
   buildMirrorLugAcrossWidth,
   buildMirrorLugAlongLength,
   buildMirrorLugsToOppositeFace,
+  buildTieRodPatternBatch,
   DEFAULT_LUG_BASE_LEG_MM,
   DEFAULT_LUG_PROJECT_LEG_MM,
   DEFAULT_LUG_THICKNESS_MM,
   DEFAULT_LUG_WIDTH_MM,
+  DEFAULT_STIFFENER_V_SPEC,
+  DEFAULT_STIFFENER_V_THICKNESS_MM,
   DEFAULT_THREADED_NIPPLE_LENGTH_MM,
+  getDefaultTieRodAxis,
   getFaceAxisFrame,
+  getFeatureCategory,
   getOvalSqueezeSuggestion,
+  getTieRodHoleDiameterMm,
+  getTieRodPrimaryFace,
   resolveFaceFeature,
+  resolveOuterVFrameTieRodPositionsMm,
+  TIE_ROD_LAYOUT_SPEC,
 } from '../rules';
 import {
   ACCESS_DOOR_HARDWARE_COUNTS,
@@ -54,12 +64,24 @@ import {
   FEATURE_DRAG_SNAP_STEPS,
   HANGING_LUG_HOLE_DIAMETERS,
   HANGING_LUG_ROTATIONS,
+  OUTER_V_FRAME_TIE_ROD_COUNTS,
+  STIFFENER_V_SPECS,
+  STIFFENER_V_THICKNESSES,
   THREADED_NIPPLE_DIAMETER_PRESETS,
+  TIE_ROD_PATTERN_COUNTS,
+  TIE_ROD_SIZES,
   type AccessDoorHingeEdge,
   type CollarOuterEndType,
   type CollarSideId,
+  type CreationFeatureKind,
+  type FaceFeatureCategory,
   type FaceFeatureItem,
   type FeatureDragSnapStep,
+  type StiffenerVSpec,
+  type StiffenerVThickness,
+  type TieRodAxis,
+  type TieRodPatternCount,
+  type TieRodSize,
 } from '../types';
 
 const ACCESS_DOOR_HINGE_ORDER: AccessDoorHingeEdge[] = ['left', 'right', 'top', 'bottom'];
@@ -96,6 +118,9 @@ export interface FaceFeatureInspectorProps {
   onChangeDragSnapStep: (step: FeatureDragSnapStep) => void;
   onUpdateFeature: (featureId: string, patch: Partial<FaceFeatureItem>) => void;
   onAddFeatureBatch?: (items: FaceFeatureItem[], replaceFeatureId?: string) => void;
+  onReplaceCategoryFeatures?: (category: FaceFeatureCategory, items: FaceFeatureItem[]) => void;
+  onUpdateCategoryFeatures?: (category: FaceFeatureCategory, patch: Partial<FaceFeatureItem>) => void;
+  onAddSingleFeature?: (face: FaceId, kind: CreationFeatureKind) => void;
   onDeleteFeature: (featureId: string) => void;
 }
 
@@ -106,6 +131,9 @@ export function FaceFeatureInspector({
   onChangeDragSnapStep,
   onUpdateFeature,
   onAddFeatureBatch,
+  onReplaceCategoryFeatures,
+  onUpdateCategoryFeatures,
+  onAddSingleFeature,
   onDeleteFeature,
 }: FaceFeatureInspectorProps) {
   const siblings = config.faceFeatures ?? [];
@@ -113,12 +141,17 @@ export function FaceFeatureInspector({
   const { frame } = res;
   const cat = res.featureCategory;
   const isHoleCollar = cat === 'hole_collar';
+  const isTieRod = cat === 'tie_rod';
+  const isInnerV = cat === 'inner_v_stiffener';
+  const isOuterVFrame = cat === 'outer_v_frame';
 
   const patch = (p: Partial<FaceFeatureItem>) => onUpdateFeature(feature.id, p);
 
   const availableFaces: FaceId[] = ['top', 'bottom', 'left', 'right'];
-  if (config.c1.type === 'end_cap') availableFaces.push('cap_c1');
-  if (config.c2.type === 'end_cap') availableFaces.push('cap_c2');
+  if (!isInnerV) {
+    if (config.c1.type === 'end_cap') availableFaces.push('cap_c1');
+    if (config.c2.type === 'end_cap') availableFaces.push('cap_c2');
+  }
 
   const isRoundFamily = isHoleCollar && (feature.holeType === 'round' || feature.holeType === 'oval');
   const isOvalOn = isHoleCollar && feature.holeType === 'oval';
@@ -153,50 +186,537 @@ export function FaceFeatureInspector({
       ? createDefaultEndConnection('plain')
       : feature.rectOuterEnd;
 
+  const tieRodSiblings = siblings.filter((s) => getFeatureCategory(s) === 'tie_rod');
+  const recommendedTieRodAxis = getDefaultTieRodAxis(config.W, config.H);
+
   return (
     <div className="space-y-3">
-      {/* 1. Target Face Selection (2-line buttons with live W×L / H×L / W×H face dimensions) */}
-      <div className="space-y-1">
-        <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-          {res.cutsHole ? 'Mặt khoét lỗ' : 'Mặt gắn phụ kiện'}
-        </div>
-        <div className={`grid gap-1 ${availableFaces.length > 4 ? 'grid-cols-3' : 'grid-cols-4'}`}>
-          {availableFaces.map((f) => {
-            const active = feature.face === f;
-            const fFrame = getFaceAxisFrame(f, config.W, config.H, config.L);
-            return (
-              <button
-                key={f}
-                id={`btn-feature-face-${f}`}
-                type="button"
-                onClick={() =>
-                  patch({
-                    face: f,
-                    rectBaseEdgeOverrides: {},
-                    ...(!fFrame.isEndCap ? { ovalOrientation: 'along_axis1' } : {}),
-                  })
-                }
-                className={`flex flex-col items-center justify-center rounded-md border px-1 py-1 text-center transition-colors ${
-                  active
-                    ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
-                    : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
-                }`}
-              >
-                <span className="max-w-full truncate text-[10.5px] font-bold leading-tight">
-                  {FACE_SHORT_LABELS[f]}
-                </span>
-                <span
-                  className={`mt-0.5 font-mono text-[9px] leading-none tabular-nums ${
-                    active ? 'text-sky-200/85' : 'text-slate-400'
+      {/* 1. Target Face Selection (hidden for Tyren & Khung V ngoài which span opposite / all 4 walls) */}
+      {!isTieRod && !isOuterVFrame && (
+        <div className="space-y-1">
+          <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+            {isInnerV
+              ? 'Mặt hàn thanh V trong'
+              : res.cutsHole
+                ? 'Mặt khoét lỗ'
+                : 'Mặt gắn phụ kiện'}
+          </div>
+          <div className={`grid gap-1 ${availableFaces.length > 4 ? 'grid-cols-3' : 'grid-cols-4'}`}>
+            {availableFaces.map((f) => {
+              const active = feature.face === f;
+              const fFrame = getFaceAxisFrame(f, config.W, config.H, config.L);
+              return (
+                <button
+                  key={f}
+                  id={`btn-feature-face-${f}`}
+                  type="button"
+                  onClick={() =>
+                    patch({
+                      face: f,
+                      rectBaseEdgeOverrides: {},
+                      ...(!fFrame.isEndCap ? { ovalOrientation: 'along_axis1' } : {}),
+                    })
+                  }
+                  className={`flex flex-col items-center justify-center rounded-md border px-1 py-1 text-center transition-colors ${
+                    active
+                      ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                      : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
                   }`}
                 >
-                  {fmtMm(fFrame.dimX)}×{fmtMm(fFrame.dimZ)}
-                </span>
-              </button>
-            );
-          })}
+                  <span className="max-w-full truncate text-[10.5px] font-bold leading-tight">
+                    {FACE_SHORT_LABELS[f]}
+                  </span>
+                  <span
+                    className={`mt-0.5 font-mono text-[9px] leading-none tabular-nums ${
+                      active ? 'text-sky-200/85' : 'text-slate-400'
+                    }`}
+                  >
+                    {fmtMm(fFrame.dimX)}×{fmtMm(fFrame.dimZ)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* Phase 8C Card E: Tyren tăng cứng (Tie Rod — M10/M12, 7 proportional layouts + free edit) */}
+      {isTieRod && (() => {
+        const curSize: TieRodSize = feature.tieRodSize ?? 'M10';
+        const curAxis: TieRodAxis = feature.tieRodAxis ?? recommendedTieRodAxis;
+        const insetD = Math.round(config.L * TIE_ROD_LAYOUT_SPEC.endInsetRatio);
+        return (
+          <div className="space-y-2.5 rounded-lg border border-amber-500/30 bg-[#0b111b] p-2.5">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                  Cỡ Tyren (Khoét 2 mặt đối diện)
+                </span>
+                {tieRodSiblings.length > 1 && onUpdateCategoryFeatures && (
+                  <button
+                    id="btn-tierod-apply-size-all"
+                    type="button"
+                    onClick={() =>
+                      onUpdateCategoryFeatures('tie_rod', {
+                        tieRodSize: curSize,
+                        diameterMm: getTieRodHoleDiameterMm(curSize),
+                      })
+                    }
+                    className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-200 hover:bg-amber-500/28 hover:text-white"
+                    title={`Áp cỡ ${curSize} cho toàn bộ ${tieRodSiblings.length} thanh tyren`}
+                  >
+                    Áp cả {tieRodSiblings.length} thanh
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {TIE_ROD_SIZES.map((sz) => {
+                  const active = curSize === sz;
+                  const holeD = getTieRodHoleDiameterMm(sz);
+                  return (
+                    <button
+                      key={sz}
+                      id={`btn-tierod-size-${sz}`}
+                      type="button"
+                      onClick={() =>
+                        patch({
+                          tieRodSize: sz,
+                          diameterMm: holeD,
+                        })
+                      }
+                      className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition-colors ${
+                        active
+                          ? 'border-amber-400/75 bg-amber-500/20 text-amber-100'
+                          : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-amber-500/50 hover:text-white'
+                      }`}
+                    >
+                      {sz} <span className="font-mono text-[10px] opacity-80">(Ø{holeD})</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1 border-t border-[#1b273a] pt-2">
+              <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                Trục xuyên (ưu tiên chiều ngắn hơn)
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { id: 'vertical' as const, label: 'Trên ↔ Dưới', span: config.H },
+                    { id: 'horizontal' as const, label: 'Trái ↔ Phải', span: config.W },
+                  ] as const
+                ).map((opt) => {
+                  const active = curAxis === opt.id;
+                  const isRec = recommendedTieRodAxis === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      id={`btn-tierod-axis-${opt.id}`}
+                      type="button"
+                      onClick={() => {
+                        if (active) return;
+                        patch({
+                          tieRodAxis: opt.id,
+                          face: getTieRodPrimaryFace(opt.id),
+                          diameterMm: getTieRodHoleDiameterMm(curSize),
+                        });
+                      }}
+                      className={`flex flex-col items-center rounded-lg border px-2 py-1 text-center transition-colors ${
+                        active
+                          ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                          : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
+                      }`}
+                    >
+                      <span className="text-[10.5px] font-semibold">{opt.label}</span>
+                      <span className="font-mono text-[9px] text-slate-400">
+                        L={fmtMm(opt.span)}
+                        {isRec ? ' • Gợi ý' : ''}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {onReplaceCategoryFeatures && (
+              <div className="space-y-1.5 border-t border-[#1b273a] pt-2">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-semibold tracking-wider text-slate-400 uppercase">
+                    Mẫu bố trí chuẩn (7 kiểu)
+                  </span>
+                  <span className="font-mono text-[9.5px] text-amber-200/85">
+                    d = {insetD} mm
+                  </span>
+                </div>
+                <div className="grid grid-cols-7 gap-1">
+                  {TIE_ROD_PATTERN_COUNTS.map((cnt: TieRodPatternCount) => {
+                    const active = tieRodSiblings.length === cnt;
+                    return (
+                      <button
+                        key={cnt}
+                        id={`btn-tierod-pattern-${cnt}`}
+                        type="button"
+                        onClick={() => {
+                          const batch = buildTieRodPatternBatch(cnt, config, {
+                            size: curSize,
+                            axis: curAxis,
+                          });
+                          onReplaceCategoryFeatures('tie_rod', batch);
+                        }}
+                        title={`Bố trí nhanh ${cnt} thanh tyren ${curSize} tỷ lệ theo chiều dài L = ${fmtMm(config.L)} mm (d = ${insetD} mm)`}
+                        className={`rounded border py-1 font-mono text-[11px] font-bold transition-colors ${
+                          active
+                            ? 'border-amber-400/80 bg-amber-500/25 text-amber-100'
+                            : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-amber-400/50 hover:text-white'
+                        }`}
+                      >
+                        {cnt}
+                      </button>
+                    );
+                  })}
+                </div>
+                {onAddSingleFeature && (
+                  <button
+                    id="btn-tierod-add-one"
+                    type="button"
+                    onClick={() => onAddSingleFeature(getTieRodPrimaryFace(curAxis), 'tie_rod')}
+                    className="inline-flex w-full items-center justify-center gap-1 rounded-md border border-[#2a3b55] bg-[#131d2c] px-2 py-1 text-[10.5px] font-semibold text-sky-200 transition-colors hover:border-sky-400/60 hover:bg-[#19283d] hover:text-white"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Thêm 1 thanh lẻ (hiện có {tieRodSiblings.length})</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="rounded bg-[#111a28] px-2 py-1.5 text-[10px] leading-snug text-slate-300">
+              Long đen + ê-cu <strong className="text-amber-200">trong &amp; ngoài</strong> • Keo mặt
+              trong • Đầu ren nhô <strong className="text-sky-200">5 mm</strong> • Kéo{' '}
+              <strong className="text-sky-200">Tách mảnh</strong> để mở vách xem toàn bộ thanh tyren.
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Phase 8C Card F: Thanh V gia cường lòng trong (NO cutout, NO DXF) */}
+      {isInnerV && (() => {
+        const curSpec: StiffenerVSpec = feature.stiffenerVSpec ?? DEFAULT_STIFFENER_V_SPEC;
+        const curThick: StiffenerVThickness =
+          feature.stiffenerVThicknessMm ?? DEFAULT_STIFFENER_V_THICKNESS_MM;
+        return (
+          <div className="space-y-2.5 rounded-lg border border-emerald-500/30 bg-[#0b111b] p-2.5">
+            <div className="space-y-1">
+              <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                Quy cách Thanh V lòng trong
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {STIFFENER_V_SPECS.map((sp: StiffenerVSpec) => {
+                  const active = curSpec === sp;
+                  return (
+                    <button
+                      key={sp}
+                      id={`btn-inner-v-spec-${sp}`}
+                      type="button"
+                      onClick={() => patch({ stiffenerVSpec: sp })}
+                      className={`rounded-md border py-1 font-mono text-[10.5px] font-semibold transition-colors ${
+                        active
+                          ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-100'
+                          : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-emerald-500/50 hover:text-white'
+                      }`}
+                    >
+                      {sp.replace('x', '×')}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-[#1b273a] pt-2">
+              <span className="text-[10px] font-semibold text-slate-400">Độ dày thép V:</span>
+              <div className="grid grid-cols-3 gap-1">
+                {STIFFENER_V_THICKNESSES.map((th: StiffenerVThickness) => {
+                  const active = curThick === th;
+                  return (
+                    <button
+                      key={th}
+                      id={`btn-inner-v-thick-${th}`}
+                      type="button"
+                      onClick={() => patch({ stiffenerVThicknessMm: th })}
+                      className={`rounded border px-2.5 py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
+                        active
+                          ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-100'
+                          : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {th} mm
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="rounded bg-[#111a28] px-2 py-1.5 text-[10px] leading-snug text-slate-300">
+              Hàn áp sát mặt trong thành ống • Chỉ trượt dọc theo chiều dài{' '}
+              <strong className="text-sky-200">L</strong> • Kéo{' '}
+              <strong className="text-sky-200">Tách mảnh</strong> để xem tách rời khỏi vách.
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Phase 8C Card G: Khung V gia cường ngoài + Toggle "Xỏ tyren qua khung V ngoài" */}
+      {isOuterVFrame && (() => {
+        const curSpec: StiffenerVSpec = feature.stiffenerVSpec ?? DEFAULT_STIFFENER_V_SPEC;
+        const curThick: StiffenerVThickness =
+          feature.stiffenerVThicknessMm ?? DEFAULT_STIFFENER_V_THICKNESS_MM;
+        const tieRodOn = Boolean(feature.outerVFrameTieRodEnabled);
+        const rodSize: TieRodSize = feature.tieRodSize ?? 'M10';
+        const rodAxis: TieRodAxis = feature.tieRodAxis ?? recommendedTieRodAxis;
+        const rodCount = Math.max(1, Math.min(4, Math.round(feature.outerVFrameTieRodCount ?? 2)));
+        const rodPositions = resolveOuterVFrameTieRodPositionsMm(feature, config);
+        const spanS = rodAxis === 'vertical' ? config.W : config.H;
+        const refSideLabel = rodAxis === 'vertical' ? 'Trái' : 'Trên';
+
+        return (
+          <div className="space-y-2.5 rounded-lg border border-sky-500/30 bg-[#0b111b] p-2.5">
+            <div className="space-y-1">
+              <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                Quy cách Khung V bọc 4 mặt ngoài
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {STIFFENER_V_SPECS.map((sp: StiffenerVSpec) => {
+                  const active = curSpec === sp;
+                  return (
+                    <button
+                      key={sp}
+                      id={`btn-outer-v-spec-${sp}`}
+                      type="button"
+                      onClick={() => patch({ stiffenerVSpec: sp })}
+                      className={`rounded-md border py-1 font-mono text-[10.5px] font-semibold transition-colors ${
+                        active
+                          ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                          : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
+                      }`}
+                    >
+                      {sp.replace('x', '×')}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-[#1b273a] pt-2">
+              <span className="text-[10px] font-semibold text-slate-400">Độ dày thép V:</span>
+              <div className="grid grid-cols-3 gap-1">
+                {STIFFENER_V_THICKNESSES.map((th: StiffenerVThickness) => {
+                  const active = curThick === th;
+                  return (
+                    <button
+                      key={th}
+                      id={`btn-outer-v-thick-${th}`}
+                      type="button"
+                      onClick={() => patch({ stiffenerVThicknessMm: th })}
+                      className={`rounded border px-2.5 py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
+                        active
+                          ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                          : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {th} mm
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Special Workshop Pill-Switch Toggle (same clean style as TDF Vết lõm V, default OFF) */}
+            <div className="space-y-2 border-t border-[#1b273a] pt-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10.5px] font-semibold text-slate-100">
+                    Xỏ tyren qua khung V ngoài
+                  </div>
+                  <div className="text-[9.5px] text-slate-400">
+                    Khoan xuyên cánh V &amp; vách tôn (chỉ xuất lỗ tyren vào DXF)
+                  </div>
+                </div>
+                <button
+                  id="btn-toggle-outer-v-tie-rod"
+                  type="button"
+                  onClick={() => {
+                    if (tieRodOn) {
+                      patch({ outerVFrameTieRodEnabled: false });
+                    } else {
+                      patch({
+                        outerVFrameTieRodEnabled: true,
+                        tieRodSize: rodSize,
+                        tieRodAxis: rodAxis,
+                        outerVFrameTieRodCount: rodCount,
+                      });
+                    }
+                  }}
+                  aria-pressed={tieRodOn}
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                    tieRodOn ? 'bg-amber-500' : 'bg-[#263244]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                      tieRodOn ? 'translate-x-4.5' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {tieRodOn && (
+                <div className="space-y-2 rounded-md border border-amber-500/30 bg-[#101826] p-2">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {TIE_ROD_SIZES.map((sz) => {
+                      const active = rodSize === sz;
+                      const holeD = getTieRodHoleDiameterMm(sz);
+                      return (
+                        <button
+                          key={sz}
+                          id={`btn-outer-v-rod-size-${sz}`}
+                          type="button"
+                          onClick={() => patch({ tieRodSize: sz, diameterMm: holeD })}
+                          className={`rounded border py-1 text-[10.5px] font-semibold transition-colors ${
+                            active
+                              ? 'border-amber-400/75 bg-amber-500/20 text-amber-100'
+                              : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {sz} <span className="font-mono text-[9.5px] opacity-80">(Ø{holeD})</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'vertical' as const, label: 'Trên ↔ Dưới' },
+                        { id: 'horizontal' as const, label: 'Trái ↔ Phải' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = rodAxis === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          id={`btn-outer-v-rod-axis-${opt.id}`}
+                          type="button"
+                          onClick={() =>
+                            patch({
+                              tieRodAxis: opt.id,
+                              outerVFrameTieRodPositionsMm: undefined,
+                            })
+                          }
+                          className={`rounded border py-1 text-[10px] font-semibold transition-colors ${
+                            active
+                              ? 'border-sky-400/75 bg-sky-500/22 text-sky-100'
+                              : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold text-slate-400">Số thanh xỏ:</span>
+                    <div className="grid grid-cols-4 gap-1">
+                      {OUTER_V_FRAME_TIE_ROD_COUNTS.map((cnt) => {
+                        const active = rodCount === cnt;
+                        return (
+                          <button
+                            key={cnt}
+                            id={`btn-outer-v-rod-count-${cnt}`}
+                            type="button"
+                            onClick={() =>
+                              patch({
+                                outerVFrameTieRodCount: cnt,
+                                outerVFrameTieRodPositionsMm: undefined,
+                              })
+                            }
+                            className={`rounded border px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
+                              active
+                                ? 'border-amber-400/75 bg-amber-500/20 text-amber-100'
+                                : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {cnt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1 border-t border-[#1c293e] pt-1.5">
+                    <div className="flex items-center justify-between text-[9.5px]">
+                      <span className="text-slate-400">
+                        Tâm thanh từ cạnh <strong className="text-sky-200">{refSideLabel}</strong> (mm)
+                      </span>
+                      {feature.outerVFrameTieRodPositionsMm && (
+                        <button
+                          id="btn-outer-v-rod-reset-pos"
+                          type="button"
+                          onClick={() => patch({ outerVFrameTieRodPositionsMm: undefined })}
+                          className="inline-flex items-center gap-0.5 text-sky-300 hover:text-white"
+                        >
+                          <RotateCcw className="h-2.5 w-2.5" />
+                          <span>Chia đều</span>
+                        </button>
+                      )}
+                    </div>
+                    <div
+                      className={`grid gap-1 ${
+                        rodPositions.length <= 2 ? 'grid-cols-2' : 'grid-cols-2'
+                      }`}
+                    >
+                      {rodPositions.map((posMm, idx) => (
+                        <div key={idx} className="flex items-center gap-1">
+                          <span className="font-mono text-[9.5px] text-slate-400">#{idx + 1}</span>
+                          <NumericDraftInput
+                            id={`input-outer-v-rod-pos-${idx}`}
+                            value={posMm}
+                            min={28}
+                            max={Math.max(28, spanS - 28)}
+                            step={10}
+                            onCommit={(v) => {
+                              const nextArr = [...rodPositions];
+                              nextArr[idx] = v;
+                              patch({ outerVFrameTieRodPositionsMm: nextArr });
+                            }}
+                            className="w-full rounded border border-[#243247] bg-[#0b111b] px-1.5 py-0.5 text-center font-mono text-[11px] font-semibold text-amber-200 outline-none focus:border-amber-400"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded bg-[#111a28] px-2 py-1.5 text-[10px] leading-snug text-slate-300">
+              {tieRodOn ? (
+                <>
+                  Long đen + ê-cu tựa trực tiếp <strong className="text-amber-200">mặt ngoài cánh V</strong>{' '}
+                  + đầu ren nhô <strong className="text-sky-200">5 mm</strong> • Trượt khung kéo đồng bộ cả
+                  tyren &amp; lỗ DXF.
+                </>
+              ) : (
+                <>
+                  Khung thép V khép kín 4 mặt đồng bộ Bích V ngoài • Tự chừa khoảng an toàn tránh chạm
+                  bích 2 đầu.
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Phase 8B Card A: Nắp thăm (Inspection Hatch — compact W×L inputs, default 200×200) */}
       {cat === 'inspection_hatch' && (
@@ -1098,11 +1618,15 @@ export function FaceFeatureInspector({
       <div className="space-y-2 rounded-lg border border-[#223045] bg-[#0b111b] p-2.5">
         <div className="flex items-center justify-between gap-1.5">
           <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-            {isOvalOn && !frame.isEndCap
-              ? 'Vị trí dọc ống'
-              : res.cutsHole
-                ? 'Vị trí (từ mép lỗ)'
-                : 'Vị trí (từ mép tai)'}
+            {isInnerV || isOuterVFrame
+              ? 'Vị trí dọc ống (L)'
+              : isTieRod
+                ? 'Vị trí thanh đang chọn'
+                : isOvalOn && !frame.isEndCap
+                  ? 'Vị trí dọc ống'
+                  : res.cutsHole
+                    ? 'Vị trí (từ mép lỗ)'
+                    : 'Vị trí (từ mép tai)'}
           </div>
           <div className="inline-flex items-center gap-0.5 rounded bg-[#131d2c] p-0.5 text-[9.5px]">
             <Move className="mx-1 h-2.5 w-2.5 text-sky-400" />
@@ -1183,8 +1707,8 @@ export function FaceFeatureInspector({
           </div>
         )}
 
-        {/* Axis 2 (NEVER duplicated when Bóp Elip already controls axis2 margins!) */}
-        {!(isOvalOn && res.ovalSqueezeUserAxis === 'axis2') && (
+        {/* Axis 2 (hidden when Bóp Elip controls axis2 OR for Axis-1-only V stiffeners) */}
+        {!(isOvalOn && res.ovalSqueezeUserAxis === 'axis2') && !res.isDragAxis1Only && (
           <div className="space-y-1 border-t border-[#1a2536] pt-2">
             <div className="flex items-center justify-between text-[10px]">
               <span className="text-slate-300">
@@ -1239,9 +1763,13 @@ export function FaceFeatureInspector({
         )}
 
         <p className="text-[9.5px] leading-snug text-slate-400">
-          {res.cutsHole
-            ? 'Giữ chuột trái kéo trực tiếp đối tượng đang chọn trên 3D hoặc 2D để trượt theo bước lưới.'
-            : 'Giữ chuột trái kéo trực tiếp tai treo trên 3D hoặc dấu định vị nét đứt trên 2D.'}
+          {isTieRod
+            ? 'Giữ chuột trái kéo trực tiếp thanh tyren trên 3D hoặc lỗ tròn trên 2D — 2 lỗ đối diện luôn dịch chuyển đồng bộ.'
+            : isInnerV || isOuterVFrame
+              ? 'Giữ chuột trái kéo trực tiếp dọc theo chiều dài ống L trên 3D hoặc vạch định vị nét đứt trên 2D.'
+              : res.cutsHole
+                ? 'Giữ chuột trái kéo trực tiếp đối tượng đang chọn trên 3D hoặc 2D để trượt theo bước lưới.'
+                : 'Giữ chuột trái kéo trực tiếp tai treo trên 3D hoặc dấu định vị nét đứt trên 2D.'}
         </p>
       </div>
 
@@ -1676,21 +2204,60 @@ export function FaceFeatureInspector({
       )}
 
       {/* 7. Cutout Area Info + Delete Footer (no redundant Duplicate button) */}
-      {res.cutsHole ? (
-        <div className="flex items-center justify-between rounded-lg border border-[#1d2a3d] bg-[#0b111b] px-2.5 py-1.5 text-[10.5px] text-slate-300">
-          <span>Diện tích lỗ trừ S Phôi:</span>
-          <span className="font-mono font-semibold text-sky-300">
-            −{res.cutoutAreaM2.toFixed(4)} m²
-          </span>
-        </div>
-      ) : (
-        <div
-          id="badge-no-cutout-dxf"
-          className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-center text-[10px] font-medium text-emerald-200"
-        >
-          Không khoét lỗ • Không trừ S Phôi • Không xuất DXF
-        </div>
-      )}
+      {(() => {
+        if (isTieRod) {
+          return (
+            <div className="flex items-center justify-between rounded-lg border border-[#1d2a3d] bg-[#0b111b] px-2.5 py-1.5 text-[10.5px] text-slate-300">
+              <span>Diện tích 2 lỗ trừ S Phôi:</span>
+              <span className="font-mono font-semibold text-sky-300">
+                −{(res.cutoutAreaM2 * 2).toFixed(4)} m²
+              </span>
+            </div>
+          );
+        }
+        if (isOuterVFrame) {
+          if (feature.outerVFrameTieRodEnabled) {
+            const cnt = Math.max(1, Math.min(4, Math.round(feature.outerVFrameTieRodCount ?? 2)));
+            const holeD = getTieRodHoleDiameterMm(feature.tieRodSize ?? 'M10');
+            const totalHoles = cnt * 2;
+            const totalAreaM2 = (totalHoles * Math.PI * (holeD * 0.5) * (holeD * 0.5)) / 1_000_000;
+            return (
+              <div className="flex items-center justify-between rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] text-amber-100">
+                <span>Diện tích {totalHoles} lỗ tyren trừ S Phôi:</span>
+                <span className="font-mono font-semibold text-amber-200">
+                  −{totalAreaM2.toFixed(4)} m²
+                </span>
+              </div>
+            );
+          }
+          return (
+            <div
+              id="badge-no-cutout-dxf"
+              className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-center text-[10px] font-medium text-emerald-200"
+            >
+              Không khoét lỗ • Không trừ S Phôi • Không xuất DXF
+            </div>
+          );
+        }
+        if (res.cutsHole) {
+          return (
+            <div className="flex items-center justify-between rounded-lg border border-[#1d2a3d] bg-[#0b111b] px-2.5 py-1.5 text-[10.5px] text-slate-300">
+              <span>Diện tích lỗ trừ S Phôi:</span>
+              <span className="font-mono font-semibold text-sky-300">
+                −{res.cutoutAreaM2.toFixed(4)} m²
+              </span>
+            </div>
+          );
+        }
+        return (
+          <div
+            id="badge-no-cutout-dxf"
+            className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-center text-[10px] font-medium text-emerald-200"
+          >
+            Không khoét lỗ • Không trừ S Phôi • Không xuất DXF
+          </div>
+        );
+      })()}
 
       <div className="border-t border-[#1e2b3e] pt-2">
         <button
@@ -1709,7 +2276,13 @@ export function FaceFeatureInspector({
                   ? 'Xóa ống ren chờ'
                   : cat === 'hanging_lug'
                     ? 'Xóa tai treo'
-                    : 'Xóa lỗ trổ'}
+                    : cat === 'tie_rod'
+                      ? 'Xóa thanh tyren'
+                      : cat === 'inner_v_stiffener'
+                        ? 'Xóa thanh V trong'
+                        : cat === 'outer_v_frame'
+                          ? 'Xóa khung V ngoài'
+                          : 'Xóa lỗ trổ'}
           </span>
         </button>
       </div>

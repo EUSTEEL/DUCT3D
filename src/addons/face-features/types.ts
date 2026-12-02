@@ -30,19 +30,25 @@ export const FACE_FEATURE_LABELS: Record<FaceFeatureKind, string> = {
 };
 
 /**
- * Top-level feature category in Phase 8A + 8B:
+ * Top-level feature category in Phase 8A + 8B + 8C:
  * - 'hole_collar' (default when omitted): Lỗ trổ & Cổ trích thẳng rời
  * - 'inspection_hatch': Nắp thăm bắt bulong tai chuồn (khung cổ nhô 30 mm, bẻ vào 20 mm, nắp úp bẻ 10 mm)
  * - 'access_door': Cửa thăm lắp chìm bằng mặt (Cửa thăm tôn | Cửa thăm EI)
  * - 'threaded_nipple': Ống ren chờ (có khoét lỗ tròn ØD, nửa chân trơn hàn vào tôn, nửa ngoài tiện ren)
  * - 'hanging_lug': Tai treo gắn mặt ngoài (KHÔNG khoét lỗ, KHÔNG vào DXF)
+ * - 'tie_rod': Tyren tăng cứng xuyên 2 mặt đối diện (khoét lỗ Ø12 cho M10 / Ø14 cho M12, long đen + ê-cu trong/ngoài, đầu ren nhô 5 mm)
+ * - 'inner_v_stiffener': Thanh V gia cường hàn áp mặt trong thành ống (KHÔNG khoét lỗ, KHÔNG vào DXF)
+ * - 'outer_v_frame': Khung V gia cường bọc 4 mặt ngoài (tùy chọn xỏ tyren xuyên cánh V -> chỉ xuất lỗ tyren vào DXF & trừ S Phôi)
  */
 export type FaceFeatureCategory =
   | 'hole_collar'
   | 'inspection_hatch'
   | 'access_door'
   | 'threaded_nipple'
-  | 'hanging_lug';
+  | 'hanging_lug'
+  | 'tie_rod'
+  | 'inner_v_stiffener'
+  | 'outer_v_frame';
 
 /** 3 supported internal hole cutout shapes in Phase 8A ('oval' is toggled via Bóp Elip inside Round) */
 export type HoleShapeType = 'rect' | 'round' | 'oval';
@@ -50,14 +56,17 @@ export type HoleShapeType = 'rect' | 'round' | 'oval';
 /** 2 user-facing hole creation kinds from Phase 8A (kept for compatibility) */
 export type CreationHoleKind = 'rect' | 'round';
 
-/** Unified user-facing creation kinds across Phase 8A + 8B */
+/** Unified user-facing creation kinds across Phase 8A + 8B + 8C */
 export type CreationFeatureKind =
   | 'rect'
   | 'round'
   | 'inspection_hatch'
   | 'access_door'
   | 'threaded_nipple'
-  | 'hanging_lug';
+  | 'hanging_lug'
+  | 'tie_rod'
+  | 'inner_v_stiffener'
+  | 'outer_v_frame';
 
 /** Access door leaf variants (Đợt 8B) */
 export type AccessDoorVariant = 'sheet_metal' | 'ei_fire';
@@ -89,6 +98,25 @@ export const HANGING_LUG_HOLE_DIAMETERS: readonly HangingLugHoleDiameter[] = [8,
 export const HANGING_LUG_ROTATIONS: readonly HangingLugRotationDeg[] = [0, 90, 180, 270] as const;
 
 export const THREADED_NIPPLE_DIAMETER_PRESETS: readonly number[] = [15, 20, 25, 32, 40] as const;
+
+// --- Đợt 8C: Tyren tăng cứng, Thanh V trong & Khung V ngoài ---
+export type TieRodSize = 'M10' | 'M12';
+export const TIE_ROD_SIZES: readonly TieRodSize[] = ['M10', 'M12'] as const;
+
+/** 'vertical' = xuyên Trên ↔ Dưới (mặc định khi W >= H); 'horizontal' = xuyên Trái ↔ Phải (mặc định khi H > W) */
+export type TieRodAxis = 'vertical' | 'horizontal';
+
+/** 7 standard proportional workshop layout counts (referenced to L = 1110 mm, d = 280 mm) */
+export type TieRodPatternCount = 1 | 2 | 4 | 5 | 6 | 7 | 9;
+export const TIE_ROD_PATTERN_COUNTS: readonly TieRodPatternCount[] = [1, 2, 4, 5, 6, 7, 9] as const;
+
+export type StiffenerVSpec = 'V30x30' | 'V40x40' | 'V50x50';
+export const STIFFENER_V_SPECS: readonly StiffenerVSpec[] = ['V30x30', 'V40x40', 'V50x50'] as const;
+
+export type StiffenerVThickness = 2 | 3 | 4;
+export const STIFFENER_V_THICKNESSES: readonly StiffenerVThickness[] = [2, 3, 4] as const;
+
+export const OUTER_V_FRAME_TIE_ROD_COUNTS: readonly number[] = [1, 2, 3, 4] as const;
 
 /** Direct-drag grid snap step in mm (0 = Tự do / free 1 mm) */
 export type FeatureDragSnapStep = 10 | 20 | 50 | 0;
@@ -230,6 +258,22 @@ export interface FaceFeatureItem {
   lugHoleShape?: HangingLugHoleShape;
   /** Rotation in host face plane (0° / 90° / 180° / 270°) */
   lugRotationDeg?: HangingLugRotationDeg;
+
+  // --- Đợt 8C: Tyren tăng cứng, Thanh V trong & Khung V ngoài ---
+  /** Tie-rod thread size: 'M10' (hole Ø12, default) | 'M12' (hole Ø14) */
+  tieRodSize?: TieRodSize;
+  /** Tie-rod through-axis: 'vertical' (Trên ↔ Dưới) | 'horizontal' (Trái ↔ Phải) */
+  tieRodAxis?: TieRodAxis;
+  /** Angle steel spec for Thanh V trong & Khung V ngoài ('V30x30' default | 'V40x40' | 'V50x50') */
+  stiffenerVSpec?: StiffenerVSpec;
+  /** Angle steel thickness (2 default | 3 | 4 mm) */
+  stiffenerVThicknessMm?: StiffenerVThickness;
+  /** Khung V ngoài: toggle 'Xỏ tyren qua khung V ngoài' (default OFF) */
+  outerVFrameTieRodEnabled?: boolean;
+  /** Khung V ngoài: number of tie rods passing through the V frame (1..4, default 2) */
+  outerVFrameTieRodCount?: number;
+  /** Khung V ngoài: optional custom transverse center positions (mm from Trái/Trên) for each through-frame rod */
+  outerVFrameTieRodPositionsMm?: number[];
 }
 
 export type DuctFaceId = FaceId;
@@ -304,9 +348,15 @@ export interface ResolvedCollarSide {
  */
 export interface ResolvedFaceFeature {
   item: FaceFeatureItem;
+  /** Optional unique ID when a single feature projects multiple cutouts across faces (tie_rod / outer_v_frame) */
+  virtualId?: string;
+  /** True when projected onto the opposite face of a through-duct tie_rod (flips 2D drag X axis cleanly) */
+  isOppositeProjection?: boolean;
+  /** True when feature only drags along longitudinal Axis 1 (Thanh V trong & Khung V ngoài) */
+  isDragAxis1Only?: boolean;
   /** Normalized category (defaults to 'hole_collar') */
   featureCategory: FaceFeatureCategory;
-  /** True if this feature cuts a real hole through the duct wall & deducts S Phôi & exports to DXF CUT; FALSE for Tai treo */
+  /** True if this feature cuts a real hole through the duct wall & deducts S Phôi & exports to DXF CUT; FALSE for Tai treo & non-cutout stiffeners */
   cutsHole: boolean;
   frame: FaceAxisFrame;
 

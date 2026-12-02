@@ -131,5 +131,31 @@ src/addons/face-features/
 - **Neo theo mép gần nhất (`Edge-Anchored`) khi nhân bản:** mọi bản sao đối xứng tự động đổi mốc tham chiếu sang mép gần nhất (`Kết nối 1 ↔ Kết nối 2`, `Trái ↔ Phải`, `Trên ↔ Dưới`), đảm bảo khi thay đổi `W / H / L` cả 4 tai treo ở 4 góc vẫn bám khít đúng khoảng cách tới 4 góc mép ống mà không trôi lệch.
 - **Kẹp biên tập trung (`clampToFaceBounds`):** toàn bộ logic kiểm tra & kẹp tọa độ trong mặt khi nhân bản, sao chép hoặc kéo thả 3D/2D đi qua 1 hàm thuần duy nhất `clampToFaceBounds` trong `src/addons/face-features/rules.ts` (trả về khoảng cách mép hợp lệ, tâm mặt và cờ `wasClamped`), sẵn sàng cắm hàm biên hình thang/góc khuyết của `Côn thu`, `Cút`, `Z`, `Tê` ở Nhịp 2–3.
 
+---
+
+## 6. Đặc tả mở rộng Đợt 8C — Tyren tăng cứng, Thanh V lòng trong & Khung V ngoài
+
+### 6.1. Kiến trúc mô-đun cập nhật (`src/addons/face-features/`)
+- Bổ sung tệp hình học chuyên biệt **`src/addons/face-features/reinforcements3D.ts`** dựng 3 chi tiết gia cường Đợt 8C (không triển khai Vách ngăn trong Đợt 8C):
+  - `'tie_rod'` — Tyren tăng cứng xuyên 2 mặt đối diện (`buildTieRod3D`)
+  - `'inner_v_stiffener'` — Thanh V gia cường lòng trong (`buildInnerVStiffener3D`)
+  - `'outer_v_frame'` — Khung V gia cường bọc 4 mặt ngoài (`buildOuterVFrame3D`, tích hợp tùy chọn `Xỏ tyren qua khung V ngoài` với khoan lỗ xuyên thực cánh ôm thép V)
+- Tách riêng hằng số tỷ lệ bố trí tyren vào đối tượng **`TIE_ROD_LAYOUT_SPEC`** trong `src/addons/face-features/rules.ts` (`referenceLengthMm = 1110`, `referenceEndInsetMm = 280`, `endInsetRatio = 280/1110`, `outerTipProtrusionMm = 5`, `M10 -> Ø12`, `M12 -> Ø14`) để dễ dàng thay đổi bảng quy chuẩn công ty sau này.
+
+### 6.2. Bảng tổng hợp 3 chi tiết gia cường Đợt 8C
+| Chi tiết gia cường | Mặc định & Tùy chọn | Hình học 3D đặc trưng | Chuyển động `Tách mảnh` & `Mở phôi 3D` | 2D / DXF / `S Phôi` / Gân |
+| :--- | :--- | :--- | :--- | :--- |
+| **Tyren tăng cứng** (`tie_rod`) | **`M10`** (`Ø10`, lỗ **`Ø12`**) \| `M12` (`Ø12`, lỗ **`Ø14`**); trục mặc định song song **chiều ngắn hơn** (`W ≥ H` → `Trên ↔ Dưới`, `H > W` → `Trái ↔ Phải`); **7 mẫu tỷ lệ** `1 \| 2 \| 4 \| 5 \| 6 \| 7 \| 9 thanh` (`d = round(L × 280 / 1110)`) + thêm lẻ & sửa/kéo thả tự do từng thanh | Thân ren mạ kẽm suốt xuyên 2 vách đối diện; mặt trong có **vòng keo silicon + long đen bản rộng + ê-cu lục giác**; mặt ngoài có **long đen bản rộng + ê-cu lục giác + đầu ren nhô đúng `5 mm`** tính từ mặt ngoài ê-cu. | `Tách mảnh`: **đứng yên cố định trong lòng ống (`stayFixedInDuctFrame = true`)** trong khi 4 vách ống tách rời để lộ toàn bộ thanh tyren & phụ kiện.<br>`Mở phôi 3D`: mờ & ẩn hẳn trong `0% → 8%`. | Khoét lỗ `Ø12`/`Ø14` trên **cả 2 mặt đối diện**, ngắt gân, trừ diện tích **2 lỗ** vào `S Phôi`, xuất `LWPOLYLINE` (`bulge = 1`) vào `CUT` + `DIM`. Kéo thả 1 thanh dịch đồng bộ 2 mặt. |
+| **Thanh V trong** (`inner_v_stiffener`) | Quy cách **`V30×30`** (mặc định) \| `V40×40` \| `V50×50`; dày **`2`** \| `3` \| `4 mm`; chọn 1 trong 4 vách thân (`Trên / Dưới / Trái / Phải`), mặc định căn giữa `L` | 1 thanh thép góc V đơn cắt lọt lòng, hàn áp sát mặt trong thành ống, chỉ trượt dọc theo chiều dài `L` (tự chừa khoảng an toàn tránh chạm bích 2 đầu). | `Tách mảnh`: đi theo vách chủ và **tách trượt vào trong `38 mm`** khỏi mặt tôn.<br>`Mở phôi 3D`: mờ & ẩn hẳn trong `0% → 8%`. | **KHÔNG khoét lỗ**, **KHÔNG ngắt gân**, **KHÔNG trừ `S Phôi`**, **KHÔNG vào DXF**; 2D Viewer chỉ hiện vạch tâm nét đứt tham chiếu (`isReferenceOnly = true`) để kéo trượt dọc `L`. |
+| **Khung V ngoài** (`outer_v_frame`) | Quy cách **`V30×30`** (mặc định) \| `V40×40` \| `V50×50`; dày **`2`** \| `3` \| `4 mm`; mặc định căn giữa `L`; công tắc **`Xỏ tyren qua khung V ngoài`** (**mặc định TẮT**): chọn `M10`/`M12`, trục xuyên, `1..4` thanh & tọa độ ngang từng thanh | Khung thép V khép kín 4 mặt ngoài đồng bộ chuẩn `Bích V ngoài` (`REF_NOTES.md`). Khi **BẬT `Xỏ tyren`**: khoan lỗ xuyên **cả vách tôn lẫn cánh ôm thép V**, mặt trong có keo + long đen + ê-cu trên mặt tôn, **mặt ngoài có long đen + ê-cu tựa trực tiếp mặt ngoài cánh V + nhô đúng `5 mm`**. | `Tách mảnh`: **đứng yên cố định trong khung ống (`stayFixedInDuctFrame = true`)** đồng bộ cả tyren xỏ xuyên.<br>`Mở phôi 3D`: mờ & ẩn hẳn trong `0% → 8%`. | **Khi TẮT `Xỏ tyren`:** KHÔNG khoét lỗ, KHÔNG trừ `S Phôi`, KHÔNG xuất DXF.<br>**Khi BẬT `Xỏ tyren`:** chỉ xuất `2 × N` lỗ tyren (`CUT` + `DIM`) và trừ `2 × N` lỗ vào `S Phôi`; trượt khung dọc `L` kéo đồng bộ khung + tyren + lỗ DXF. |
+
+### 6.3. Giao diện gộp 3 nhóm đồng nhất
+- **Accordion cột trái (`Lỗ & Phụ kiện mặt (N)`), Thẻ nổi mảnh (`Floating Inspector`) và Menu chuột phải mặt (`Context Menu`):** trình bày gọn đúng 3 nhóm:
+  1. **Lỗ & Cổ trích:** `Vuông` | `Tròn` (với `Bóp Elip` gộp bên trong `Tròn`).
+  2. **Phụ kiện gắn mặt:** `Nắp thăm` | `Cửa thăm` | `Ống ren chờ` | `Tai treo`.
+  3. **Gia cường:** `Tyren` | `Thanh V trong` | `Khung V ngoài`.
+- Nút **`Xóa hết`** trên thanh tiêu đề xóa sạch đồng bộ toàn bộ 8A + 8B + 8C.
+
+
 
 
