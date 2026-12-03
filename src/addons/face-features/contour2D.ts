@@ -78,7 +78,8 @@ export interface ProjectedFaceHoles2D {
 export function projectFaceHolesToPiece2D(
   features: readonly ResolvedFaceFeature[],
   toPiece2D: (lx: number, lz: number) => Point2D,
-  faceBoundsPiece2D: { minX: number; maxX: number; minY: number; maxY: number }
+  faceBoundsPiece2D: { minX: number; maxX: number; minY: number; maxY: number },
+  evalXBoundsAtY?: (pieceY: number) => { minX: number; maxX: number }
 ): ProjectedFaceHoles2D {
   const innerContours: EditableContour2D[] = [];
   const dimensions: Dimension2D[] = [];
@@ -95,7 +96,6 @@ export function projectFaceHolesToPiece2D(
   const unitX = { x: uxRaw.x / uxLen, y: uxRaw.y / uxLen };
   const unitZ = { x: uzRaw.x / uzLen, y: uzRaw.y / uzLen };
 
-  const faceW2D = faceBoundsPiece2D.maxX - faceBoundsPiece2D.minX;
   const faceH2D = faceBoundsPiece2D.maxY - faceBoundsPiece2D.minY;
 
   const seenRowDimY = new Set<number>();
@@ -129,25 +129,40 @@ export function projectFaceHolesToPiece2D(
         rf.ovalStraightSMm <= 0.05);
 
     if (isRectShape) {
-      const hx = rf.holeSpanX * 0.5;
-      const hz = rf.holeSpanZ * 0.5;
-      const cornersRaw = [
-        toPiece2D(rf.centerX - hx, rf.centerZ - hz),
-        toPiece2D(rf.centerX + hx, rf.centerZ - hz),
-        toPiece2D(rf.centerX + hx, rf.centerZ + hz),
-        toPiece2D(rf.centerX - hx, rf.centerZ + hz),
-      ];
+      const rotRad = rf.rotationRad ?? 0;
+      const hasRot = Math.abs(rotRad) > 1e-4;
+      const unrotW = rf.unrotatedSpanX ?? rf.holeSpanX;
+      const unrotH = rf.unrotatedSpanZ ?? rf.holeSpanZ;
+      const hx = (hasRot ? unrotW : rf.holeSpanX) * 0.5;
+      const hz = (hasRot ? unrotH : rf.holeSpanZ) * 0.5;
+      const ca = Math.cos(rotRad);
+      const sa = Math.sin(rotRad);
+      const cornersRaw = hasRot
+        ? [
+            toPiece2D(rf.centerX + (-hx) * ca - (-hz) * sa, rf.centerZ + (-hx) * sa + (-hz) * ca),
+            toPiece2D(rf.centerX + hx * ca - (-hz) * sa, rf.centerZ + hx * sa + (-hz) * ca),
+            toPiece2D(rf.centerX + hx * ca - hz * sa, rf.centerZ + hx * sa + hz * ca),
+            toPiece2D(rf.centerX + (-hx) * ca - hz * sa, rf.centerZ + (-hx) * sa + hz * ca),
+          ]
+        : [
+            toPiece2D(rf.centerX - hx, rf.centerZ - hz),
+            toPiece2D(rf.centerX + hx, rf.centerZ - hz),
+            toPiece2D(rf.centerX + hx, rf.centerZ + hz),
+            toPiece2D(rf.centerX - hx, rf.centerZ + hz),
+          ];
       bboxMinX = Math.min(...cornersRaw.map((p) => p.x));
       bboxMaxX = Math.max(...cornersRaw.map((p) => p.x));
       bboxMinY = Math.min(...cornersRaw.map((p) => p.y));
       bboxMaxY = Math.max(...cornersRaw.map((p) => p.y));
 
-      const rectPts: Point2D[] = [
-        { x: round3(bboxMinX), y: round3(bboxMinY) },
-        { x: round3(bboxMaxX), y: round3(bboxMinY) },
-        { x: round3(bboxMaxX), y: round3(bboxMaxY) },
-        { x: round3(bboxMinX), y: round3(bboxMaxY) },
-      ];
+      const rectPts: Point2D[] = hasRot
+        ? cornersRaw.map((p) => ({ x: round3(p.x), y: round3(p.y) }))
+        : [
+            { x: round3(bboxMinX), y: round3(bboxMinY) },
+            { x: round3(bboxMaxX), y: round3(bboxMinY) },
+            { x: round3(bboxMaxX), y: round3(bboxMaxY) },
+            { x: round3(bboxMinX), y: round3(bboxMaxY) },
+          ];
       const vertices: EditableVertex2D[] = rectPts.map((p, i) => ({
         id: `${cid}-v${i}`,
         x: p.x,
@@ -163,6 +178,15 @@ export function projectFaceHolesToPiece2D(
       }));
       const w2d = round3(bboxMaxX - bboxMinX);
       const h2d = round3(bboxMaxY - bboxMinY);
+      let axisXDirX: number | undefined;
+      let axisXDirY: number | undefined;
+      if (hasRot) {
+        const axVecX = cornersRaw[1].x - cornersRaw[0].x;
+        const axVecY = cornersRaw[1].y - cornersRaw[0].y;
+        const axLen = Math.hypot(axVecX, axVecY) || 1;
+        axisXDirX = round3(axVecX / axLen);
+        axisXDirY = round3(axVecY / axLen);
+      }
       const vSpecLbl = (feat.stiffenerVSpec ?? 'V30x30').replace('x', '×');
       const rectLabel = isRefOnly
         ? cat === 'inner_v_stiffener'
@@ -190,6 +214,14 @@ export function projectFaceHolesToPiece2D(
           cy: round3(c.y),
           widthMm: w2d,
           heightMm: h2d,
+          ...(hasRot
+            ? {
+                axisXDirX,
+                axisXDirY,
+                unrotatedWidthMm: round3(unrotW),
+                unrotatedHeightMm: round3(unrotH),
+              }
+            : {}),
         },
       };
     } else if (isRoundShape) {
@@ -313,10 +345,14 @@ export function projectFaceHolesToPiece2D(
     // Emit clean, non-cluttered hole size & edge-position dimensions (tier: 'hole')
     const wSpan = bboxMaxX - bboxMinX;
     const hSpan = bboxMaxY - bboxMinY;
+    const localXBounds = evalXBoundsAtY
+      ? evalXBoundsAtY(c.y)
+      : { minX: faceBoundsPiece2D.minX, maxX: faceBoundsPiece2D.maxX };
+    const localFaceW2D = localXBounds.maxX - localXBounds.minX;
     const roomAbove = bboxMinY - faceBoundsPiece2D.minY;
     const roomBelow = faceBoundsPiece2D.maxY - bboxMaxY;
-    const roomLeft = bboxMinX - faceBoundsPiece2D.minX;
-    const roomRight = faceBoundsPiece2D.maxX - bboxMaxX;
+    const roomLeft = bboxMinX - localXBounds.minX;
+    const roomRight = localXBounds.maxX - bboxMaxX;
 
     // 1. Hole width / diameter dimension (include Ø12 M10 & Ø14 M12 tie-rod holes cleanly!)
     const hDimOffset = roomAbove >= 36 ? -24 : roomBelow >= 36 ? 24 : -18;
@@ -383,8 +419,8 @@ export function projectFaceHolesToPiece2D(
       // Horizontal position dim from nearest vertical face edge (e.g. Trái / Phải / Trên / Dưới)
       const useLeftEdge = roomLeft <= roomRight && roomLeft >= 12;
       const useRightEdge = !useLeftEdge && roomRight >= 12;
-      if (emitColDim && (useLeftEdge || useRightEdge) && faceW2D >= 80) {
-        const xEdge = useLeftEdge ? faceBoundsPiece2D.minX : faceBoundsPiece2D.maxX;
+      if (emitColDim && (useLeftEdge || useRightEdge) && localFaceW2D >= 80) {
+        const xEdge = useLeftEdge ? localXBounds.minX : localXBounds.maxX;
         const xHoleEdge = useLeftEdge ? bboxMinX : bboxMaxX;
         const dist = Math.abs(xHoleEdge - xEdge);
         if (dist >= 10) {
@@ -475,6 +511,20 @@ function getBlockedIntervalsOnHole(
   const dy = line.y2 - line.y1;
 
   if (prim.kind === 'rect') {
+    if (prim.axisXDirX !== undefined && prim.axisXDirY !== undefined) {
+      const ux = prim.axisXDirX;
+      const uy = prim.axisXDirY;
+      const vx = -uy;
+      const vy = ux;
+      const hw = (prim.unrotatedWidthMm ?? prim.widthMm) * 0.5 + clearanceMm;
+      const hh = (prim.unrotatedHeightMm ?? prim.heightMm) * 0.5 + clearanceMm;
+      const axLoc = (line.x1 - prim.cx) * ux + (line.y1 - prim.cy) * uy;
+      const ayLoc = (line.x1 - prim.cx) * vx + (line.y1 - prim.cy) * vy;
+      const dxLoc = dx * ux + dy * uy;
+      const dyLoc = dx * vx + dy * vy;
+      const hit = intersectSegmentWithBox(axLoc, ayLoc, dxLoc, dyLoc, -hw, hw, -hh, hh);
+      return hit ? [hit] : [];
+    }
     const hw = prim.widthMm * 0.5 + clearanceMm;
     const hh = prim.heightMm * 0.5 + clearanceMm;
     const hit = intersectSegmentWithBox(

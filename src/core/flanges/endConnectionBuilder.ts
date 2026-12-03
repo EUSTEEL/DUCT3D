@@ -1858,6 +1858,7 @@ export function buildSingleEndAccessories(params: {
   seamLockProgress: number;
   explodeRatio: number;
   endCapPartCode?: string;
+  customEndCapPlateBuilder?: EndCapCutoutPlateBuilder;
 }): BuiltAccessoryMesh[] {
   const {
     endKey,
@@ -1874,6 +1875,7 @@ export function buildSingleEndAccessories(params: {
     seamLockProgress,
     explodeRatio,
     endCapPartCode,
+    customEndCapPlateBuilder,
   } = params;
 
   const L = Math.abs(zPlaneMm) * 2;
@@ -1915,7 +1917,8 @@ export function buildSingleEndAccessories(params: {
           seamLockProgress,
           explodeRatio,
           ribPitchMm,
-          endCapPartCode
+          endCapPartCode,
+          customEndCapPlateBuilder
         )
       );
       break;

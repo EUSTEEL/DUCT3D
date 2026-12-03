@@ -17,17 +17,26 @@ import {
 import { DEFAULT_WORKSHOP_SETTINGS, getActiveSheetDimensions } from '../../core/rules/workshopSettings';
 import type {
   CornerId,
+  DuctConfig,
   EndConnectionConfig,
+  FaceId,
   SeamType,
   WallId,
   WorkshopSettings,
 } from '../../core/types/duct';
+import {
+  clipRibLinesAgainstHoles2D,
+  projectFaceHolesToPiece2D,
+  resolveFeaturesForFace,
+} from '../../addons/face-features';
+import type { FaceHostAdapter } from '../../addons/face-features/types';
 import type {
   Callout2D,
   Dimension2D,
   EditableContour2D,
   EditableSegment2D,
   EditableVertex2D,
+  FaceHitZone2D,
   FlatPatternDocument,
   FlatPatternPiece,
   Line2D,
@@ -42,8 +51,13 @@ import type {
 import {
   computeWallProfileBreakdown,
   evalWallTransverseBoundsAtZ,
+  unfoldedVToWorldZ,
   worldZToUnfoldedV,
 } from './faceGeometry';
+import {
+  createReducerFaceHostAdapter,
+  toReducerFeatureBridgeConfig,
+} from './reducerFeatureHost';
 import {
   getEndSeamStopMm,
   getWallSeamAllowance,
@@ -548,6 +562,8 @@ function buildReducerEndCapPiece(
   capHBase: number,
   conn: EndConnectionConfig,
   config: ReducerConfig,
+  bridgeCfg: DuctConfig,
+  featureHost: FaceHostAdapter,
   sheetW: number,
   sheetL: number,
   settings: WorkshopSettings
@@ -621,7 +637,7 @@ function buildReducerEndCapPiece(
   addCapEdge(seamR, rightA, [{ x: xR, y: yT }, { x: widthMm, y: yT }, { x: widthMm, y: yB }, { x: xR, y: yB }], { x1: xR, y1: yT, x2: xR, y2: yB });
 
   // Straight stiffener ribs parallel to longer side
-  const ribLines: Line2D[] = [];
+  let ribLines: Line2D[] = [];
   const ribAlongX = capWBase >= capHBase;
   const ribSpanPerp = ribAlongX ? capHBase : capWBase;
   const ribLayout = computeRibLayout(ribSpanPerp, config.stiffenerRibs, settings.ribPitchMm);
@@ -636,7 +652,35 @@ function buildReducerEndCapPiece(
     }
   }
 
-  const areaM2 = computePolygonAreaMm2(polygon) / 1_000_000;
+  // Phase 8 selective cutouts & Tai treo reference projection on detached End Cap
+  const capFace: FaceId = endKey === 'c1' ? 'cap_c1' : 'cap_c2';
+  const faceHitZones: FaceHitZone2D[] = [
+    { face: capFace, x: xL, y: yT, w: capWBase, h: capHBase },
+  ];
+  const capFeatures = resolveFeaturesForFace(bridgeCfg, capFace, featureHost);
+  const capProj = projectFaceHolesToPiece2D(
+    capFeatures,
+    (lx, lz) => ({
+      x: xL + capWBase * 0.5 + lx,
+      y: endKey === 'c1' ? yT + capHBase * 0.5 - lz : yT + capHBase * 0.5 + lz,
+    }),
+    { minX: xL, maxX: xR, minY: yT, maxY: yB }
+  );
+  const innerContours = capProj.innerContours;
+  if (innerContours.length > 0) {
+    ribLines = clipRibLinesAgainstHoles2D(ribLines, innerContours);
+  }
+  let cutoutAreaM2 = 0;
+  let cutoutCount = 0;
+  for (const rf of capFeatures) {
+    if (rf.cutsHole) {
+      cutoutAreaM2 += rf.cutoutAreaM2;
+      cutoutCount++;
+    }
+  }
+
+  const grossAreaM2 = computePolygonAreaMm2(polygon) / 1_000_000;
+  const areaM2 = Math.max(0, grossAreaM2 - cutoutAreaM2);
   const bendCount = [topA, botA, leftA, rightA].filter((a) => a > 0).length;
   const limitCheck = evaluateReducerSheetLimit(
     widthMm,
@@ -653,6 +697,7 @@ function buildReducerEndCapPiece(
     { axis: 'horizontal', start: xL, end: xR, anchor: 0, offset: -36, label: `${endKey === 'c1' ? 'A' : 'C'}=${fmtMm(capWBase)}`, tier: 'segment' },
     { axis: 'vertical', start: 0, end: heightMm, anchor: 0, offset: -74, label: fmtMm(heightMm), tier: 'total', accent: 'sky' },
     { axis: 'vertical', start: yT, end: yB, anchor: 0, offset: -36, label: `${endKey === 'c1' ? 'B' : 'D'}=${fmtMm(capHBase)}`, tier: 'segment' },
+    ...capProj.dimensions,
   ];
 
   return {
@@ -667,10 +712,14 @@ function buildReducerEndCapPiece(
     widthMm,
     heightMm,
     areaM2,
+    ...(cutoutAreaM2 > 0 ? { cutoutAreaM2 } : {}),
+    ...(cutoutCount > 0 ? { cutoutCount } : {}),
     bendCount,
     originX: 0,
     originY: 0,
     outerContour: contour,
+    ...(innerContours.length > 0 ? { innerContours } : {}),
+    faceHitZones,
     cutPolygon: polygon,
     zoneFills,
     bendLines: [],
@@ -708,6 +757,8 @@ export function buildReducerFlatPattern(
   const seams = resolveReducerSeams(config);
   const seamMap = new Map<CornerId, ReducerCornerSeam>(seams.map((s) => [s.cornerId, s]));
   const transitions = resolveWallTransitions(config);
+  const bridgeCfg = toReducerFeatureBridgeConfig(config);
+  const featureHost = createReducerFaceHostAdapter(config);
   const ribWorldZs = computeRibLayout(config.L, config.stiffenerRibs, workshopSettings.ribPitchMm).zPositionsMm;
 
   const halfL = config.L * 0.5;
@@ -1083,18 +1134,71 @@ export function buildReducerFlatPattern(
       });
     }
 
+    // Phase 8 selective 2D cutout projection, trapezoidal horizontal edge dims, rib clipping, & S Phôi deduction
+    const innerContours: EditableContour2D[] = [];
+    const faceHitZones: FaceHitZone2D[] = [];
+    let cutoutAreaM2 = 0;
+    let cutoutCount = 0;
+
+    for (let i = 0; i < walls.length; i++) {
+      const w = walls[i];
+      const p = profiles[i];
+      const sh = wallXShifts[i];
+      const wallMinX = Math.min(topX0[i], botX0[i]) + shiftX;
+      const wallMaxX = Math.max(topX1[i], botX1[i]) + shiftX;
+      faceHitZones.push({
+        face: w,
+        x: wallMinX,
+        y: bodyTopY,
+        w: Math.max(1, wallMaxX - wallMinX),
+        h: Math.max(1, bodyBotY - bodyTopY),
+      });
+
+      const wallFeatures = resolveFeaturesForFace(bridgeCfg, w, featureHost);
+      if (wallFeatures.length > 0) {
+        const proj = projectFaceHolesToPiece2D(
+          wallFeatures,
+          (lx, lz) => ({
+            x: lx + sh + shiftX,
+            y: lz + L_dev * 0.5 + shiftY,
+          }),
+          { minX: wallMinX, maxX: wallMaxX, minY: bodyTopY, maxY: bodyBotY },
+          (pieceY: number) => {
+            const v = Math.max(0, Math.min(L_dev, pieceY - shiftY));
+            const wz = unfoldedVToWorldZ(v, p, config.L);
+            const b = evalWallTransverseBoundsAtZ(w, wz, config, transitions);
+            return { minX: b.uStart + sh + shiftX, maxX: b.uEnd + sh + shiftX };
+          }
+        );
+        innerContours.push(...proj.innerContours);
+        dimensions.push(...proj.dimensions);
+        for (const rf of wallFeatures) {
+          if (rf.cutsHole) {
+            cutoutAreaM2 += rf.cutoutAreaM2;
+            cutoutCount++;
+          }
+        }
+      }
+    }
+
+    const clippedRibs =
+      innerContours.length > 0
+        ? clipRibLinesAgainstHoles2D(shiftedRibs, innerContours)
+        : shiftedRibs;
+
     const leftAllowInfo = getWallSeamAllowance(leftSeam, leftWall);
     const rightAllowInfo = getWallSeamAllowance(rightSeam, rightWall);
     const subtitle = `${walls.map((w) => WALL_LABELS[w]).join(' + ')} • ${leftAllowInfo.label} / ${rightAllowInfo.label}`;
 
-    const areaM2 = computePolygonAreaMm2(polygon) / 1_000_000;
+    const grossAreaM2 = computePolygonAreaMm2(polygon) / 1_000_000;
+    const areaM2 = Math.max(0, grossAreaM2 - cutoutAreaM2);
     const limitCheck = evaluateReducerSheetLimit(
       widthMm,
       heightMm,
       sheetW,
       sheetL,
       workshopSettings.rollFormerLimitMm,
-      shiftedRibs.length > 0,
+      clippedRibs.length > 0,
       heightMm
     );
 
@@ -1117,15 +1221,19 @@ export function buildReducerFlatPattern(
       widthMm,
       heightMm,
       areaM2,
+      ...(cutoutAreaM2 > 0 ? { cutoutAreaM2 } : {}),
+      ...(cutoutCount > 0 ? { cutoutCount } : {}),
       bendCount,
       originX: 0,
       originY: 0,
       outerContour: contour,
+      ...(innerContours.length > 0 ? { innerContours } : {}),
+      faceHitZones,
       cutPolygon: polygon,
       zoneFills: shiftedZones,
       bendLines: shiftedBends,
       foldLines: shiftedFolds,
-      ribLines: shiftedRibs,
+      ribLines: clippedRibs,
       wallLabels: shiftedWallLabels,
       dimensions,
       callouts: shiftedCallouts,
@@ -1145,6 +1253,8 @@ export function buildReducerFlatPattern(
         config.B,
         config.c1,
         config,
+        bridgeCfg,
+        featureHost,
         sheetW,
         sheetL,
         workshopSettings
@@ -1160,6 +1270,8 @@ export function buildReducerFlatPattern(
         config.D,
         config.c2,
         config,
+        bridgeCfg,
+        featureHost,
         sheetW,
         sheetL,
         workshopSettings

@@ -1,7 +1,7 @@
 # EUSTEEL DUCT3D — Tài Liệu Đồng Bộ Trạng Thái Chuẩn (`SYNC_FOR_GEMINI.md`)
 
-> **Nguồn sự thật:** Đọc trực tiếp từ mã nguồn thực tế trên nhánh `main` sau mốc hoàn thành **Phân hệ 8 — Đợt 8A, Đợt 8B & Đợt 8C (Lỗ trổ, Cổ trích thẳng rời, Nắp thăm, Cửa thăm Tôn & EI, Ống ren chờ, Tai treo V/U đối xứng 4 góc, Tyren tăng cứng 7 mẫu chuẩn xưởng, Thanh V gia cường lòng trong & Khung V gia cường ngoài kèm tùy chọn Xỏ tyren qua khung V ngoài)**, đối chiếu cùng `git log`, `REF_NOTES.md`, `docs/ref-notes/face-features.md` và `docs/08_SPEC_GAN_MAT.md`.
-> **Phạm vi hiện tại:** Kiến trúc 3 lớp cắm–rút sạch (`core` / `products` / `addons`) + **Ống vuông thẳng** hoàn thiện đầy đủ (3D cấu tạo thực tế xưởng, Mở phôi 3D 60fps, Ghép mảnh tự do 4–5–6 mặt, Trải phẳng 2D & Xuất DXF `AC1021`) + **Phân hệ 8 — Đợt 8A, 8B & 8C (`src/addons/face-features/`)** gắn nhiều lỗ trổ, cổ trích thẳng rời, 4 phụ kiện gắn mặt (`Nắp thăm`, `Cửa thăm tôn / EI`, `Ống ren chờ`, `Tai treo V / U`) và 3 chi tiết gia cường (`Tyren tăng cứng`, `Thanh V trong`, `Khung V ngoài` + công tắc `Xỏ tyren qua khung V ngoài`) lên ống gió, với hoạt ảnh `Mở phôi 3D` ẩn hẳn toàn bộ phụ kiện/gia cường và `Tách mảnh` 60fps (`Tyren` & `Khung V ngoài` cố định trong khung ống, `Thanh V trong` tách vào trong `38 mm`, `Cửa thăm` mở `90°`, `Nắp thăm` tách `+115 mm`), cùng cổng `FaceMirrorCapability` + `clampToFaceBounds` + `TIE_ROD_LAYOUT_SPEC` sẵn sàng cho Nhịp 2–3 (`Côn thu`, `Cút`, `Z`, `Tê`) + Menu cây 7 nhóm sản phẩm (1 sẵn sàng, 19 mục `Chặng sau`) + khung chờ cho Cổ liền mảnh, Giật về cổ, Vách ngăn, Chân rẽ côn và `insulation-ei`.
+> **Nguồn sự thật:** Đọc trực tiếp từ mã nguồn thực tế trên nhánh `main` sau mốc hoàn thành **Chặng Nhịp 2 — Đợt 2A (Sản phẩm `Côn thu vuông - vuông` Lượt 2A-1 + Đấu nối chọn lọc Phân hệ 8 Lượt 2A-2 + Sửa Tyren trục `Trái ↔ Phải` & Nâng cấp `Xoay 90°` / `Xoay tự do` hít 4 cạnh cho `Tai treo` & `Cửa thăm`)**, đối chiếu cùng `git log`, `REF_NOTES.md`, `docs/ref-notes/con-thu.md`, `docs/03_SPEC_CON_THU.md`, `docs/ref-notes/face-features.md` và `docs/08_SPEC_GAN_MAT.md`.
+> **Phạm vi hiện tại:** Kiến trúc 3 lớp cắm–rút sạch (`core` / `products` / `addons`) + **2 sản phẩm sẵn sàng** (**`Ống vuông thẳng`** đầy đủ Đợt 8A/8B/8C & **`Côn thu vuông - vuông`** đầy đủ 5 dạng Cân / Phẳng 1–2–3 mặt / Lệch tự do, `L_min` thông minh, `Mặt chuyển vuông`, công tắc `Kéo thả mặt bích`, nút `Về mặc định`, Mở phôi 3D 60fps, Trải phẳng 2D hình thang & Xuất DXF `AC1021`, đấu nối chọn lọc Phân hệ 8 gồm Lỗ/Cổ trích, Nắp thăm, Cửa thăm xoay tự do hít 4 cạnh, Tai treo V/U tự căn vuông góc cạnh mí vát & xoay tự do, Tyren tăng cứng đầu uốn `50–100 mm` chuẩn cả 2 trục `Trên ↔ Dưới` & `Trái ↔ Phải`) + Menu cây 7 nhóm sản phẩm (**2 sẵn sàng**, 18 mục `Chặng sau`).
 
 ---
 
@@ -15,78 +15,88 @@
 - `SYNC_FOR_GEMINI.md` — File đồng bộ trạng thái chuẩn hiện tại (tài liệu này).
 - `docs/ARCHITECTURE.md` — Kiến trúc 3 lớp cắm–rút, cây Menu 7 nhóm sản phẩm, quy ước nhãn tiếng Việt & quy trình Preview/Phát hành GitHub Pages (§5).
 - `docs/01_SPEC_CORE.md` — Quy chuẩn lõi kỹ thuật dùng chung (vật liệu, bích, mí, FoldGraph, 2D & DXF).
+- `docs/03_SPEC_CON_THU.md` — Đặc tả kỹ thuật sản phẩm `Côn thu vuông - vuông` (Đợt 2A: hình học 5 dạng, `L_min` thông minh, bích bù góc liền thân, chia mảnh 2/3/4 mảnh, 2D hình thang & DXF, đấu nối chọn lọc Phân hệ 8).
+- `docs/ref-notes/con-thu.md` — Ghi chú đối chiếu 4 ảnh chụp thực tế xưởng cho `Côn thu vuông cân` (2 đầu bích song song, bích TDC liền thân tự bẻ bù góc không chừa cổ thẳng, chia 4 mảnh ghép mí gò Pittsburgh).
 - `docs/08_SPEC_GAN_MAT.md` — Đặc tả kỹ thuật Phân hệ 8 — Gắn mặt & Gia cường (Đợt 8A + Đợt 8B + Đợt 8C: Lỗ trổ, Cổ trích thẳng rời, Nắp thăm, Cửa thăm Tôn & EI, Ống ren chờ, Tai treo V/U, Tyren tăng cứng, Thanh V trong, Khung V ngoài & kiến trúc đối xứng/neo mép/kẹp biên).
-- `docs/ref-notes/face-features.md` — Ghi chú đối chiếu ảnh chụp xưởng thực tế cho Đợt 8A (Cổ tròn, Cổ Elip Oval dẹt Dạng 1, Cổ vuông thẳng rời), Đợt 8B (Nắp thăm bulong tai chuồn, Cửa thăm lắp chìm Tôn/EI, Ống ren chờ, Tai treo V & U chữ `⊂`) & Đợt 8C (4 ảnh thực tế Tyren tăng cứng, Thanh V lòng trong, Khung V ngoài + Xỏ tyren).
+- `docs/ref-notes/face-features.md` — Ghi chú đối chiếu ảnh chụp xưởng thực tế cho Đợt 8A, Đợt 8B & Đợt 8C.
 
 ### Cây thư mục `src/` (Kiến trúc 3 lớp)
 ```text
 src/
 ├── main.tsx                                    # Điểm khởi chạy React 19 gắn vào #root
-├── App.tsx                                     # Điều phối activeProduct, DuctConfig, WorkshopSettings, dragSnapStep, 3D/2D viewport, Ghép tự do & CRUD/Thay mẫu Tyren/Xóa hết/Kéo thả phụ kiện & gia cường
+├── App.tsx                                     # Điều phối activeProduct (Ống vuông thẳng | Côn thu vuông - vuông), WorkshopSettings, dragSnapStep, flangeDragEnabled, 3D/2D viewport & CRUD/Xoay/Kéo thả phụ kiện
 ├── index.css                                   # Tailwind CSS v4 + nền studio 3D/2D, scrollbar và slider tùy biến
 ├── core/                                       # LÕI DÙNG CHUNG (import một chiều — mọi sản phẩm & addon dùng chung)
 │   ├── constants.ts                            # Hằng số hình học lõi (MM_TO_M = 0.001)
 │   ├── types/
 │   │   ├── duct.ts                             # Kiểu dữ liệu ống, vật liệu, đầu kết nối, FoldEdgeId, WorkshopSettings, SelectionTarget (gồm 'feature'), faceFeatures
-│   │   ├── flatPattern2d.ts                    # Kiểu dữ liệu 2D phẳng mở (EditableContour2D, CutoutPrimitive2D, isReferenceOnly cho Tai treo/Thanh V/Khung V, faceUnitX/Z cho kéo 2D, cutoutAreaM2, Dimension2D)
-│   │   └── product.ts                          # Kiểu ProductGroupId (7 nhóm), ProductStatus, ProductCapabilities, ProductDefinition
+│   │   ├── flatPattern2d.ts                    # Kiểu dữ liệu 2D phẳng mở (EditableContour2D, CutoutPrimitive2D kèm axisXDirX/Y & unrotatedWidth/Height cho lỗ/tai xoay, isReferenceOnly, faceUnitX/Z, cutoutAreaM2, Dimension2D)
+│   │   └── product.ts                          # Kiểu ProductGroupId (7 nhóm), ProductStatus, ProductCapabilities (kèm supportedFeatureKinds), ProductDefinition
 │   ├── rules/
 │   │   ├── workshopSettings.ts                 # Hằng số & lưu/đọc localStorage (eusteel_duct3d_workshop_settings_v1) cho Cài đặt xưởng
-│   │   ├── ductRules.ts                        # Vật liệu, nhãn tiếng Việt chuẩn (END_LABELS, CORNER_SHORT_LABELS), chia mảnh, gân, S Phôi (trừ lỗ thực gồm 2 lỗ/tyren, bỏ qua Tai treo/V) & LSX
+│   │   ├── ductRules.ts                        # Vật liệu, nhãn tiếng Việt chuẩn (END_LABELS, CORNER_SHORT_LABELS), chia mảnh, gân, S Phôi & LSX
 │   │   └── endConnectionRules.ts               # Quy tắc bù phôi (+mm), khấu góc, kích thước 9 loại đầu kết nối
 │   ├── foldGraph/
 │   │   └── foldGraph.ts                        # Đồ thị Mặt–Cạnh 4/5/6 mặt, tự mở mí vòng kín, nhãn tiếng Việt chuẩn cho mặt & cạnh
 │   ├── flanges/
-│   │   └── endConnectionBuilder.ts             # Dựng mesh 3D chi tiết rời (4 ke góc TDC, Bích V/U rời, khung lưới LCCT, mảnh bịt rời) + helper tái sử dụng cho đầu cổ vuông
+│   │   └── endConnectionBuilder.ts             # Dựng mesh 3D chi tiết rời (4 ke góc TDC, Bích V/U rời, khung lưới LCCT, mảnh bịt rời kèm callback lỗ khoét tùy biến) + helper đầu cổ vuông
 │   ├── export/
-│   │   ├── dxfExporter.ts                      # Xuất ASCII DXF AutoCAD 2021 (AC1021) & Bodor Thinker (2 layer CUT + DIM; LWPOLYLINE cung bulge=1; loại trừ tuyệt đối isReferenceOnly: Tai treo, Thanh V trong, Khung V ngoài)
-│   │   └── flatPatternSvgExport.ts             # Tiện ích dựng path hình học & bản in/lưu PDF (lỗ khoét nét liền; dấu tham chiếu Tai treo / Thanh V / Khung V nét đứt chỉ hiển thị trên 2D Viewer)
+│   │   ├── dxfExporter.ts                      # Xuất ASCII DXF AutoCAD 2021 (AC1021) & Bodor Thinker (2 layer CUT + DIM; LWPOLYLINE cung bulge=1 & hình chữ nhật xoay 4 đỉnh; loại trừ tuyệt đối isReferenceOnly)
+│   │   └── flatPatternSvgExport.ts             # Tiện ích dựng path hình học & bản in/lưu PDF
 │   ├── materials/
 │   │   ├── galvanizedMaterial.ts               # Vật liệu PBR procedural: Tôn Mạ Kẽm hoa nhỏ, Inox & 6 vùng Tô màu kỹ thuật
 │   │   └── faceLabelTexture.ts                 # Texture nhãn đánh dấu lòng trong 1-A, 1-B... (canvas decal)
 │   ├── scene/
-│   │   ├── sceneContext.ts                     # React Context chia sẻ thao tác chuột phải, khóa tạm OrbitControls & thẻ số nổi kéo thả 3D
-│   │   └── DuctScene.tsx                       # Canvas Three.js, ánh sáng HDRI, Grid/ContactShadows, OrbitControls (khóa đồng bộ khi kéo), Right-drag Pan & tooltip kéo 3D
+│   │   ├── sceneContext.ts                     # React Context chia sẻ thao tác chuột phải, khóa tạm OrbitControls & thẻ số nổi kéo thả/xoay 3D
+│   │   └── DuctScene.tsx                       # Canvas Three.js, ánh sáng HDRI, Grid/ContactShadows, OrbitControls, Right-drag Pan & tooltip kéo/xoay 3D
 │   └── ui/
 │       ├── LeftSidebar.tsx                     # Khung cột trái 320px: Brand + ProductSelector + 3 tab (Thông số | Nhập LSX | S Phôi)
 │       ├── ProductSelector.tsx                 # Menu chọn sản phẩm dạng cây 7 nhóm đọc tự động từ products/registry.ts
 │       ├── TopToolbar.tsx                      # Thanh công cụ viewport đọc capabilities (3D/2D/Song song, vật liệu, gò mí, Tách mảnh, Mở phôi 3D)
-│       ├── ViewportOverlays.tsx                # Nút mở lại sidebar, thẻ đối tượng đang chọn (đủ nhãn Đợt 8A/8B/8C), thanh chọn bước kéo lưới (10/20/50/Tự do), chú giải màu & preset camera
-│       ├── FlatPattern2DViewer.tsx             # Trình xem 2D cắm–rút (Zoom/Pan, chọn 2 chiều, kéo thả trực tiếp lỗ & dấu định vị 2D theo data-contour-id + tooltip nổi, Tải DXF, In/Lưu PDF)
-│       ├── SelectionContextUI.tsx              # Menu chuột phải & Thẻ chỉnh nhanh nổi gộp 3 nhóm đồng nhất (Lỗ & Cổ trích | Phụ kiện gắn mặt | Gia cường)
+│       ├── ViewportOverlays.tsx                # Nút mở lại sidebar, thẻ đối tượng đang chọn, thanh chọn bước kéo lưới, công tắc Kéo thả mặt bích (Côn thu), chú giải màu & preset camera
+│       ├── FlatPattern2DViewer.tsx             # Trình xem 2D cắm–rút (Zoom/Pan, chọn 2 chiều, kéo thả trực tiếp lỗ & dấu định vị 2D, tâm chữ thập xoay theo góc lỗ/tai, Tải DXF, In/Lưu PDF)
+│       ├── SelectionContextUI.tsx              # Menu chuột phải & Thẻ chỉnh nhanh nổi tự lọc theo supportedFeatureKinds của sản phẩm
 │       ├── EndConnectionPanel.tsx              # Bảng chọn đầy đủ 9 loại đầu kết nối (Kết nối 1 / Kết nối 2) & thông số riêng
 │       ├── WorkshopSettingsModal.tsx           # Popup Cài đặt xưởng (khổ lăn gân, bước gân, khổ tấm Tôn/Inox)
 │       └── NumericDraftInput.tsx               # Ô nhập số cho phép gõ tay tự do, xóa trắng, Enter/Blur xác nhận và kẹp min/max
 ├── products/                                   # CÁC SẢN PHẨM CẮM–RÚT
-│   ├── registry.ts                             # Sổ đăng ký trung tâm 7 nhóm sản phẩm (20 mục) & cờ capabilities
-│   └── ong-vuong-thang/                        # Sản phẩm đang chạy: Ống vuông thẳng (đã đấu nối Phân hệ 8 — Đợt 8A, 8B & 8C)
-│       ├── index.ts                            # Đăng ký ONG_VUONG_THANG_PRODUCT & re-export module
-│       ├── geometry3D.ts                       # Hệ bản lề 6 mặt 60fps + khoét lỗ 3D xuyên vách, ngắt gân 3D, dựng Cổ trích, 4 phụ kiện 8B & 3 gia cường 8C (subAccessories + animatedParts + stayFixedInDuctFrame)
-│       ├── flatPattern2D.ts                    # Trải phẳng 2D (tuyến tính, bịt rời, Euler-Tour 5–6 mặt) + chiếu lỗ (gồm 2 mặt tyren) & dấu tham chiếu, ngắt gân 2D & trừ S Phôi
-│       ├── DuctAssembly.tsx                    # Render cây bản lề 3D + phụ kiện/gia cường 60fps: ẩn hẳn khi Mở phôi 3D (0%->8%), cố định Tyren & Khung V ngoài / tách Thanh V trong -38 mm / mở cánh Cửa thăm 90° / tách Nắp thăm +115 mm khi Tách mảnh + kéo thả 3D
-│       └── ui/
-│           ├── ParamsTab.tsx                   # Tab Thông số: Preset, W/H/L, vật liệu/độ dày, Kết nối 1/2, chia mảnh + Ghép tự do 2×2, mí, accordion Lỗ & Phụ kiện mặt (N) + nút Xóa hết, gân
-│           ├── LsxTab.tsx                      # Tab Nhập LSX nhanh bằng chuỗi tiếng Việt + sao chép/nhập JSON (bảo toàn faceFeatures)
-│           └── BlankAnalysisTab.tsx            # Tab S Phôi: tính tổng diện tích m² đã trừ diện tích lỗ khoét thực (gồm 2 lỗ/tyren, bỏ qua Tai treo/V, tuyệt đối không kg), L phôi, kiểm tra khổ & bảng mảnh
+│   ├── registry.ts                             # Sổ đăng ký trung tâm 7 nhóm sản phẩm (20 mục: 2 sẵn sàng, 18 Chặng sau) & cờ capabilities
+│   ├── ong-vuong-thang/                        # Sản phẩm 1: Ống vuông thẳng (đủ Đợt 8A, 8B & 8C + vòng xoay 3D Cửa thăm/Tai treo)
+│   │   ├── index.ts                            # Đăng ký ONG_VUONG_THANG_PRODUCT & re-export module
+│   │   ├── geometry3D.ts                       # Hệ bản lề 6 mặt 60fps + khoét lỗ thật xuyên vách, ngắt gân 3D, phụ kiện 8B & gia cường 8C
+│   │   ├── flatPattern2D.ts                    # Trải phẳng 2D (tuyến tính, bịt rời, Euler-Tour 5–6 mặt) + chiếu lỗ/dấu tham chiếu, ngắt gân 2D & trừ S Phôi
+│   │   ├── DuctAssembly.tsx                    # Render cây bản lề 3D + phụ kiện/gia cường 60fps + kéo thả 3D + FeatureRotateGizmo3D
+│   │   └── ui/                                 # ParamsTab.tsx, LsxTab.tsx, BlankAnalysisTab.tsx
+│   └── con-thu-vuong-vuong/                    # Sản phẩm 2: Côn thu vuông - vuông (Đợt 2A-1 + 2A-2 hoàn chỉnh)
+│       ├── index.ts                            # Đăng ký CON_THU_VUONG_VUONG_PRODUCT (supportedFeatureKinds chọn lọc)
+│       ├── types.ts                            # ReducerConfig, ReducerFormKind (5 dạng), SquareTransitionConfig, ReducerFaceDescriptor
+│       ├── rules.ts                            # 5 dạng côn, L_min thông minh (getMinValidLengthMm), hít từ tính kéo mặt bích, chia 2/3/4 mảnh, mí ghép & LSX
+│       ├── faceGeometry.ts                     # Hệ trục từng vách côn/phẳng, WallProfileBreakdown (thân vát + cổ chuyển vuông C1/C2), biến đổi hình thang 3D↔2D
+│       ├── reducerFeatureHost.ts               # FaceHostAdapter cho Côn thu: biên hình thang từng mặt, evalSideEdgePerpAnglesRad, giải hình học Tyren đầu uốn 50–100 mm cả 2 trục Trên↔Dưới & Trái↔Phải
+│       ├── geometry3D.ts                       # Hệ bản lề mở phôi 3D 60fps (bích tự bẻ bù góc liền thân, 2/3/4 mảnh, lỗ khoét 3D trên vách vát & cổ chuyển vuông, ngắt gân 3D, phụ kiện & Tyren)
+│       ├── flatPattern2D.ts                    # Trải phẳng 2D hình thang + đoạn chuyển vuông + chiếu lỗ/dấu tham chiếu xoay góc + ngắt gân 2D + trừ S Phôi + xuất DXF
+│       ├── ReducerAssembly.tsx                 # Render 3D 60fps + kéo thả mặt bích (tự loại trừ lẫn nhau với kéo lỗ) + kéo thả lỗ 3D + FeatureRotateGizmo3D
+│       └── ui/                                 # ReducerParamsTab.tsx (có Về mặc định), ReducerLsxTab.tsx, ReducerBlankAnalysisTab.tsx, ReducerSelectionUI.tsx
 └── addons/                                     # MÔ-ĐUN MỞ RỘNG TÁI SỬ DỤNG CHO NHIỀU SẢN PHẨM
-    ├── face-features/                          # PHÂN HỆ 8 — ĐỢT 8A, 8B & 8C (HOÀN THÀNH, ĐANG CHẠY TRÊN ỐNG VUÔNG THẲNG)
-    │   ├── index.ts                            # Barrel export của Phân hệ 8
-    │   ├── types.ts                            # FaceFeatureItem (8 category: 8A + 8B + 8C), FaceMirrorCapability, FaceMetrics, TieRodSize, TieRodPatternCount, StiffenerVSpec...
-    │   ├── rules.ts                            # Hệ trục 6 mặt kèm FaceMirrorCapability, clampToFaceBounds tập trung, TIE_ROD_LAYOUT_SPEC (7 mẫu tỷ lệ L=1110/d=280), chiếu lỗ 2 mặt đối diện & xuyên khung V, nhân đối xứng Tai treo V/U, dung sai ±3 mm, Oval, kéo trượt
-    │   ├── contour2D.ts                        # Chiếu lỗ (gồm Ø12/Ø14 tyren 2 mặt + chống trùng DIM) & dấu định vị tham chiếu (isReferenceOnly) lên 2D kèm faceUnitX/Z, cắt đoạn gân 2D
-    │   ├── accessories3D.ts                    # Hình học 3D chuyên biệt Đợt 8B: Nắp thăm, Cửa thăm Tôn/EI, Ống ren chờ, Tai treo V & U chữ ⊂
-    │   ├── reinforcements3D.ts                 # Hình học 3D chuyên biệt Đợt 8C: Tyren tăng cứng (keo + long đen + ê-cu trong/ngoài + nhô 5 mm), Thanh V trong, Khung V ngoài (đồng bộ Bích V ngoài + khoan lỗ xuyên cánh V khi Xỏ tyren)
-    │   ├── geometry3D.ts                       # Khoét lỗ thật triangulateShape xuyên tôn, ngắt gân 3D, dựng Cổ vuông/tròn/oval rời + điều phối phụ kiện 8B & gia cường 8C + hit/highlight rim 3D
+    ├── face-features/                          # PHÂN HỆ 8 — ĐỢT 8A, 8B & 8C (dùng chung cho Ống vuông thẳng & Côn thu vuông - vuông)
+    │   ├── index.ts                            # Barrel export của Phân hệ 8 (gồm FeatureRotateGizmo3D)
+    │   ├── types.ts                            # FaceFeatureItem (hỗ trợ accessDoorFreeRotate/RotationDeg, lugFreeRotate/RotationDeg), FaceHostAdapter, FaceMetrics, CurvedTieRodSolution...
+    │   ├── rules.ts                            # Hệ trục 6 mặt, clampToFaceBounds (hỗ trợ biên hình thang 4 góc xoay), snapFeatureRotationDeg hít 4 cạnh, autoSeamPerpRad cho Tai treo, TIE_ROD_LAYOUT_SPEC
+    │   ├── contour2D.ts                        # Chiếu lỗ (gồm hình chữ nhật xoay 4 đỉnh & dấu Tai treo xoay) lên 2D, ngắt gân 2D theo OBB xoay
+    │   ├── accessories3D.ts                    # Hình học 3D Đợt 8B: Nắp thăm, Cửa thăm Tôn/EI (hỗ trợ xoay tự do + baseRotationYRad mở cánh 90°), Ống ren chờ, Tai treo V & U (tự căn vuông góc cạnh mí)
+    │   ├── reinforcements3D.ts                 # Hình học 3D Đợt 8C: Tyren tăng cứng thẳng & đầu uốn cong 50–100 mm (buildCurvedTieRod3D), Thanh V trong, Khung V ngoài
+    │   ├── geometry3D.ts                       # Khoét lỗ thật triangulateShape (kể cả hình chữ nhật xoay trên vách hình thang), ngắt gân 3D theo OBB xoay, Cổ trích rời & hit/highlight rim 3D
     │   └── ui/
-    │       ├── FaceFeatureInspector.tsx        # Thẻ chỉnh nhanh nổi cho cả 8 nhóm (8A + 8B + 8C gồm 7 mẫu Tyren, Thanh V trong, Khung V ngoài + công tắc Xỏ tyren qua khung V ngoài)
-    │       └── FaceFeatureAccordion.tsx        # Accordion cột trái Lỗ & Phụ kiện mặt (N) kèm nút đỏ nhẹ Xóa hết và 3 nhóm nút gọn (Lỗ & Cổ trích | Phụ kiện gắn mặt | Gia cường)
+    │       ├── FaceFeatureInspector.tsx        # Thẻ chỉnh nhanh nổi: Tai treo (nút quay vòng Xoay 90° + Xoay tự do hít 4 cạnh, bỏ nút 180°/270°), Cửa thăm (Xoay tự do hít 4 cạnh) & đầy đủ 8 nhóm
+    │       ├── FaceFeatureAccordion.tsx        # Accordion cột trái Lỗ & Phụ kiện mặt (N) tự lọc theo supportedFeatureKinds + nút Xóa hết
+    │       └── FeatureRotateGizmo3D.tsx        # Vòng kéo xoay 3D trực tiếp trên mặt ống/côn kèm vạch hít từ tính 4 cạnh cho Cửa thăm & Tai treo
     └── insulation-ei/
         └── index.ts                            # Kiểu nền chờ cho tấm bọc chống cháy EI, xốp PE, bông thủy tinh, vỏ bọc tôn... (chặng sau)
 ```
 
 ### Cây Menu sản phẩm 7 nhóm (`src/products/registry.ts`, không hiển thị mã M1–M5)
 1. **Ống thẳng:** `Ống vuông thẳng` *(Sẵn sàng — mặc định)*
-2. **Côn thu:** `Côn thu vuông - vuông`, `Côn thu vuông - tròn`, `Côn thu vuông - tròn EI` *(Chặng sau)*
+2. **Côn thu:** `Côn thu vuông - vuông` *(Sẵn sàng)*, `Côn thu vuông - tròn`, `Côn thu vuông - tròn EI` *(Chặng sau)*
 3. **Cút vuông:** `Cút vuông` *(gộp 90°, 45°, lẻ độ vào thông số góc)*, `Cút vuông EI` *(Chặng sau)*
 4. **Z vuông:** `Z vuông`, `Z lượn tròn` *(Chặng sau)*
 5. **Tê & Chạc:** `Tê vuông`, `Chạc 3`, `Chạc 4`, `Tê / Chạc EI` *(Chặng sau)*
@@ -297,4 +307,10 @@ Danh sách các tinh chỉnh thực tế đã chốt — **bắt buộc giữ ng
     - Đồng bộ nhóm thứ 3 **`Gia cường`** (`Tyren` | `Thanh V trong` | `Khung V ngoài`) trên Accordion cột trái, Floating Inspector & Context Menu; `Mở phôi 3D` ẩn hẳn toàn bộ gia cường trong `0% → 8%`; `Tách mảnh` giữ cố định `Tyren` & `Khung V ngoài` (`stayFixedInDuctFrame = true`).
 13. **Quy trình Preview & Phát hành GitHub Pages (`AGENTS.md`, `docs/ARCHITECTURE.md` §5):**
     - Cố định quy trình 3 bước `gh-pages/preview/` → duyệt → phát hành chính thức `https://eusteel.github.io/DUCT3D/` + dọn `preview/` về 404.
+14. **Chặng Nhịp 2 — Đợt 2A: Sản phẩm `Côn thu vuông - vuông` (Lượt 2A-1 + 2A-2, chốt phát hành):**
+    - **Lõi sản phẩm (`src/products/con-thu-vuong-vuong/`):** đủ 5 dạng hình học (`Cân`, `Phẳng 1 mặt`, `Phẳng 2 mặt`, `Phẳng 3 mặt`, `Lệch tự do`) với 2 mặt đầu song song `A × B` và `C × D`, cơ chế **`L_min` thông minh** (`getMinValidLengthMm`) tính động theo khấu mí 2 đầu & `Mặt chuyển vuông` (bỏ chặn cứng `80 mm`), bích `TDC/TDF` liền thân tự bẻ bù góc trên mặt chéo không chừa cổ thẳng (theo 4 ảnh thực tế tại `docs/ref-notes/con-thu.md`), chia 2/3/4 mảnh ghép mí gò/mí hàn, `Mở phôi 3D` 60fps, trải phẳng 2D hình thang + DXF `AC1021`, công tắc **`Kéo thả mặt bích`** trên thanh phủ 3D & nút **`Về mặc định`**.
+    - **Đấu nối chọn lọc Phân hệ 8 qua `supportedFeatureKinds` & `FaceHostAdapter` (`reducerFeatureHost.ts`):** mở **Lỗ & Cổ trích** (`Vuông`, `Tròn`, `Bóp Elip`), **Nắp thăm**, **Cửa thăm** (Tôn & EI), **Tai treo** (V & U), và **Tyren tăng cứng** (đầu uốn cong `50–100 mm` khi tiếp giáp vách chéo, xuyên đúng tâm lỗ & áp phẳng 4 cụm keo/long đen/ê-cu chuẩn trên cả 2 trục `Trên ↔ Dưới` và `Trái ↔ Phải` cho đủ 5 dạng côn); ẩn hoàn toàn `Ống ren chờ`, `Thanh V trong`, `Khung V ngoài` trên Côn thu (giữ nguyên 100% trên `Ống vuông thẳng`).
+    - **Nâng cấp xoay & hít từ tính 4 cạnh (dùng chung cho cả `Côn thu` & `Ống vuông thẳng`):**
+      - **`Tai treo` (V & U):** mặc định `0°` tự căn **vuông góc cạnh mí gần nhất** (tự nghiêng theo cạnh hình thang vát trên Côn thu, tự đảo hướng khi kéo/nhân sang cạnh đối diện); bỏ 2 nút `180°` / `270°`, thay bằng nút quay vòng **`Xoay 90°`** + chế độ **`Xoay tự do`** (thanh trượt, ô nhập độ, vòng kéo xoay 3D `FeatureRotateGizmo3D` tự hít 4 cạnh, nét đứt 2D xoay đồng bộ & loại trừ tuyệt đối khỏi DXF / `S Phôi`).
+      - **`Cửa thăm` (Tôn & EI):** thêm chế độ **`Xoay tự do`** kèm vòng kéo xoay 3D `FeatureRotateGizmo3D` tự hít vuông góc cả 4 cạnh (`Kết nối 1`, `Kết nối 2`, `Cạnh mí Trái`, `Cạnh mí Phải`), đồng bộ tuyệt đối lỗ khoét 3D, khung + cánh mở `0° → 90°` theo trục bản lề xoay (`baseRotationYRad` thứ tự `'YXZ'`), kẹp biên 4 góc hình thang, ngắt gân 3D/2D theo hình chữ nhật xoay, `LWPOLYLINE` 4 đỉnh xoay trên DXF `CUT` và trừ chính xác `S Phôi`.
 

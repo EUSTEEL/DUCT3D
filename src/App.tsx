@@ -63,7 +63,9 @@ import {
   buildReducerFlatPattern,
   CON_THU_VUONG_VUONG_PRODUCT,
   createDefaultReducerConfig,
+  createReducerFaceHostAdapter,
   enforceMinReducerLength,
+  REDUCER_ALLOWED_FACE_FEATURES,
   REDUCER_SPLIT_LABELS,
   ReducerAssembly,
   ReducerBlankAnalysisTab,
@@ -71,6 +73,7 @@ import {
   ReducerParamsTab,
   ReducerSelectionUI,
   resolveReducerPieces,
+  toReducerFeatureBridgeConfig,
   type ReducerConfig,
 } from './products/con-thu-vuong-vuong';
 import {
@@ -124,6 +127,11 @@ export function App() {
   useEffect(() => {
     configRef.current = config;
   }, [config]);
+
+  const reducerConfigRef = useRef<ReducerConfig>(reducerConfig);
+  useEffect(() => {
+    reducerConfigRef.current = reducerConfig;
+  }, [reducerConfig]);
 
   const drag2DRef = useRef<{
     featureId: string;
@@ -291,6 +299,174 @@ export function App() {
     setReducerConfig((prev) => enforceMinReducerLength({ ...prev, offsetX, offsetY }));
   }, []);
 
+  // Turn 2A-2: Selective Phase 8 Face Features CRUD & 2D drag handlers for Côn thu vuông - vuông
+  const handleAddReducerFaceFeature = useCallback(
+    (face: FaceId, kind: CreationFeatureKind = 'round') => {
+      if (!REDUCER_ALLOWED_FACE_FEATURES.includes(kind)) return;
+      const cur = reducerConfigRef.current;
+      const bridge = toReducerFeatureBridgeConfig(cur);
+      const host = createReducerFaceHostAdapter(cur);
+      const created = createDefaultFaceFeature(
+        face,
+        bridge.W,
+        bridge.H,
+        bridge.L,
+        kind,
+        bridge,
+        host
+      );
+      setReducerConfig((prev) => ({
+        ...prev,
+        faceFeatures: [...(prev.faceFeatures ?? []), created],
+      }));
+      setContextMenu(null);
+      setSelection({ kind: 'feature', featureId: created.id });
+      setInspectorOpen(true);
+    },
+    []
+  );
+
+  const handleAddReducerFaceFeatureBatch = useCallback(
+    (items: FaceFeatureItem[], replaceFeatureId?: string) => {
+      if (items.length === 0) return;
+      setReducerConfig((prev) => {
+        const existing = (prev.faceFeatures ?? []).filter((f) => f.id !== replaceFeatureId);
+        return {
+          ...prev,
+          faceFeatures: [...existing, ...items],
+        };
+      });
+      setContextMenu(null);
+      setSelection({ kind: 'feature', featureId: items[0].id });
+      setInspectorOpen(true);
+    },
+    []
+  );
+
+  const handleUpdateReducerFaceFeature = useCallback(
+    (featureId: string, patch: Partial<FaceFeatureItem>) => {
+      setReducerConfig((prev) => ({
+        ...prev,
+        faceFeatures: (prev.faceFeatures ?? []).map((f) =>
+          f.id === featureId ? { ...f, ...patch } : f
+        ),
+      }));
+    },
+    []
+  );
+
+  const handleReplaceReducerCategoryFeatures = useCallback(
+    (category: FaceFeatureCategory, items: FaceFeatureItem[]) => {
+      if (items.length === 0) return;
+      setReducerConfig((prev) => {
+        const kept = (prev.faceFeatures ?? []).filter((f) => getFeatureCategory(f) !== category);
+        return {
+          ...prev,
+          faceFeatures: [...kept, ...items],
+        };
+      });
+      setContextMenu(null);
+      setSelection({ kind: 'feature', featureId: items[0].id });
+      setInspectorOpen(true);
+    },
+    []
+  );
+
+  const handleUpdateReducerCategoryFeatures = useCallback(
+    (category: FaceFeatureCategory, patch: Partial<FaceFeatureItem>) => {
+      setReducerConfig((prev) => ({
+        ...prev,
+        faceFeatures: (prev.faceFeatures ?? []).map((f) =>
+          getFeatureCategory(f) === category ? { ...f, ...patch } : f
+        ),
+      }));
+    },
+    []
+  );
+
+  const handleDeleteReducerFaceFeature = useCallback((featureId: string) => {
+    setReducerConfig((prev) => ({
+      ...prev,
+      faceFeatures: (prev.faceFeatures ?? []).filter((f) => f.id !== featureId),
+    }));
+    setSelection((prev) => {
+      if (prev?.kind === 'feature' && prev.featureId === featureId) {
+        setInspectorOpen(false);
+        return null;
+      }
+      return prev;
+    });
+    setContextMenu(null);
+  }, []);
+
+  const handleClearAllReducerFaceFeatures = useCallback(() => {
+    setReducerConfig((prev) => ({
+      ...prev,
+      faceFeatures: [],
+    }));
+    setSelection((prev) => {
+      if (prev?.kind === 'feature') {
+        setInspectorOpen(false);
+        return null;
+      }
+      return prev;
+    });
+    setContextMenu(null);
+  }, []);
+
+  const handleDragReducerFeature2D = useCallback(
+    (
+      featureId: string,
+      deltaLocalXMm: number,
+      deltaLocalZMm: number,
+      phase: 'start' | 'move' | 'end'
+    ): string | null => {
+      if (phase === 'end') {
+        drag2DRef.current = null;
+        return null;
+      }
+      const cur = reducerConfigRef.current;
+      const bridge = toReducerFeatureBridgeConfig(cur);
+      const host = createReducerFaceHostAdapter(cur);
+      if (phase === 'start') {
+        const startItem = cur.faceFeatures?.find((f) => f.id === featureId);
+        if (!startItem) {
+          drag2DRef.current = null;
+          return null;
+        }
+        const startRes = resolveFaceFeature(startItem, bridge, cur.faceFeatures ?? [], host);
+        drag2DRef.current = {
+          featureId,
+          startItem,
+          startCenterX: startRes.centerX,
+          startCenterZ: startRes.centerZ,
+          lastKey: '',
+        };
+        return null;
+      }
+
+      const snap = drag2DRef.current;
+      if (!snap || snap.featureId !== featureId) return null;
+      const liveItem =
+        cur.faceFeatures?.find((f) => f.id === featureId) ?? snap.startItem;
+      const dragRes = computeDraggedFeaturePatch(
+        liveItem,
+        bridge,
+        snap.startCenterX + deltaLocalXMm,
+        snap.startCenterZ + deltaLocalZMm,
+        dragSnapStep,
+        host
+      );
+      const key = `${dragRes.margin1A}:${dragRes.margin2A}`;
+      if (dragRes.changed && key !== snap.lastKey) {
+        snap.lastKey = key;
+        handleUpdateReducerFaceFeature(featureId, dragRes.patch);
+      }
+      return dragRes.tooltipText;
+    },
+    [dragSnapStep, handleUpdateReducerFaceFeature]
+  );
+
   // DuctScene / TopToolbar / ViewportOverlays bridge config when Côn thu vuông - vuông is active
   const reducerSceneBridgeConfig = useMemo<DuctConfig>(
     () => ({
@@ -310,6 +486,7 @@ export function App() {
       stiffenerRibs: reducerConfig.stiffenerRibs,
       showFaceLabels: reducerConfig.showFaceLabels,
       materialMode: reducerConfig.materialMode,
+      faceFeatures: reducerConfig.faceFeatures ?? [],
     }),
     [reducerConfig]
   );
@@ -933,7 +1110,8 @@ export function App() {
           : selection.kind === 'edge'
             ? { prefix: 'Đang chọn cạnh:', code: FOLD_EDGE_DEFS[selection.edgeId].shortLabel }
             : (() => {
-                const feat = config.faceFeatures?.find((f) => f.id === selection.featureId);
+                const featList = isReducer ? reducerConfig.faceFeatures : config.faceFeatures;
+                const feat = featList?.find((f) => f.id === selection.featureId);
                 if (!feat) return { prefix: 'Đang chọn:', code: 'Phụ kiện mặt' };
                 return formatFeaturePillLabel(feat);
               })()
@@ -962,6 +1140,9 @@ export function App() {
                 onCopyC1ToC2={handleCopyReducerC1ToC2}
                 onSwapSeams={handleSwapReducerSeams}
                 onUpdateWallTransition={handleUpdateReducerWallTransition}
+                onAddFaceFeature={handleAddReducerFaceFeature}
+                onDeleteFaceFeature={handleDeleteReducerFaceFeature}
+                onClearAllFaceFeatures={handleClearAllReducerFaceFeatures}
               />
             ) : (
               <ParamsTab
@@ -1115,6 +1296,7 @@ export function App() {
                   flangeDragEnabled={flangeDragEnabled}
                   dragSnapStep={dragSnapStep}
                   onDragEndOffset={handleDragReducerEndOffset}
+                  onUpdateFaceFeature={handleUpdateReducerFaceFeature}
                   onSelectTarget={handleSelectTarget}
                   onOpenInspector={handleOpenInspector}
                 />
@@ -1143,7 +1325,9 @@ export function App() {
                 onToggleFlangeDrag={() => setFlangeDragEnabled((prev) => !prev)}
                 dragSnapBarTitle={
                   isReducer
-                    ? 'Bước lưới khi kéo thả mặt bích trên 3D (luôn tự hít Cân & Phẳng mặt)'
+                    ? flangeDragEnabled
+                      ? 'Bước lưới khi kéo thả mặt bích trên 3D (luôn tự hít Cân & Phẳng mặt)'
+                      : 'Bước lưới khi kéo thả lỗ / phụ kiện trên mặt côn 3D'
                     : undefined
                 }
                 statusDimsText={
@@ -1176,7 +1360,7 @@ export function App() {
                 onSelectTarget={handleSelectTarget}
                 onOpenInspector={handleOpenInspector}
                 onOpenContextMenu={handleOpenContextMenu}
-                onDragFeature2D={isReducer ? undefined : handleDragFeature2D}
+                onDragFeature2D={isReducer ? handleDragReducerFeature2D : handleDragFeature2D}
                 focusPartRequest={focusPartRequest}
                 dxfSupported={activeProduct.capabilities.dxfSupported}
                 compact={isSplit}
@@ -1224,11 +1408,11 @@ export function App() {
                           </button>
                         </div>
                       )}
-                      {!isReducer && selection?.kind === 'feature' && (
+                      {selection?.kind === 'feature' && (
                         <div
                           id="pill-drag-snap-bar"
                           className="inline-flex items-center gap-0.5 rounded-lg border border-[#2a3b55] bg-[#0e1522]/92 px-1.5 py-1 text-[10.5px] text-slate-300 shadow-lg backdrop-blur-md"
-                          title="Giữ chuột trái kéo trực tiếp lỗ đang chọn trên mặt trải 2D"
+                          title="Giữ chuột trái kéo trực tiếp lỗ / phụ kiện đang chọn trên mặt trải 2D"
                         >
                           <Move className="mr-0.5 h-3 w-3 text-sky-400" />
                           <span className="mr-1 hidden sm:inline">Bước kéo:</span>
@@ -1269,6 +1453,8 @@ export function App() {
           selection={selection}
           inspectorOpen={inspectorOpen}
           contextMenu={contextMenu}
+          dragSnapStep={dragSnapStep}
+          onChangeDragSnapStep={setDragSnapStep}
           onCloseContextMenu={() => setContextMenu(null)}
           onSelectTarget={handleSelectTarget}
           onOpenInspector={handleOpenInspector}
@@ -1278,6 +1464,12 @@ export function App() {
           onApplyEndToBoth={handleApplyReducerEndToBoth}
           onUpdateCornerSeam={handleUpdateReducerCornerSeam}
           onResetCornerOverrides={handleResetReducerCornerOverrides}
+          onAddFaceFeature={handleAddReducerFaceFeature}
+          onUpdateFaceFeature={handleUpdateReducerFaceFeature}
+          onAddFeatureBatch={handleAddReducerFaceFeatureBatch}
+          onReplaceCategoryFeatures={handleReplaceReducerCategoryFeatures}
+          onUpdateCategoryFeatures={handleUpdateReducerCategoryFeatures}
+          onDeleteFaceFeature={handleDeleteReducerFaceFeature}
         />
       ) : (
         <SelectionContextUI

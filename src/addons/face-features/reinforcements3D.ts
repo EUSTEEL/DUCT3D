@@ -13,7 +13,12 @@ import {
   resolveOuterVFrameTieRodPositionsMm,
   TIE_ROD_LAYOUT_SPEC,
 } from './rules';
-import type { ResolvedFaceFeature, TieRodSize } from './types';
+import type {
+  CurvedTieRodSolution,
+  FaceFeatureItem,
+  ResolvedFaceFeature,
+  TieRodSize,
+} from './types';
 
 // ---------------------------------------------------------------------------
 // Low-level Geometry Accumulator (mm -> meters, guaranteed outward normals)
@@ -778,6 +783,471 @@ export function buildOuterVFrame3D(
       }
     );
   }
+
+  return {
+    geometry: createEmptyMultiGroupGeom(),
+    edgesGeometry: null,
+    subAccessories,
+    animatedParts: [],
+    explodeOutwardMm: 0,
+    unfoldOutwardMm: 0,
+    stayFixedInDuctFrame: true,
+    useWorldOrigin: true,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 4. Bent-End Tyren tăng cứng (`buildCurvedTieRod3D`) for Côn thu & tapered walls
+// ---------------------------------------------------------------------------
+
+interface Vec3Tuple {
+  x: number;
+  y: number;
+  z: number;
+}
+
+function v3Add(a: Vec3Tuple, b: Vec3Tuple): Vec3Tuple {
+  return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z };
+}
+
+function v3Sub(a: Vec3Tuple, b: Vec3Tuple): Vec3Tuple {
+  return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+}
+
+function v3Scale(a: Vec3Tuple, s: number): Vec3Tuple {
+  return { x: a.x * s, y: a.y * s, z: a.z * s };
+}
+
+function v3Dot(a: Vec3Tuple, b: Vec3Tuple): number {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+function v3Cross(a: Vec3Tuple, b: Vec3Tuple): Vec3Tuple {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  };
+}
+
+function v3Len(a: Vec3Tuple): number {
+  return Math.hypot(a.x, a.y, a.z);
+}
+
+function v3Norm(a: Vec3Tuple): Vec3Tuple {
+  const l = v3Len(a);
+  if (l < 1e-9) return { x: 0, y: 1, z: 0 };
+  return { x: a.x / l, y: a.y / l, z: a.z / l };
+}
+
+function makeRightHandedBasis(dir: Vec3Tuple): { u: Vec3Tuple; v: Vec3Tuple; w: Vec3Tuple } {
+  const w = v3Norm(dir);
+  const ref: Vec3Tuple = Math.abs(w.x) < 0.85 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
+  const u = v3Norm(v3Cross(ref, w));
+  const v = v3Cross(w, u); // u × v = w (strictly right-handed)
+  return { u, v, w };
+}
+
+/**
+ * Adds a revolved cylinder / annulus / hex nut aligned along arbitrary unit vector `dir`,
+ * anchored at `origin` spanning signed distances `[s0, s1]` along `dir`.
+ */
+function addOrientedCylinderMm(
+  b: MeshBuilder,
+  origin: Vec3Tuple,
+  dir: Vec3Tuple,
+  s0: number,
+  s1: number,
+  rOuter: number,
+  rInner: number,
+  segs: number,
+  phaseRad = 0
+): void {
+  const lo = Math.min(s0, s1);
+  const hi = Math.max(s0, s1);
+  if (hi - lo < 1e-4 || rOuter < 1e-4) return;
+  const { u, v, w } = makeRightHandedBasis(dir);
+  const pt = (ru: number, rv: number, s: number): [number, number, number] => [
+    origin.x + w.x * s + u.x * ru + v.x * rv,
+    origin.y + w.y * s + u.y * ru + v.y * rv,
+    origin.z + w.z * s + u.z * ru + v.z * rv,
+  ];
+
+  for (let i = 0; i < segs; i++) {
+    const t0 = phaseRad + (i / segs) * Math.PI * 2;
+    const t1 = phaseRad + ((i + 1) / segs) * Math.PI * 2;
+    const c0 = Math.cos(t0), sn0 = Math.sin(t0);
+    const c1 = Math.cos(t1), sn1 = Math.sin(t1);
+    const u0 = c0 * rOuter, v0 = sn0 * rOuter;
+    const u1 = c1 * rOuter, v1 = sn1 * rOuter;
+
+    // Outer lateral surface (outward normal = +radial)
+    pushQuadMm(
+      b,
+      pt(u0, v0, lo), [i / segs, 0],
+      pt(u1, v1, lo), [(i + 1) / segs, 0],
+      pt(u1, v1, hi), [(i + 1) / segs, 1],
+      pt(u0, v0, hi), [i / segs, 1]
+    );
+
+    if (rInner > 1e-3 && rInner < rOuter - 1e-3) {
+      const iu0 = c0 * rInner, iv0 = sn0 * rInner;
+      const iu1 = c1 * rInner, iv1 = sn1 * rInner;
+      // Inner bore (inward normal)
+      pushQuadMm(
+        b,
+        pt(iu0, iv0, lo), [0, 0],
+        pt(iu0, iv0, hi), [0, 1],
+        pt(iu1, iv1, hi), [1, 1],
+        pt(iu1, iv1, lo), [1, 0]
+      );
+      // +w cap (normal = +w)
+      pushQuadMm(
+        b,
+        pt(iu0, iv0, hi), [0, 0],
+        pt(u0, v0, hi), [0, 1],
+        pt(u1, v1, hi), [1, 1],
+        pt(iu1, iv1, hi), [1, 0]
+      );
+      // -w cap (normal = -w)
+      pushQuadMm(
+        b,
+        pt(iu0, iv0, lo), [0, 0],
+        pt(iu1, iv1, lo), [1, 0],
+        pt(u1, v1, lo), [1, 1],
+        pt(u0, v0, lo), [0, 1]
+      );
+    } else {
+      pushTriMm(b, pt(0, 0, hi), [0.5, 0.5], pt(u0, v0, hi), [0, 0], pt(u1, v1, hi), [1, 0]);
+      pushTriMm(b, pt(0, 0, lo), [0.5, 0.5], pt(u1, v1, lo), [1, 0], pt(u0, v0, lo), [0, 0]);
+    }
+  }
+}
+
+/**
+ * Sweeps a closed smooth circular rod along a 3D polyline using twist-free parallel transport
+ * (Bishop) frames so bent ends transition cleanly without pinching or twisting.
+ */
+function sweepTubeAlongPolylineMm(
+  b: MeshBuilder,
+  rawPts: readonly Vec3Tuple[],
+  radius: number,
+  segs: number
+): void {
+  // Deduplicate near-coincident points
+  const pts: Vec3Tuple[] = [];
+  for (const p of rawPts) {
+    if (pts.length === 0 || v3Len(v3Sub(p, pts[pts.length - 1])) > 0.15) {
+      pts.push(p);
+    }
+  }
+  if (pts.length < 2) return;
+
+  // Compute averaged unit tangents at every polyline vertex
+  const tangents: Vec3Tuple[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    if (i === 0) {
+      tangents.push(v3Norm(v3Sub(pts[1], pts[0])));
+    } else if (i === pts.length - 1) {
+      tangents.push(v3Norm(v3Sub(pts[i], pts[i - 1])));
+    } else {
+      const tPrev = v3Norm(v3Sub(pts[i], pts[i - 1]));
+      const tNext = v3Norm(v3Sub(pts[i + 1], pts[i]));
+      const sum = v3Add(tPrev, tNext);
+      tangents.push(v3Len(sum) > 1e-5 ? v3Norm(sum) : tNext);
+    }
+  }
+
+  // Parallel-transport (Bishop) frames (U_i, V_i, T_i) with U_i × V_i = T_i
+  const frames: { u: Vec3Tuple; v: Vec3Tuple; t: Vec3Tuple }[] = [];
+  const b0 = makeRightHandedBasis(tangents[0]);
+  frames.push({ u: b0.u, v: b0.v, t: b0.w });
+
+  for (let i = 1; i < pts.length; i++) {
+    const prev = frames[i - 1];
+    const tCur = tangents[i];
+    const rotAxis = v3Cross(prev.t, tCur);
+    const sinA = v3Len(rotAxis);
+    let nextU: Vec3Tuple;
+    if (sinA < 1e-6) {
+      nextU = prev.u;
+    } else {
+      const k = v3Scale(rotAxis, 1 / sinA);
+      const cosA = Math.max(-1, Math.min(1, v3Dot(prev.t, tCur)));
+      // Rodrigues rotation of prev.u around k by angle acos(cosA)
+      const kCrossU = v3Cross(k, prev.u);
+      const kDotU = v3Dot(k, prev.u);
+      nextU = v3Norm({
+        x: prev.u.x * cosA + kCrossU.x * sinA + k.x * kDotU * (1 - cosA),
+        y: prev.u.y * cosA + kCrossU.y * sinA + k.y * kDotU * (1 - cosA),
+        z: prev.u.z * cosA + kCrossU.z * sinA + k.z * kDotU * (1 - cosA),
+      });
+    }
+    // Gram-Schmidt re-orthogonalize against tCur
+    nextU = v3Norm(v3Sub(nextU, v3Scale(tCur, v3Dot(nextU, tCur))));
+    const nextV = v3Cross(tCur, nextU); // nextU × nextV = tCur
+    frames.push({ u: nextU, v: nextV, t: tCur });
+  }
+
+  const ringPt = (idx: number, ang: number): [number, number, number] => {
+    const p = pts[idx];
+    const f = frames[idx];
+    const c = Math.cos(ang) * radius;
+    const s = Math.sin(ang) * radius;
+    return [
+      p.x + f.u.x * c + f.v.x * s,
+      p.y + f.u.y * c + f.v.y * s,
+      p.z + f.u.z * c + f.v.z * s,
+    ];
+  };
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    for (let s = 0; s < segs; s++) {
+      const a0 = (s / segs) * Math.PI * 2;
+      const a1 = ((s + 1) / segs) * Math.PI * 2;
+      pushQuadMm(
+        b,
+        ringPt(i, a0), [s / segs, i / pts.length],
+        ringPt(i, a1), [(s + 1) / segs, i / pts.length],
+        ringPt(i + 1, a1), [(s + 1) / segs, (i + 1) / pts.length],
+        ringPt(i + 1, a0), [s / segs, (i + 1) / pts.length]
+      );
+    }
+  }
+
+  // Cap start (normal -T_0) & end (normal +T_last)
+  const pStart: [number, number, number] = [pts[0].x, pts[0].y, pts[0].z];
+  const lastIdx = pts.length - 1;
+  const pEnd: [number, number, number] = [pts[lastIdx].x, pts[lastIdx].y, pts[lastIdx].z];
+  for (let s = 0; s < segs; s++) {
+    const a0 = (s / segs) * Math.PI * 2;
+    const a1 = ((s + 1) / segs) * Math.PI * 2;
+    pushTriMm(b, pStart, [0.5, 0.5], ringPt(0, a1), [1, 0], ringPt(0, a0), [0, 0]);
+    pushTriMm(b, pEnd, [0.5, 0.5], ringPt(lastIdx, a0), [0, 0], ringPt(lastIdx, a1), [1, 0]);
+  }
+}
+
+/** Places visual thread crest rings evenly along an arc-length interval `[sStart, sEnd]` of a polyline */
+function addThreadRingsAlongPolylineMm(
+  b: MeshBuilder,
+  pts: readonly Vec3Tuple[],
+  sStart: number,
+  sEnd: number,
+  pitchMm: number,
+  rOuter: number,
+  rInner: number
+): void {
+  if (pts.length < 2 || sEnd - sStart < pitchMm * 0.8) return;
+  const cumLen: number[] = [0];
+  for (let i = 1; i < pts.length; i++) {
+    cumLen.push(cumLen[i - 1] + v3Len(v3Sub(pts[i], pts[i - 1])));
+  }
+  const totalLen = cumLen[cumLen.length - 1];
+  const lo = Math.max(0.4, Math.min(totalLen - 0.4, sStart));
+  const hi = Math.max(lo, Math.min(totalLen - 0.4, sEnd));
+  if (hi - lo < pitchMm * 0.8) return;
+
+  const count = Math.min(64, Math.max(1, Math.floor((hi - lo) / pitchMm)));
+  const actualPitch = (hi - lo) / count;
+  const ringThick = actualPitch * 0.45;
+
+  const sampleAtS = (s: number): { pos: Vec3Tuple; dir: Vec3Tuple } => {
+    let seg = 0;
+    while (seg < cumLen.length - 2 && cumLen[seg + 1] < s) seg++;
+    const segLen = Math.max(1e-6, cumLen[seg + 1] - cumLen[seg]);
+    const t = Math.max(0, Math.min(1, (s - cumLen[seg]) / segLen));
+    const p0 = pts[seg];
+    const p1 = pts[seg + 1];
+    return {
+      pos: {
+        x: p0.x + (p1.x - p0.x) * t,
+        y: p0.y + (p1.y - p0.y) * t,
+        z: p0.z + (p1.z - p0.z) * t,
+      },
+      dir: v3Norm(v3Sub(p1, p0)),
+    };
+  };
+
+  for (let k = 0; k < count; k++) {
+    const s = lo + (k + 0.5) * actualPitch;
+    const { pos, dir } = sampleAtS(s);
+    addOrientedCylinderMm(b, pos, dir, -ringThick * 0.5, ringThick * 0.5, rOuter, rInner, 10);
+  }
+}
+
+/**
+ * Builds a workshop-accurate bent/straight threaded tie rod in world coordinates for tapered
+ * reducers (`Côn thu vuông - vuông`):
+ * - Straight middle shaft parallel to flange planes (X-Y plane)
+ * - Smooth circular bend within 50–100 mm (5–10 cm) near any sloped wall so exit stub pierces
+ *   the wall strictly at 90° (or straight without bend on flat walls)
+ * - Full hardware seated flush along BOTH wall normals: inner silicone ring + inner wide fender
+ *   washer + inner hex nut + outer wide fender washer + outer hex nut + exact 5.0 mm protruding tip!
+ * - `useWorldOrigin: true`, `stayFixedInDuctFrame: true` so `Tách mảnh` separates panels away from
+ *   the stationary tie rod cleanly exposing the 5–10 cm bent ends and inner/outer nuts.
+ */
+export function buildCurvedTieRod3D(
+  item: FaceFeatureItem,
+  solution: CurvedTieRodSolution,
+  thickness: number
+): BuiltAccessoryBundle3D {
+  const size: TieRodSize = item.tieRodSize ?? 'M10';
+  const rodD = getTieRodDiameterMm(size);
+  const rodR = rodD * 0.5;
+  const washerThk = 2.0;
+  const sealantThk = 1.0;
+  const washerOd = size === 'M12' ? 36 : 30;
+  const nutAF = size === 'M12' ? 19 : 17;
+  const nutR = nutAF / Math.sqrt(3);
+  const nutH = size === 'M12' ? 10 : 8;
+  const tipProtrusion = TIE_ROD_LAYOUT_SPEC.outerTipProtrusionMm; // EXACT 5.0 mm!
+
+  const rodBuilder = createMeshBuilder();
+  const hwBuilder = createMeshBuilder();
+  const sealantBuilder = createMeshBuilder();
+
+  const outerTipDist = thickness + washerThk + nutH + tipProtrusion;
+  const innerNutEndDist = sealantThk + washerThk + nutH;
+
+  // Mount full dual-side hardware seated strictly flush along each wall's exact inward normal
+  const mountEndHardware = (end: CurvedTieRodSolution['primaryEnd']) => {
+    const P = end.pierceWorldMm;
+    const nIn = v3Norm(end.inwardNormal);
+    // Inside wall (+nIn): silicone sealant ring -> inner fender washer -> inner hex nut
+    addOrientedCylinderMm(sealantBuilder, P, nIn, 0, sealantThk, washerOd * 0.5 + 2.4, rodR + 0.3, 18);
+    addOrientedCylinderMm(hwBuilder, P, nIn, sealantThk, sealantThk + washerThk, washerOd * 0.5, rodR + 0.4, 20);
+    addOrientedCylinderMm(hwBuilder, P, nIn, sealantThk + washerThk, innerNutEndDist, nutR, rodR + 0.1, 6, Math.PI / 6);
+    // Outside wall (-nIn, starting at sheet outer face s = -thickness): outer washer -> outer hex nut
+    const outerWasherStart = -(thickness + washerThk);
+    const outerNutEnd = -(thickness + washerThk + nutH);
+    addOrientedCylinderMm(hwBuilder, P, nIn, outerWasherStart, -thickness, washerOd * 0.5, rodR + 0.4, 20);
+    addOrientedCylinderMm(hwBuilder, P, nIn, outerNutEnd, outerWasherStart, nutR, rodR + 0.1, 6, Math.PI / 6);
+  };
+
+  mountEndHardware(solution.primaryEnd);
+  mountEndHardware(solution.oppositeEnd);
+
+  // Build exact C¹-smooth centerline polyline from Primary Outer Tip -> bend1 -> shaft -> bend2 -> Opposite Outer Tip
+  // Derive axisDir strictly from primaryEnd.wall inward normal direction so top->bottom is -Y and right->left is -X!
+  const axisDir: Vec3Tuple =
+    solution.primaryEnd.wall === 'top'
+      ? { x: 0, y: -1, z: 0 }
+      : solution.primaryEnd.wall === 'bottom'
+        ? { x: 0, y: 1, z: 0 }
+        : solution.primaryEnd.wall === 'right'
+          ? { x: -1, y: 0, z: 0 }
+          : { x: 1, y: 0, z: 0 };
+  const negAxisDir = v3Scale(axisDir, -1);
+
+  const P1 = solution.primaryEnd.pierceWorldMm;
+  const n1 = v3Norm(solution.primaryEnd.inwardNormal);
+  const tip1 = v3Sub(P1, v3Scale(n1, outerTipDist));
+
+  const P2 = solution.oppositeEnd.pierceWorldMm;
+  const n2 = v3Norm(solution.oppositeEnd.inwardNormal);
+  const tip2 = v3Sub(P2, v3Scale(n2, outerTipDist));
+
+  const curvePts: Vec3Tuple[] = [tip1, P1];
+
+  // Primary end circular bend (if sloped)
+  const ARC_SEGS = 10;
+  if (
+    solution.primaryEnd.isSloped &&
+    solution.primaryEnd.slopeAngleRad > 0.005 &&
+    solution.primaryEnd.bendTangentMm > 1
+  ) {
+    const a1 = solution.primaryEnd.slopeAngleRad;
+    const T1 = solution.primaryEnd.bendTangentMm;
+    const hPerp1 = solution.primaryEnd.bendApexDistMm * Math.cos(a1);
+    const K1 = v3Add(P1, v3Scale(n1, hPerp1));
+    const T1Exit = v3Sub(K1, v3Scale(n1, T1));
+    const perpExit1 = v3Norm(v3Sub(axisDir, v3Scale(n1, v3Dot(axisDir, n1))));
+    const R1 = T1 / Math.tan(a1 * 0.5);
+    const C1 = v3Add(T1Exit, v3Scale(perpExit1, R1));
+
+    for (let i = 0; i <= ARC_SEGS; i++) {
+      const phi = (i / ARC_SEGS) * a1;
+      const pt = v3Add(
+        C1,
+        v3Add(v3Scale(n1, R1 * Math.sin(phi)), v3Scale(perpExit1, -R1 * Math.cos(phi)))
+      );
+      curvePts.push(pt);
+    }
+  }
+
+  // Opposite end circular bend (if sloped)
+  if (
+    solution.oppositeEnd.isSloped &&
+    solution.oppositeEnd.slopeAngleRad > 0.005 &&
+    solution.oppositeEnd.bendTangentMm > 1
+  ) {
+    const a2 = solution.oppositeEnd.slopeAngleRad;
+    const T2 = solution.oppositeEnd.bendTangentMm;
+    const hPerp2 = solution.oppositeEnd.bendApexDistMm * Math.cos(a2);
+    const K2 = v3Add(P2, v3Scale(n2, hPerp2));
+    const T2Exit = v3Sub(K2, v3Scale(n2, T2));
+    const perpExit2 = v3Norm(v3Sub(negAxisDir, v3Scale(n2, v3Dot(negAxisDir, n2))));
+    const R2 = T2 / Math.tan(a2 * 0.5);
+    const C2 = v3Add(T2Exit, v3Scale(perpExit2, R2));
+
+    for (let i = ARC_SEGS; i >= 0; i--) {
+      const phi = (i / ARC_SEGS) * a2;
+      const pt = v3Add(
+        C2,
+        v3Add(v3Scale(n2, R2 * Math.sin(phi)), v3Scale(perpExit2, -R2 * Math.cos(phi)))
+      );
+      curvePts.push(pt);
+    }
+  }
+
+  curvePts.push(P2, tip2);
+
+  // Sweep smooth zinc-plated threaded core rod + crisp thread crest rings
+  sweepTubeAlongPolylineMm(rodBuilder, curvePts, rodR * 0.88, 12);
+
+  let totalArcLen = 0;
+  for (let i = 1; i < curvePts.length; i++) {
+    totalArcLen += v3Len(v3Sub(curvePts[i], curvePts[i - 1]));
+  }
+  // Fine threads on both 5 mm protruding outer tips
+  addThreadRingsAlongPolylineMm(rodBuilder, curvePts, 0.5, tipProtrusion - 0.2, 1.5, rodR, rodR * 0.86);
+  addThreadRingsAlongPolylineMm(
+    rodBuilder,
+    curvePts,
+    totalArcLen - tipProtrusion + 0.2,
+    totalArcLen - 0.5,
+    1.5,
+    rodR,
+    rodR * 0.86
+  );
+  // Threads along exposed interior straight shaft & bent ends between inner hex nuts
+  const innerStartS = outerTipDist + innerNutEndDist + 0.5;
+  const innerEndS = totalArcLen - outerTipDist - innerNutEndDist - 0.5;
+  if (innerEndS > innerStartS + 4) {
+    const innerPitch = Math.max(2.8, (innerEndS - innerStartS) / 55);
+    addThreadRingsAlongPolylineMm(rodBuilder, curvePts, innerStartS, innerEndS, innerPitch, rodR, rodR * 0.86);
+  }
+
+  const subAccessories: BuiltFeatureSubmesh[] = [
+    {
+      id: `${item.id}-curved-rod-shaft`,
+      materialKind: 'threaded_steel',
+      geometry: finalizeBuilder(rodBuilder),
+      edgesGeometry: null,
+    },
+    {
+      id: `${item.id}-curved-rod-hw`,
+      materialKind: 'hardware_chrome',
+      geometry: finalizeBuilder(hwBuilder),
+      edgesGeometry: null,
+    },
+    {
+      id: `${item.id}-curved-rod-sealant`,
+      materialKind: 'sealant_ring',
+      geometry: finalizeBuilder(sealantBuilder),
+      edgesGeometry: null,
+    },
+  ];
 
   return {
     geometry: createEmptyMultiGroupGeom(),

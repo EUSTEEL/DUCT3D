@@ -92,10 +92,10 @@ export const ACCESS_DOOR_HARDWARE_COUNTS: readonly AccessDoorHardwareCount[] = [
 export type HangingLugStyle = 'v_bracket' | 'u_bracket';
 export type HangingLugHoleShape = 'oval' | 'round';
 export type HangingLugHoleDiameter = 8 | 10 | 12;
-export type HangingLugRotationDeg = 0 | 90 | 180 | 270;
+export type HangingLugRotationDeg = number;
 
 export const HANGING_LUG_HOLE_DIAMETERS: readonly HangingLugHoleDiameter[] = [8, 10, 12] as const;
-export const HANGING_LUG_ROTATIONS: readonly HangingLugRotationDeg[] = [0, 90, 180, 270] as const;
+export const HANGING_LUG_ROTATIONS: readonly number[] = [0, 90, 180, 270] as const;
 
 export const THREADED_NIPPLE_DIAMETER_PRESETS: readonly number[] = [15, 20, 25, 32, 40] as const;
 
@@ -236,6 +236,10 @@ export interface FaceFeatureItem {
   accessDoorHingeCount?: AccessDoorHardwareCount;
   /** Number of horizontal sliding barrel latches evenly distributed on opposite edge (1 | 2 | 3, default 2) */
   accessDoorLatchCount?: AccessDoorHardwareCount;
+  /** Free-rotation mode toggle for Cửa thăm (enables continuous angle control + 3D rotate gizmo + snap to all 4 edges) */
+  accessDoorFreeRotate?: boolean;
+  /** Rotation angle (degrees) of Cửa thăm in host face plane (0° = aligned with Kết nối 1 / 2) */
+  accessDoorRotationDeg?: number;
 
   // --- Đợt 8B: Ống ren chờ ---
   /** Protruding length L_ren (mm, default 50 mm) */
@@ -256,8 +260,10 @@ export interface FaceFeatureItem {
   lugHoleDiameterMm?: HangingLugHoleDiameter;
   /** Punched hole shape on projecting wing ('oval' default | 'round') */
   lugHoleShape?: HangingLugHoleShape;
-  /** Rotation in host face plane (0° / 90° / 180° / 270°) */
+  /** Rotation in host face plane (degrees, relative to nearest seam-edge perpendicular base) */
   lugRotationDeg?: HangingLugRotationDeg;
+  /** Free-rotation mode toggle for Tai treo (enables continuous angle + 3D rotate gizmo + snap to all 4 edges) */
+  lugFreeRotate?: boolean;
 
   // --- Đợt 8C: Tyren tăng cứng, Thanh V trong & Khung V ngoài ---
   /** Tie-rod thread size: 'M10' (hole Ø12, default) | 'M12' (hole Ø14) */
@@ -304,6 +310,23 @@ export interface FaceAxisInfo {
   refASign: 1 | -1;
 }
 
+export type FacePlanarRegionId = 'body' | 'collar_c1' | 'collar_c2';
+
+/**
+ * Describes one flat planar sub-region along Axis 1 of a multi-segment face
+ * (e.g., Côn thu sloped main trapezoid `'body'` and optional `'collar_c1'` / `'collar_c2'` Mặt chuyển vuông).
+ */
+export interface FacePlanarRegion {
+  id: FacePlanarRegionId;
+  label: string;
+  /** Start/end coordinates along Axis 1 measured from refA (Kết nối 1) in mm */
+  d1StartMm: number;
+  d1EndMm: number;
+  /** Safety padding (mm) kept clear of interior fold lines so features never straddle a bend */
+  padStartMm: number;
+  padEndMm: number;
+}
+
 export interface FaceAxisFrame {
   face: DuctFaceId;
   isEndCap: boolean;
@@ -312,10 +335,93 @@ export interface FaceAxisFrame {
   axis1: FaceAxisInfo;
   axis2: FaceAxisInfo;
   mirrorCapability: FaceMirrorCapability;
+  /** Optional piecewise-planar sub-regions along Axis 1 (omitted on simple straight rectangular faces) */
+  planarRegions?: readonly FacePlanarRegion[];
+  /**
+   * Optional exact transverse polygon bounds evaluator for non-rectangular faces (e.g. Côn thu trapezoid).
+   * Given Axis-1 interval `[d1StartMm, d1EndMm]` (from refA), returns safe `[minU, maxU]` along local X (`eU`).
+   */
+  evalAxis2BoundsForAxis1Interval?: (
+    d1StartMm: number,
+    d1EndMm: number
+  ) => { minU: number; maxU: number; spanMm: number; midU: number };
+  /**
+   * Optional pointwise transverse bounds evaluator at a single Axis-1 coordinate `d1Mm` (from refA),
+   * enabling exact 4-corner clamping of rotated `Cửa thăm` & `Tai treo` inside trapezoids!
+   */
+  evalAxis2BoundsAtAxis1?: (
+    d1Mm: number
+  ) => { minU: number; maxU: number; spanMm: number; midU: number };
+  /**
+   * Optional evaluator returning exact perpendicular angles (rad) of the two side seam edges
+   * in face-local (x, z) space for automatic Tai treo alignment & magnetic rotation snapping.
+   */
+  evalSideEdgePerpAnglesRad?: (
+    d1StartMm: number,
+    d1EndMm: number
+  ) => {
+    uStartPerpRad: number;
+    uEndPerpRad: number;
+    uStartEdgeLabel: string;
+    uEndEdgeLabel: string;
+  };
 }
 
 /** Semantic alias for per-face geometric metrics & mirror capabilities (ready for Côn thu, Cút, Z, Tê) */
 export type FaceMetrics = FaceAxisFrame;
+
+/** Exact piercing point & normal solution at one end of a curved/bent tie rod */
+export interface TieRodEndpointSolution {
+  wall: 'top' | 'bottom' | 'left' | 'right';
+  regionId: FacePlanarRegionId;
+  /** Exact 3D piercing point on the wall's inner surface (mm, world coordinates) */
+  pierceWorldMm: { x: number; y: number; z: number };
+  /** Unit inward normal of the pierced wall surface */
+  inwardNormal: { x: number; y: number; z: number };
+  /** Exact hole center in the wall's unfolded local coordinate frame (lx = u, lz = v - L_dev/2) */
+  holeLocalX: number;
+  holeLocalZ: number;
+  /** True when this end pierces a sloped/tilted wall requiring a smooth 5–10 cm bend */
+  isSloped: boolean;
+  /** Unsigned tilt angle (rad) between main shaft axis and inwardNormal */
+  slopeAngleRad: number;
+  /** Bend apex distance along main shaft direction from straight-line wall hit (mm) */
+  bendApexDistMm: number;
+  /** Circular-arc tangent distance T (mm) from bend apex to straight shaft & straight exit stub */
+  bendTangentMm: number;
+}
+
+/** Full 3D + 2D geometric solution for a bent/straight tie rod spanning two opposite faces */
+export interface CurvedTieRodSolution {
+  axis: TieRodAxis;
+  primaryEnd: TieRodEndpointSolution;
+  oppositeEnd: TieRodEndpointSolution;
+  /** Straight clear distance between opposite inner walls at the shaft position (mm) */
+  clearSpanMm: number;
+  /** World Z (mm) and transverse coordinate (X for vertical, Y for horizontal) of straight middle shaft */
+  shaftWorldZ: number;
+  shaftTransverseMm: number;
+}
+
+/**
+ * Dependency-inversion host geometry adapter enabling Phase 8 (`src/addons/face-features/`)
+ * to mount natively onto non-rectangular products (`Côn thu`, `Cút`, `Z`, `Tê`) without importing `products/`.
+ */
+export interface FaceHostAdapter {
+  /** Returns live FaceMetrics (including trapezoid bounds, planar regions, and mirror capabilities) */
+  getFaceMetrics: (face: DuctFaceId) => FaceMetrics;
+  /** Default tie-rod axis (parallel to shorter average cross-section side) */
+  getDefaultTieRodAxis: () => TieRodAxis;
+  /** Display span (mm) shown in Tie Rod inspector axis buttons */
+  getTieRodAxisSpanMm: (axis: TieRodAxis) => { minMm: number; maxMm: number; avgMm: number };
+  /** Optional custom proportional tie-rod layout builder (e.g. trapezoid S(z) scaling) */
+  buildTieRodPatternBatch?: (
+    pattern: TieRodPatternCount,
+    opts: { size: TieRodSize; axis: TieRodAxis }
+  ) => FaceFeatureItem[];
+  /** Optional bent-end tie rod geometric solver (syncs 3D bent shaft, 3D holes, 2D/DXF Ø12/Ø14 holes) */
+  solveTieRod?: (item: FaceFeatureItem) => CurvedTieRodSolution | null;
+}
 
 /** Result of centralized face-bounds clamping (`clampToFaceBounds`) */
 export interface FaceBoundsClampResult {
@@ -326,6 +432,10 @@ export interface FaceBoundsClampResult {
   centerX: number;
   centerZ: number;
   wasClamped: boolean;
+  /** Active planar sub-region ('body' | 'collar_c1' | 'collar_c2') on multi-region faces */
+  regionId?: FacePlanarRegionId;
+  /** Actual local Axis-2 span (mm) at the clamped Axis-1 interval on trapezoidal faces */
+  localAxis2SpanMm?: number;
 }
 
 export interface FaceFeatureWarning {
@@ -354,6 +464,10 @@ export interface ResolvedFaceFeature {
   isOppositeProjection?: boolean;
   /** True when feature only drags along longitudinal Axis 1 (Thanh V trong & Khung V ngoài) */
   isDragAxis1Only?: boolean;
+  /** Active planar sub-region ('body' | 'collar_c1' | 'collar_c2') on multi-region faces like Côn thu */
+  regionId?: FacePlanarRegionId;
+  /** Actual local Axis-2 width (mm) at this feature's longitudinal position on trapezoidal faces */
+  localAxis2SpanMm?: number;
   /** Normalized category (defaults to 'hole_collar') */
   featureCategory: FaceFeatureCategory;
   /** True if this feature cuts a real hole through the duct wall & deducts S Phôi & exports to DXF CUT; FALSE for Tai treo & non-cutout stiffeners */
@@ -366,6 +480,15 @@ export interface ResolvedFaceFeature {
   /** Bounding spans along user Axis 1 and Axis 2 (mm) */
   holeSpanAxis1: number;
   holeSpanAxis2: number;
+  /** Exact rotation angle (rad) in face-local (x, z) space for rotated Cửa thăm & Tai treo (0 = axis-aligned) */
+  rotationRad?: number;
+  /** Unrotated width along local X and length along local Z (mm) before rotation */
+  unrotatedSpanX?: number;
+  unrotatedSpanZ?: number;
+  /** Automatic perpendicular angle (rad) of nearest seam edge for Tai treo (0 on straight walls) */
+  autoSeamPerpRad?: number;
+  /** Human-readable label of the nearest seam edge driving Tai treo default orientation */
+  nearestSeamEdgeLabel?: string;
 
   /** Feature center in face-local coordinates (mm) */
   centerX: number;

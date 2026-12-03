@@ -11,7 +11,10 @@ import type {
   FaceFeatureCategory,
   FaceFeatureItem,
   FaceFeatureWarning,
+  FaceHostAdapter,
   FaceMetrics,
+  FacePlanarRegion,
+  FacePlanarRegionId,
   FeatureDragSnapStep,
   HangingLugRotationDeg,
   OvalOrientation,
@@ -531,43 +534,332 @@ export function getFaceAxisFrame(
   }
 }
 
-/** Convenience accessor returning live `FaceMetrics` (including active end-cap `oppositeFaceId`) */
-export function getFaceMetrics(face: FaceId, config: DuctConfig): FaceMetrics {
+/** Convenience accessor returning live `FaceMetrics` (delegates to `host` when provided for non-rectangular products) */
+export function getFaceMetrics(
+  face: FaceId,
+  config: DuctConfig,
+  host?: FaceHostAdapter
+): FaceMetrics {
+  if (host) {
+    return host.getFaceMetrics(face);
+  }
   return getFaceAxisFrame(face, config.W, config.H, config.L, {
     c1EndCap: config.c1.type === 'end_cap',
     c2EndCap: config.c2.type === 'end_cap',
   });
 }
 
+function getEffectiveRegionInterval(reg: FacePlanarRegion): { lo: number; hi: number; len: number } {
+  const lo = reg.d1StartMm + reg.padStartMm;
+  const hi = reg.d1EndMm - reg.padEndMm;
+  return { lo, hi, len: Math.max(0, hi - lo) };
+}
+
+/**
+ * Selects the nearest eligible flat planar sub-region (`collar_c1` | `body` | `collar_c2`)
+ * for a feature of longitudinal footprint `span1` and transverse footprint `span2`,
+ * guaranteeing that holes/doors/hatches/lugs never straddle a `Mặt chuyển vuông` fold line.
+ */
+export function selectPlanarRegionForAxis1(
+  frame: FaceMetrics,
+  targetMarginAxis1A: number,
+  span1: number,
+  span2: number
+): { region: FacePlanarRegion; clampedM1A: number; fitsRegion: boolean } | null {
+  const regions = frame.planarRegions;
+  if (!regions || regions.length === 0) return null;
+
+  const candidates = regions.map((region) => {
+    const { lo, hi, len } = getEffectiveRegionInterval(region);
+    const fitsLen = len >= span1 - 0.05;
+    const maxM1 = Math.max(lo, hi - span1);
+    const clampedM1A = Math.max(lo, Math.min(maxM1, targetMarginAxis1A));
+    let fitsWidth = true;
+    if (frame.evalAxis2BoundsForAxis1Interval) {
+      const b2 = frame.evalAxis2BoundsForAxis1Interval(clampedM1A, clampedM1A + span1);
+      fitsWidth = b2.spanMm >= span2 - 0.05;
+    }
+    const dist = Math.abs(clampedM1A - targetMarginAxis1A);
+    return { region, clampedM1A, fitsLen, fitsBoth: fitsLen && fitsWidth, len, dist };
+  });
+
+  // Tier 1: regions that fit BOTH length & width; Tier 2: fit length; Tier 3: fallback to 'body' / largest
+  const tier1 = candidates.filter((c) => c.fitsBoth);
+  const pool =
+    tier1.length > 0
+      ? tier1
+      : candidates.filter((c) => c.fitsLen).length > 0
+        ? candidates.filter((c) => c.fitsLen)
+        : candidates;
+
+  if (tier1.length === 0 && candidates.every((c) => !c.fitsLen)) {
+    const bodyPref = candidates.find((c) => c.region.id === 'body');
+    const largest =
+      bodyPref ??
+      candidates.reduce((best, cur) => (cur.len > best.len ? cur : best), candidates[0]);
+    return { region: largest.region, clampedM1A: largest.clampedM1A, fitsRegion: false };
+  }
+
+  let best = pool[0];
+  for (let i = 1; i < pool.length; i++) {
+    const c = pool[i];
+    if (c.dist < best.dist - 0.05) {
+      best = c;
+    } else if (Math.abs(c.dist - best.dist) <= 0.05 && c.region.id === 'body') {
+      best = c;
+    }
+  }
+  return { region: best.region, clampedM1A: best.clampedM1A, fitsRegion: best.fitsBoth };
+}
+
+/** Normalizes an angle in degrees to `[0, 360)` rounded to 0.1° */
+export function normalizeAngleDeg360(deg: number): number {
+  if (!Number.isFinite(deg)) return 0;
+  const wrapped = ((deg % 360) + 360) % 360;
+  const r = Math.round(wrapped * 10) / 10;
+  return r >= 360 ? 0 : r;
+}
+
+/** Normalizes an angle in degrees to `(-180, 180]` rounded to 0.1° */
+export function normalizeAngleDegSigned(deg: number): number {
+  if (!Number.isFinite(deg)) return 0;
+  let w = ((deg % 360) + 360) % 360;
+  if (w > 180) w -= 360;
+  const r = Math.round(w * 10) / 10;
+  return Math.abs(r) < 0.05 ? 0 : r;
+}
+
+/** Shortest signed angular difference `(a - b)` in `(-180, 180]` degrees */
+export function shortestAngleDiffDeg(a: number, b: number): number {
+  return normalizeAngleDegSigned(a - b);
+}
+
+/**
+ * Computes the 4 corner offsets `{ dx, dz }` and axis-aligned bounding box `{ aabbX, aabbZ }`
+ * for a rectangle of unrotated face-local size `(unrotX, unrotZ)` rotated by `rotRad` in `(x, z)`.
+ */
+export function computeRotatedRectCornersLocal(
+  unrotX: number,
+  unrotZ: number,
+  rotRad: number
+): {
+  corners: { dx: number; dz: number }[];
+  aabbX: number;
+  aabbZ: number;
+} {
+  const hx = Math.max(0, unrotX) * 0.5;
+  const hz = Math.max(0, unrotZ) * 0.5;
+  const ca = Math.cos(rotRad);
+  const sa = Math.sin(rotRad);
+  const rot = (lx: number, lz: number) => ({
+    dx: lx * ca - lz * sa,
+    dz: lx * sa + lz * ca,
+  });
+  return {
+    corners: [rot(-hx, -hz), rot(-hx, hz), rot(hx, hz), rot(hx, -hz)],
+    aabbX: Math.abs(unrotX * ca) + Math.abs(unrotZ * sa),
+    aabbZ: Math.abs(unrotX * sa) + Math.abs(unrotZ * ca),
+  };
+}
+
+export interface EdgeSnapAngleTarget {
+  /** Target stored angle (deg) in feature coordinate space */
+  angleDeg: number;
+  /** Human-readable Vietnamese snap label */
+  label: string;
+}
+
+/**
+ * Builds all 90°-perpendicular/parallel magnetic snap angles against ALL 4 edges of `frame`
+ * (`Kết nối 1 / 2` + left & right seam edges, including slanted trapezoid edges on reducers!).
+ */
+export function getFaceEdgeSnapAnglesDeg(
+  frame: FaceMetrics,
+  d1StartMm: number,
+  d1EndMm: number,
+  baseOffsetRad = 0
+): EdgeSnapAngleTarget[] {
+  const baseDeg = (baseOffsetRad * 180) / Math.PI;
+  const targets: EdgeSnapAngleTarget[] = [];
+
+  const pushFamily = (faceAngleDeg: number, label: string) => {
+    for (const step of [0, 90, 180, 270]) {
+      const storedDeg = normalizeAngleDeg360(faceAngleDeg + step - baseDeg);
+      if (!targets.some((t) => Math.abs(shortestAngleDiffDeg(t.angleDeg, storedDeg)) < 0.25)) {
+        targets.push({ angleDeg: storedDeg, label });
+      }
+    }
+  };
+
+  if (frame.evalSideEdgePerpAnglesRad) {
+    const edges = frame.evalSideEdgePerpAnglesRad(d1StartMm, d1EndMm);
+    const sDeg = (edges.uStartPerpRad * 180) / Math.PI;
+    const eDeg = (edges.uEndPerpRad * 180) / Math.PI;
+    const hasSlant = Math.abs(sDeg) > 0.2 || Math.abs(eDeg) > 0.2;
+    if (hasSlant) {
+      pushFamily(0, 'Kết nối 1 / 2');
+      if (Math.abs(eDeg) > 0.2) pushFamily(eDeg, edges.uEndEdgeLabel);
+      if (Math.abs(sDeg) > 0.2) pushFamily(sDeg, edges.uStartEdgeLabel);
+    } else {
+      pushFamily(0, 'Vuông góc cạnh mặt');
+    }
+  } else {
+    pushFamily(0, frame.isEndCap ? 'Vuông góc cạnh đầu bịt' : 'Vuông góc cạnh mặt');
+  }
+
+  return targets;
+}
+
+/**
+ * Applies magnetic snap (`±snapThresholdDeg`) to any angle relative to ALL 4 edges of `frame`.
+ */
+export function snapFeatureRotationDeg(
+  rawDeg: number,
+  frame: FaceMetrics,
+  d1StartMm: number,
+  d1EndMm: number,
+  baseOffsetRad = 0,
+  snapThresholdDeg = 4.5,
+  signedOutput = false
+): { angleDeg: number; snapped: boolean; snapLabel: string | null } {
+  const candidates = getFaceEdgeSnapAnglesDeg(frame, d1StartMm, d1EndMm, baseOffsetRad);
+  let best: EdgeSnapAngleTarget | null = null;
+  let bestDiff = Infinity;
+  for (const c of candidates) {
+    const d = Math.abs(shortestAngleDiffDeg(rawDeg, c.angleDeg));
+    if (d < bestDiff) {
+      bestDiff = d;
+      best = c;
+    }
+  }
+  if (best && bestDiff <= snapThresholdDeg) {
+    return {
+      angleDeg: signedOutput
+        ? normalizeAngleDegSigned(best.angleDeg)
+        : normalizeAngleDeg360(best.angleDeg),
+      snapped: true,
+      snapLabel: best.label,
+    };
+  }
+  return {
+    angleDeg: signedOutput ? normalizeAngleDegSigned(rawDeg) : normalizeAngleDeg360(rawDeg),
+    snapped: false,
+    snapLabel: null,
+  };
+}
+
+/**
+ * Returns compact quick-align edge pills for Inspector UI (`Kết nối 1 / 2`, `Cạnh mí Trái`, `Cạnh mí Phải`).
+ */
+export function getQuickEdgeAlignTargets(
+  frame: FaceMetrics,
+  d1StartMm: number,
+  d1EndMm: number,
+  baseOffsetRad = 0,
+  signedOutput = false
+): EdgeSnapAngleTarget[] {
+  const baseDeg = (baseOffsetRad * 180) / Math.PI;
+  const fmt = (d: number) =>
+    signedOutput ? normalizeAngleDegSigned(d) : normalizeAngleDeg360(d);
+
+  if (!frame.evalSideEdgePerpAnglesRad) {
+    return [{ angleDeg: fmt(-baseDeg), label: frame.isEndCap ? 'Cạnh chuẩn' : 'Kết nối 1 / 2' }];
+  }
+  const edges = frame.evalSideEdgePerpAnglesRad(d1StartMm, d1EndMm);
+  const sDeg = (edges.uStartPerpRad * 180) / Math.PI;
+  const eDeg = (edges.uEndPerpRad * 180) / Math.PI;
+  const out: EdgeSnapAngleTarget[] = [{ angleDeg: fmt(-baseDeg), label: 'Kết nối 1 / 2' }];
+  if (Math.abs(eDeg) > 0.25) {
+    out.push({ angleDeg: fmt(eDeg - baseDeg), label: edges.uEndEdgeLabel.replace('Cạnh ', '') });
+  }
+  if (Math.abs(sDeg) > 0.25 && Math.abs(sDeg - eDeg) > 0.25) {
+    out.push({ angleDeg: fmt(sDeg - baseDeg), label: edges.uStartEdgeLabel.replace('Cạnh ', '') });
+  }
+  return out;
+}
+
 /**
  * Centralized pure face-bounds clamp helper used by ALL mirroring, duplication, and 3D/2D drag operations.
- * Takes active `FaceMetrics` + feature bounding footprint and returns valid in-bounds margins,
- * face-local `(centerX, centerZ)`, and `wasClamped` flag.
- * Future non-rectangular faces (Côn thu trapezoid, Cút, Z, Tê) only need to extend boundary evaluation here.
+ * Takes active `FaceMetrics` + feature bounding footprint (plus optional exact 4 rotated corners) and returns
+ * valid in-bounds margins, face-local `(centerX, centerZ)`, active `regionId`, and `wasClamped` flag.
+ * Supports both straight rectangular faces and piecewise-planar trapezoidal faces (Côn thu + Mặt chuyển vuông).
  */
 export function clampToFaceBounds(
   frame: FaceMetrics,
   targetMarginAxis1A: number,
   targetMarginAxis2A: number,
   footprintSpanAxis1Mm: number,
-  footprintSpanAxis2Mm: number
+  footprintSpanAxis2Mm: number,
+  rotatedCornersLocal?: readonly { dx: number; dz: number }[]
 ): FaceBoundsClampResult {
   const span1 = Math.max(0, footprintSpanAxis1Mm);
   const span2 = Math.max(0, footprintSpanAxis2Mm);
-  const maxM1 = Math.max(0, frame.axis1.spanMm - span1);
-  const maxM2 = Math.max(0, frame.axis2.spanMm - span2);
 
-  const clampedM1A = round1(Math.max(0, Math.min(maxM1, targetMarginAxis1A)));
-  const clampedM2A = round1(Math.max(0, Math.min(maxM2, targetMarginAxis2A)));
-  const clampedM1B = round1(Math.max(0, maxM1 - clampedM1A));
-  const clampedM2B = round1(Math.max(0, maxM2 - clampedM2A));
+  let clampedM1A: number;
+  let regionId: FacePlanarRegionId | undefined;
+  const regPick = selectPlanarRegionForAxis1(frame, targetMarginAxis1A, span1, span2);
+  if (regPick) {
+    regionId = regPick.region.id;
+    clampedM1A = round1(regPick.clampedM1A);
+  } else {
+    const maxM1 = Math.max(0, frame.axis1.spanMm - span1);
+    clampedM1A = round1(Math.max(0, Math.min(maxM1, targetMarginAxis1A)));
+  }
+
+  const maxM1Full = Math.max(0, frame.axis1.spanMm - span1);
+  const clampedM1B = round1(Math.max(0, maxM1Full - clampedM1A));
+
+  // Evaluate exact local Axis-2 transverse bounds (rectangular fallback or exact trapezoid polygon)
+  const bounds2 = frame.evalAxis2BoundsForAxis1Interval
+    ? frame.evalAxis2BoundsForAxis1Interval(clampedM1A, clampedM1A + span1)
+    : {
+        minU: -frame.axis2.spanMm * 0.5,
+        maxU: frame.axis2.spanMm * 0.5,
+        spanMm: frame.axis2.spanMm,
+        midU: 0,
+      };
+
+  const c1 = frame.axis1.refASign * (frame.axis1.spanMm * 0.5 - clampedM1A - span1 * 0.5);
+  let clampedM2A: number;
+  let clampedM2B: number;
+  let c2: number;
+
+  // Exact 4-corner polygon check on tapered body walls for rotated Cửa thăm & Tai treo!
+  if (
+    rotatedCornersLocal &&
+    rotatedCornersLocal.length >= 4 &&
+    frame.axis1.localAxis === 'z' &&
+    frame.evalAxis2BoundsAtAxis1
+  ) {
+    let cxMin = -Infinity;
+    let cxMax = Infinity;
+    for (const corner of rotatedCornersLocal) {
+      const cornerZ = c1 + corner.dz;
+      const cornerD1 = frame.axis1.spanMm * 0.5 - frame.axis1.refASign * cornerZ;
+      const cb = frame.evalAxis2BoundsAtAxis1(cornerD1);
+      cxMin = Math.max(cxMin, cb.minU - corner.dx);
+      cxMax = Math.min(cxMax, cb.maxU - corner.dx);
+    }
+    const desiredC2 =
+      bounds2.midU + frame.axis2.refASign * (bounds2.spanMm * 0.5 - targetMarginAxis2A - span2 * 0.5);
+    c2 = cxMax >= cxMin ? Math.max(cxMin, Math.min(cxMax, desiredC2)) : (cxMin + cxMax) * 0.5;
+    clampedM2A = round1(
+      bounds2.spanMm * 0.5 - frame.axis2.refASign * (c2 - bounds2.midU) - span2 * 0.5
+    );
+    clampedM2B = round1(
+      bounds2.spanMm * 0.5 + frame.axis2.refASign * (c2 - bounds2.midU) - span2 * 0.5
+    );
+  } else {
+    const maxM2 = Math.max(0, bounds2.spanMm - span2);
+    clampedM2A = round1(Math.max(0, Math.min(maxM2, targetMarginAxis2A)));
+    clampedM2B = round1(Math.max(0, maxM2 - clampedM2A));
+    c2 =
+      bounds2.midU + frame.axis2.refASign * (bounds2.spanMm * 0.5 - clampedM2A - span2 * 0.5);
+  }
 
   const wasClamped =
     Math.abs(clampedM1A - targetMarginAxis1A) > 0.05 ||
     Math.abs(clampedM2A - targetMarginAxis2A) > 0.05;
-
-  const c1 = frame.axis1.refASign * (frame.axis1.spanMm * 0.5 - clampedM1A - span1 * 0.5);
-  const c2 = frame.axis2.refASign * (frame.axis2.spanMm * 0.5 - clampedM2A - span2 * 0.5);
 
   const centerX = frame.axis1.localAxis === 'x' ? c1 : c2;
   const centerZ = frame.axis1.localAxis === 'z' ? c1 : c2;
@@ -580,6 +872,8 @@ export function clampToFaceBounds(
     centerX: round1(centerX),
     centerZ: round1(centerZ),
     wasClamped,
+    ...(regionId ? { regionId } : {}),
+    localAxis2SpanMm: round1(bounds2.spanMm),
   };
 }
 
@@ -679,12 +973,13 @@ export function createDefaultFaceFeature(
   H: number,
   L: number,
   kind: CreationFeatureKind = 'round',
-  configForSpacing?: DuctConfig
+  configForSpacing?: DuctConfig,
+  host?: FaceHostAdapter
 ): FaceFeatureItem {
   const category: FaceFeatureCategory =
     kind === 'rect' || kind === 'round' ? 'hole_collar' : kind;
 
-  const defaultTieAxis = getDefaultTieRodAxis(W, H);
+  const defaultTieAxis = host ? host.getDefaultTieRodAxis() : getDefaultTieRodAxis(W, H);
   const effectiveFace: FaceId =
     category === 'tie_rod'
       ? getTieRodPrimaryFace(defaultTieAxis)
@@ -694,22 +989,40 @@ export function createDefaultFaceFeature(
           ? 'top'
           : face;
 
-  const frame = getFaceAxisFrame(effectiveFace, W, H, L);
+  const frame = host ? host.getFaceMetrics(effectiveFace) : getFaceAxisFrame(effectiveFace, W, H, L);
+  const bodyRegion = frame.planarRegions?.find((r) => r.id === 'body');
+  const bodyLo = bodyRegion ? bodyRegion.d1StartMm + bodyRegion.padStartMm : 0;
+  const bodyHi = bodyRegion ? bodyRegion.d1EndMm - bodyRegion.padEndMm : frame.axis1.spanMm;
+  const bodySpan1 = Math.max(20, bodyHi - bodyLo);
+  const bodyMidD1 = (bodyLo + bodyHi) * 0.5;
+  const midBounds2 = frame.evalAxis2BoundsForAxis1Interval
+    ? frame.evalAxis2BoundsForAxis1Interval(
+        Math.max(bodyLo, bodyMidD1 - 40),
+        Math.min(bodyHi, bodyMidD1 + 40)
+      )
+    : { spanMm: frame.axis2.spanMm };
+  const refSpan2 = Math.max(40, midBounds2.spanMm);
 
   let holeType: FaceFeatureItem['holeType'] = kind === 'rect' ? 'rect' : 'round';
-  let defaultDiam = 200;
-  let defaultRectW = Math.min(200, Math.max(80, Math.round((frame.axis2.spanMm * 0.5) / 10) * 10));
-  let defaultRectL = Math.min(200, Math.max(80, Math.round((frame.axis1.spanMm * 0.25) / 10) * 10));
-  const defaultOvalMargin = Math.max(10, Math.round((frame.axis2.spanMm * 0.15) / 5) * 5);
-  const defaultOvalB = Math.max(60, Math.round(frame.axis2.spanMm - defaultOvalMargin * 2));
+  let defaultDiam = host
+    ? Math.min(200, Math.max(80, Math.floor((Math.min(refSpan2, bodySpan1) * 0.55) / 10) * 10))
+    : 200;
+  let defaultRectW = host
+    ? Math.min(200, Math.max(80, Math.round((refSpan2 * 0.5) / 10) * 10))
+    : Math.min(200, Math.max(80, Math.round((frame.axis2.spanMm * 0.5) / 10) * 10));
+  let defaultRectL = host
+    ? Math.min(200, Math.max(80, Math.round((bodySpan1 * 0.3) / 10) * 10))
+    : Math.min(200, Math.max(80, Math.round((frame.axis1.spanMm * 0.25) / 10) * 10));
+  const defaultOvalMargin = Math.max(10, Math.round((refSpan2 * 0.15) / 5) * 5);
+  const defaultOvalB = Math.max(60, Math.round(refSpan2 - defaultOvalMargin * 2));
 
   if (category === 'inspection_hatch' || category === 'access_door') {
     holeType = 'rect';
     // Workshop default 200×200 (trimmed only if host face is smaller than 220 mm so it fits cleanly)
-    const maxSafeW = Math.max(80, Math.floor((frame.axis2.spanMm - 20) / 20) * 20);
-    const maxSafeL = Math.max(80, Math.floor((frame.axis1.spanMm - 20) / 20) * 20);
-    defaultRectW = frame.axis2.spanMm >= 220 ? 200 : Math.min(200, maxSafeW);
-    defaultRectL = frame.axis1.spanMm >= 220 ? 200 : Math.min(200, maxSafeL);
+    const maxSafeW = Math.max(80, Math.floor((refSpan2 - 20) / 20) * 20);
+    const maxSafeL = Math.max(80, Math.floor((bodySpan1 - 20) / 20) * 20);
+    defaultRectW = refSpan2 >= 220 ? 200 : Math.min(200, maxSafeW);
+    defaultRectL = bodySpan1 >= 220 ? 200 : Math.min(200, maxSafeL);
   } else if (category === 'threaded_nipple') {
     holeType = 'round';
     defaultDiam = DEFAULT_THREADED_NIPPLE_DIAMETER_MM;
@@ -743,23 +1056,27 @@ export function createDefaultFaceFeature(
   }
 
   let axis1Centered = true;
-  let axis1OffsetMm = Math.max(0, round1((frame.axis1.spanMm - newSpan1) * 0.5));
+  let axis1OffsetMm = Math.max(0, round1(bodyLo + (bodySpan1 - newSpan1) * 0.5));
   let axis2Centered = true;
-  let axis2OffsetMm = Math.max(0, round1((frame.axis2.spanMm - newSpan2) * 0.5));
+  let axis2OffsetMm = Math.max(0, round1((refSpan2 - newSpan2) * 0.5));
 
-  // Tai treo default placement: flush near top bend line on side walls (2 mm from Trên, 80 mm from Kết nối 1)
+  // Tai treo default placement: flush near top bend line on side walls (2 mm from Trên, ~80 mm from Kết nối 1)
   if (category === 'hanging_lug') {
     const safeEdge1 = Math.max(
       10,
-      Math.min(80, Math.floor(((frame.axis1.spanMm - newSpan1) * 0.25) / 10) * 10)
+      Math.min(80, Math.floor(((bodySpan1 - newSpan1) * 0.25) / 10) * 10)
     );
+    const targetM1 = bodyLo + safeEdge1;
+    const lugBounds2 = frame.evalAxis2BoundsForAxis1Interval
+      ? frame.evalAxis2BoundsForAxis1Interval(targetM1, targetM1 + newSpan1)
+      : { spanMm: frame.axis2.spanMm };
     axis1Centered = false;
-    axis1OffsetMm = safeEdge1;
+    axis1OffsetMm = round1(targetM1);
     axis2Centered = false;
     axis2OffsetMm =
       effectiveFace === 'left' || effectiveFace === 'right'
         ? 2
-        : Math.min(20, Math.max(0, round1((frame.axis2.spanMm - newSpan2) * 0.2)));
+        : Math.min(20, Math.max(0, round1((lugBounds2.spanMm - newSpan2) * 0.2)));
   }
 
   // Smart non-overlapping placement when this face already has existing features
@@ -772,11 +1089,11 @@ export function createDefaultFaceFeature(
       return f.face === effectiveFace;
     });
     if (siblings.length > 0) {
-      const resolvedSiblings = siblings.map((s) => resolveFaceFeature(s, configForSpacing, []));
-      const laneM2Start = axis2Centered ? (frame.axis2.spanMm - newSpan2) * 0.5 : axis2OffsetMm;
+      const resolvedSiblings = siblings.map((s) => resolveFaceFeature(s, configForSpacing, [], host));
+      const laneM2Start = axis2Centered ? (refSpan2 - newSpan2) * 0.5 : axis2OffsetMm;
       const laneM2End = laneM2Start + newSpan2;
 
-      // Pass 1: Find free slot along Axis 1 (longitudinal L on body walls, W on end caps)
+      // Pass 1: Find free slot along Axis 1 (within body region on multi-region faces)
       const occAxis1: [number, number][] = [];
       for (const rs of resolvedSiblings) {
         const s2Start = rs.marginAxis2A;
@@ -785,24 +1102,27 @@ export function createDefaultFaceFeature(
           s2End + AUTO_PLACE_MIN_GAP_MM > laneM2Start &&
           s2Start - AUTO_PLACE_MIN_GAP_MM < laneM2End
         ) {
-          occAxis1.push([rs.marginAxis1A, rs.marginAxis1A + rs.holeSpanAxis1]);
+          occAxis1.push([rs.marginAxis1A - bodyLo, rs.marginAxis1A + rs.holeSpanAxis1 - bodyLo]);
         }
       }
 
-      const slot1 = findFreeSlotAlongAxis(
-        frame.axis1.spanMm,
+      const slot1Rel = findFreeSlotAlongAxis(
+        bodySpan1,
         newSpan1,
         occAxis1,
         AUTO_PLACE_MIN_GAP_MM
       );
-      if (slot1 !== null) {
-        axis1OffsetMm = slot1;
+      if (slot1Rel !== null) {
+        axis1OffsetMm = round1(bodyLo + slot1Rel);
         axis1Centered =
-          category !== 'hanging_lug' && Math.abs(slot1 - (frame.axis1.spanMm - newSpan1) * 0.5) < 0.5;
+          category !== 'hanging_lug' && Math.abs(slot1Rel - (bodySpan1 - newSpan1) * 0.5) < 0.5;
       } else if (category !== 'inner_v_stiffener' && category !== 'outer_v_frame') {
         // Pass 2: Axis 1 is full in chosen lane — scan free slot along Axis 2
-        const laneM1Start = axis1Centered ? (frame.axis1.spanMm - newSpan1) * 0.5 : axis1OffsetMm;
+        const laneM1Start = axis1Centered ? bodyLo + (bodySpan1 - newSpan1) * 0.5 : axis1OffsetMm;
         const laneM1End = laneM1Start + newSpan1;
+        const laneSpan2 = frame.evalAxis2BoundsForAxis1Interval
+          ? frame.evalAxis2BoundsForAxis1Interval(laneM1Start, laneM1End).spanMm
+          : frame.axis2.spanMm;
         const occAxis2: [number, number][] = [];
         for (const rs of resolvedSiblings) {
           const s1Start = rs.marginAxis1A;
@@ -815,7 +1135,7 @@ export function createDefaultFaceFeature(
           }
         }
         const slot2 = findFreeSlotAlongAxis(
-          frame.axis2.spanMm,
+          laneSpan2,
           newSpan2,
           occAxis2,
           AUTO_PLACE_MIN_GAP_MM
@@ -823,7 +1143,7 @@ export function createDefaultFaceFeature(
         if (slot2 !== null) {
           axis2OffsetMm = slot2;
           axis2Centered =
-            category !== 'hanging_lug' && Math.abs(slot2 - (frame.axis2.spanMm - newSpan2) * 0.5) < 0.5;
+            category !== 'hanging_lug' && Math.abs(slot2 - (laneSpan2 - newSpan2) * 0.5) < 0.5;
         }
       }
     }
@@ -884,15 +1204,20 @@ export function createDefaultFaceFeature(
 /**
  * Generates a full batch of independently editable & draggable `tie_rod` items following one of the
  * 7 proportional workshop patterns (1, 2, 4, 5, 6, 7, 9 thanh; reference L = 1110 mm, d = 280 mm).
- * Each rod is edge-anchored to its nearest duct end / wall edge (or centered when on a center line).
+ * Delegates to `host.buildTieRodPatternBatch` on trapezoidal products (`Côn thu vuông - vuông`).
  */
 export function buildTieRodPatternBatch(
   pattern: TieRodPatternCount,
   config: DuctConfig,
-  opts?: { size?: TieRodSize; axis?: TieRodAxis }
+  opts?: { size?: TieRodSize; axis?: TieRodAxis },
+  host?: FaceHostAdapter
 ): FaceFeatureItem[] {
   const size: TieRodSize = opts?.size ?? 'M10';
-  const axis: TieRodAxis = opts?.axis ?? getDefaultTieRodAxis(config.W, config.H);
+  const axis: TieRodAxis =
+    opts?.axis ?? (host ? host.getDefaultTieRodAxis() : getDefaultTieRodAxis(config.W, config.H));
+  if (host?.buildTieRodPatternBatch) {
+    return host.buildTieRodPatternBatch(pattern, { size, axis });
+  }
   const primaryFace = getTieRodPrimaryFace(axis);
   const spanS = axis === 'vertical' ? config.W : config.H;
   const holeD = getTieRodHoleDiameterMm(size);
@@ -941,12 +1266,16 @@ export function buildTieRodPatternBatch(
 const LUG_DEDUP_THRESHOLD_MM = 18;
 
 /** Returns the opposite duct face from live `FaceMetrics.mirrorCapability` */
-export function getOppositeFaceId(face: FaceId, config: DuctConfig): FaceId | null {
-  return getFaceMetrics(face, config).mirrorCapability.oppositeFaceId;
+export function getOppositeFaceId(
+  face: FaceId,
+  config: DuctConfig,
+  host?: FaceHostAdapter
+): FaceId | null {
+  return getFaceMetrics(face, config, host).mirrorCapability.oppositeFaceId;
 }
 
 /** Matches `getLugBaseAngleRad` in `accessories3D.ts` so reflection math stays 100% synced with 3D geometry */
-function getLugBaseAngleRadForRules(face: FaceId): number {
+export function getLugBaseAngleRadForRules(face: FaceId): number {
   switch (face) {
     case 'right':
       return 0;
@@ -969,7 +1298,8 @@ function getLugBaseAngleRadForRules(face: FaceId): number {
 function mirrorULugRotationAcrossLocalAxis(
   face: FaceId,
   rot: HangingLugRotationDeg,
-  mirroredLocalAxis: 'x' | 'z'
+  mirroredLocalAxis: 'x' | 'z',
+  freeRotate = false
 ): HangingLugRotationDeg {
   const baseRad = getLugBaseAngleRadForRules(face);
   const totalRad = baseRad + (rot * Math.PI) / 180;
@@ -978,8 +1308,10 @@ function mirrorULugRotationAcrossLocalAxis(
   const rx = mirroredLocalAxis === 'x' ? -dx : dx;
   const rz = mirroredLocalAxis === 'z' ? -dz : dz;
   const relDeg = ((Math.atan2(rz, rx) - baseRad) * 180) / Math.PI;
-  const snapped = ((Math.round(relDeg / 90) * 90) % 360 + 360) % 360;
-  return snapped as HangingLugRotationDeg;
+  if (freeRotate) {
+    return normalizeAngleDeg360(relDeg);
+  }
+  return normalizeAngleDeg360(Math.round(relDeg / 90) * 90);
 }
 
 /** Flips hanging lug rotation cleanly when mirroring onto the opposite face */
@@ -989,14 +1321,14 @@ function mirrorLugRotationToOppositeFace(
 ): HangingLugRotationDeg {
   if (face === 'left' || face === 'right') {
     // left <-> right: 0->0 (UP), 180->180 (DOWN), 90<->270 (preserve Kết nối 1 / Kết nối 2!)
-    return (((360 - rot) % 360) as HangingLugRotationDeg);
+    return normalizeAngleDeg360(360 - rot);
   }
   if (face === 'top' || face === 'bottom') {
     // top <-> bottom: ex flips sign (-X vs +X), ez stays +Z => 0<->180, 90->90, 270->270
-    return (((540 - rot) % 360) as HangingLugRotationDeg);
+    return normalizeAngleDeg360(540 - rot);
   }
   // cap_c1 <-> cap_c2: base angles already mirror ex/ez => rotation unchanged
-  return rot;
+  return normalizeAngleDeg360(rot);
 }
 
 /**
@@ -1030,10 +1362,11 @@ function pickNearestEdgeAnchor(
  */
 export function buildMirrorLugAlongLength(
   source: FaceFeatureItem,
-  config: DuctConfig
+  config: DuctConfig,
+  host?: FaceHostAdapter
 ): FaceFeatureItem[] {
   if (getFeatureCategory(source) !== 'hanging_lug') return [];
-  const frame = getFaceMetrics(source.face, config);
+  const frame = getFaceMetrics(source.face, config, host);
   if (!frame.mirrorCapability.canMirrorAlongLength) return [];
 
   const isU = source.lugStyle === 'u_bracket';
@@ -1042,7 +1375,7 @@ export function buildMirrorLugAlongLength(
     (f) => f.enabled && f.face === source.face && getFeatureCategory(f) === 'hanging_lug'
   );
   const existingCoords = existingSameFace.map((f) => {
-    const r = resolveFaceFeature(f, config, []);
+    const r = resolveFaceFeature(f, config, [], host);
     return { cx: r.centerX, cz: r.centerZ };
   });
 
@@ -1052,12 +1385,22 @@ export function buildMirrorLugAlongLength(
 
   const created: FaceFeatureItem[] = [];
   for (const lug of lugsToMirror) {
-    const res = resolveFaceFeature(lug, config, []);
-    // Mirror across Axis 1 center while preserving Axis 2 position, clamped via centralized clampToFaceBounds
+    const res = resolveFaceFeature(lug, config, [], host);
+    const targetM1A = res.marginAxis1B;
+    // Preserve nearest Axis-2 edge distance on tapered trapezoids (refB keeps m2B; centered stays centered)
+    const targetSpan2 = frame.evalAxis2BoundsForAxis1Interval
+      ? frame.evalAxis2BoundsForAxis1Interval(targetM1A, targetM1A + res.holeSpanAxis1).spanMm
+      : frame.axis2.spanMm;
+    const targetM2A = lug.axis2Centered
+      ? Math.max(0, (targetSpan2 - res.holeSpanAxis2) * 0.5)
+      : lug.axis2Ref === 'refB' || res.marginAxis2B < res.marginAxis2A - 0.25
+        ? Math.max(0, targetSpan2 - res.holeSpanAxis2 - res.marginAxis2B)
+        : res.marginAxis2A;
+
     const clamped = clampToFaceBounds(
       frame,
-      res.marginAxis1B,
-      res.marginAxis2A,
+      targetM1A,
+      targetM2A,
       res.holeSpanAxis1,
       res.holeSpanAxis2
     );
@@ -1073,7 +1416,12 @@ export function buildMirrorLugAlongLength(
 
     const rot = lug.lugRotationDeg ?? 0;
     const nextRot = isU
-      ? mirrorULugRotationAcrossLocalAxis(lug.face, rot, frame.axis1.localAxis)
+      ? mirrorULugRotationAcrossLocalAxis(
+          lug.face,
+          rot,
+          frame.axis1.localAxis,
+          Boolean(lug.lugFreeRotate)
+        )
       : rot;
 
     const candidate: FaceFeatureItem = {
@@ -1092,7 +1440,7 @@ export function buildMirrorLugAlongLength(
       lugRotationDeg: nextRot,
     };
 
-    const candRes = resolveFaceFeature(candidate, config, []);
+    const candRes = resolveFaceFeature(candidate, config, [], host);
     const isDup = existingCoords.some(
       (p) => Math.hypot(p.cx - candRes.centerX, p.cz - candRes.centerZ) < LUG_DEDUP_THRESHOLD_MM
     );
@@ -1116,10 +1464,11 @@ export const buildMirrorLugSameFace = buildMirrorLugAlongLength;
  */
 export function buildMirrorLugAcrossWidth(
   source: FaceFeatureItem,
-  config: DuctConfig
+  config: DuctConfig,
+  host?: FaceHostAdapter
 ): FaceFeatureItem[] {
   if (getFeatureCategory(source) !== 'hanging_lug') return [];
-  const frame = getFaceMetrics(source.face, config);
+  const frame = getFaceMetrics(source.face, config, host);
   if (!frame.mirrorCapability.canMirrorAcrossWidth) return [];
 
   const isU = source.lugStyle === 'u_bracket';
@@ -1128,7 +1477,7 @@ export function buildMirrorLugAcrossWidth(
     (f) => f.enabled && f.face === source.face && getFeatureCategory(f) === 'hanging_lug'
   );
   const existingCoords = existingSameFace.map((f) => {
-    const r = resolveFaceFeature(f, config, []);
+    const r = resolveFaceFeature(f, config, [], host);
     return { cx: r.centerX, cz: r.centerZ };
   });
 
@@ -1139,7 +1488,7 @@ export function buildMirrorLugAcrossWidth(
 
   const created: FaceFeatureItem[] = [];
   for (const lug of lugsToMirror) {
-    const res = resolveFaceFeature(lug, config, []);
+    const res = resolveFaceFeature(lug, config, [], host);
     // Mirror across Axis 2 center while preserving Axis 1 position, clamped via centralized clampToFaceBounds
     const clamped = clampToFaceBounds(
       frame,
@@ -1160,7 +1509,12 @@ export function buildMirrorLugAcrossWidth(
 
     const rot = lug.lugRotationDeg ?? 0;
     const nextRot = isU
-      ? mirrorULugRotationAcrossLocalAxis(lug.face, rot, frame.axis2.localAxis)
+      ? mirrorULugRotationAcrossLocalAxis(
+          lug.face,
+          rot,
+          frame.axis2.localAxis,
+          Boolean(lug.lugFreeRotate)
+        )
       : rot;
 
     const candidate: FaceFeatureItem = {
@@ -1179,7 +1533,7 @@ export function buildMirrorLugAcrossWidth(
       lugRotationDeg: nextRot,
     };
 
-    const candRes = resolveFaceFeature(candidate, config, []);
+    const candRes = resolveFaceFeature(candidate, config, [], host);
     const isDup = existingCoords.some(
       (p) => Math.hypot(p.cx - candRes.centerX, p.cz - candRes.centerZ) < LUG_DEDUP_THRESHOLD_MM
     );
@@ -1198,14 +1552,15 @@ export function buildMirrorLugAcrossWidth(
  */
 export function buildMirrorLugsToOppositeFace(
   source: FaceFeatureItem,
-  config: DuctConfig
+  config: DuctConfig,
+  host?: FaceHostAdapter
 ): FaceFeatureItem[] {
   if (getFeatureCategory(source) !== 'hanging_lug') return [];
-  const sourceFrame = getFaceMetrics(source.face, config);
+  const sourceFrame = getFaceMetrics(source.face, config, host);
   const oppFace = sourceFrame.mirrorCapability.oppositeFaceId;
   if (!oppFace) return [];
 
-  const oppFrame = getFaceMetrics(oppFace, config);
+  const oppFrame = getFaceMetrics(oppFace, config, host);
   const sourceStyle = source.lugStyle ?? 'v_bracket';
   const sourceFaceLugs = (config.faceFeatures ?? []).filter(
     (f) =>
@@ -1219,13 +1574,13 @@ export function buildMirrorLugsToOppositeFace(
   const existingOppCoords = (config.faceFeatures ?? [])
     .filter((f) => f.enabled && f.face === oppFace && getFeatureCategory(f) === 'hanging_lug')
     .map((f) => {
-      const r = resolveFaceFeature(f, config, []);
+      const r = resolveFaceFeature(f, config, [], host);
       return { cx: r.centerX, cz: r.centerZ };
     });
 
   const created: FaceFeatureItem[] = [];
   for (const lug of sourceFaceLugs) {
-    const res = resolveFaceFeature(lug, config, []);
+    const res = resolveFaceFeature(lug, config, [], host);
     const rot = lug.lugRotationDeg ?? 0;
 
     // Preserve nearest-edge distance cleanly on opposite face and clamp via centralized clampToFaceBounds
@@ -1233,9 +1588,12 @@ export function buildMirrorLugsToOppositeFace(
       lug.axis1Ref === 'refB'
         ? oppFrame.axis1.spanMm - res.holeSpanAxis1 - res.marginAxis1B
         : res.marginAxis1A;
+    const oppSpan2 = oppFrame.evalAxis2BoundsForAxis1Interval
+      ? oppFrame.evalAxis2BoundsForAxis1Interval(targetM1A, targetM1A + res.holeSpanAxis1).spanMm
+      : oppFrame.axis2.spanMm;
     const targetM2A =
       lug.axis2Ref === 'refB'
-        ? oppFrame.axis2.spanMm - res.holeSpanAxis2 - res.marginAxis2B
+        ? oppSpan2 - res.holeSpanAxis2 - res.marginAxis2B
         : res.marginAxis2A;
 
     const clamped = clampToFaceBounds(
@@ -1273,7 +1631,7 @@ export function buildMirrorLugsToOppositeFace(
         : {}),
       lugRotationDeg: mirrorLugRotationToOppositeFace(lug.face, rot),
     };
-    const candRes = resolveFaceFeature(candidate, config, []);
+    const candRes = resolveFaceFeature(candidate, config, [], host);
     const isDup = existingOppCoords.some(
       (p) => Math.hypot(p.cx - candRes.centerX, p.cz - candRes.centerZ) < LUG_DEDUP_THRESHOLD_MM
     );
@@ -1291,9 +1649,10 @@ export function buildMirrorLugsToOppositeFace(
  */
 export function duplicateFaceFeature(
   source: FaceFeatureItem,
-  config: DuctConfig
+  config: DuctConfig,
+  host?: FaceHostAdapter
 ): FaceFeatureItem {
-  const resolved = resolveFaceFeature(source, config);
+  const resolved = resolveFaceFeature(source, config, [], host);
   const span1 = resolved.frame.axis1.spanMm;
   const hole1 = resolved.holeSpanAxis1;
   const step = Math.round(hole1 + 40);
@@ -1331,7 +1690,7 @@ export function duplicateFaceFeature(
   };
 }
 
-function getEndNotchClearanceMm(conn: EndConnectionConfig): number {
+export function getEndNotchClearanceMm(conn: EndConnectionConfig): number {
   switch (conn.type) {
     case 'tdc_tdf':
       return 15; // 12 mm notch into body + 3 mm safety
@@ -1355,9 +1714,10 @@ function getEndNotchClearanceMm(conn: EndConnectionConfig): number {
 export function resolveFaceFeature(
   item: FaceFeatureItem,
   config: DuctConfig,
-  siblingsOnSameFace: readonly FaceFeatureItem[] = []
+  siblingsOnSameFace: readonly FaceFeatureItem[] = [],
+  host?: FaceHostAdapter
 ): ResolvedFaceFeature {
-  const frame = getFaceMetrics(item.face, config);
+  const frame = getFaceMetrics(item.face, config, host);
   const warnings: FaceFeatureWarning[] = [];
   const featureCategory = getFeatureCategory(item);
   // Note: for outer_v_frame, the frame itself is non-cutout (cutsHole=false); its through-rod holes are projected separately in resolveFeaturesForFace!
@@ -1398,20 +1758,73 @@ export function resolveFaceFeature(
     effectiveOvalOrientation === 'along_axis1' ? frame.axis1.localAxis : frame.axis2.localAxis;
 
   let cutoutAreaMm2 = 0;
+  let rotationRad = 0;
+  let unrotatedSpanX: number | undefined;
+  let unrotatedSpanZ: number | undefined;
+  let autoSeamPerpRad = 0;
+  let nearestSeamEdgeLabel: string | undefined;
+
+  // Helper to estimate Axis-1 marginA before final span is known (used for Oval width & seam slant lookup)
+  const estimateAxis1M1A = (span1: number): number => {
+    const bodyReg = frame.planarRegions?.find((r) => r.id === 'body');
+    if (item.axis1Centered) {
+      if (bodyReg) {
+        const lo = bodyReg.d1StartMm + bodyReg.padStartMm;
+        const hi = bodyReg.d1EndMm - bodyReg.padEndMm;
+        return Math.max(lo, lo + (hi - lo - span1) * 0.5);
+      }
+      return Math.max(0, (frame.axis1.spanMm - span1) * 0.5);
+    }
+    return item.axis1Ref === 'refA'
+      ? item.axis1OffsetMm
+      : frame.axis1.spanMm - span1 - item.axis1OffsetMm;
+  };
 
   if (featureCategory === 'hanging_lug') {
     const lugW = Math.max(20, item.lugWidthMm ?? DEFAULT_LUG_WIDTH_MM);
     const lugBase = Math.max(20, item.lugBaseLegMm ?? DEFAULT_LUG_BASE_LEG_MM);
-    const rot = item.lugRotationDeg ?? 0;
-    const isRot90 = rot === 90 || rot === 270;
-    // Base footprint on face plane
-    if (frame.isEndCap) {
-      holeSpanAxis1 = isRot90 ? lugBase : lugW;
-      holeSpanAxis2 = isRot90 ? lugW : lugBase;
-    } else {
-      holeSpanAxis1 = isRot90 ? lugBase : lugW;
-      holeSpanAxis2 = isRot90 ? lugW : lugBase;
+    const relRotDeg = item.lugRotationDeg ?? 0;
+
+    // Auto-align Tai treo perpendicular to the NEAREST seam edge (slanted edges on reducers; 0° on straight ducts!)
+    if (frame.evalSideEdgePerpAnglesRad) {
+      const estM1 = estimateAxis1M1A(lugW);
+      const edges = frame.evalSideEdgePerpAnglesRad(estM1, estM1 + lugW);
+      const b2Est = frame.evalAxis2BoundsForAxis1Interval
+        ? frame.evalAxis2BoundsForAxis1Interval(estM1, estM1 + lugW)
+        : { spanMm: frame.axis2.spanMm };
+      if (item.axis2Centered) {
+        if (Math.abs(edges.uStartPerpRad - edges.uEndPerpRad) <= 1e-4) {
+          autoSeamPerpRad = edges.uStartPerpRad;
+          nearestSeamEdgeLabel = edges.uStartEdgeLabel;
+        } else {
+          autoSeamPerpRad = 0;
+        }
+      } else {
+        const m2AEst =
+          item.axis2Ref === 'refA'
+            ? item.axis2OffsetMm
+            : b2Est.spanMm - lugBase - item.axis2OffsetMm;
+        const m2BEst = b2Est.spanMm - lugBase - m2AEst;
+        const distUStart = frame.axis2.refASign === -1 ? m2AEst : m2BEst;
+        const distUEnd = frame.axis2.refASign === 1 ? m2AEst : m2BEst;
+        if (distUStart <= distUEnd) {
+          autoSeamPerpRad = edges.uStartPerpRad;
+          nearestSeamEdgeLabel = edges.uStartEdgeLabel;
+        } else {
+          autoSeamPerpRad = edges.uEndPerpRad;
+          nearestSeamEdgeLabel = edges.uEndEdgeLabel;
+        }
+      }
     }
+
+    const totalLugRad =
+      getLugBaseAngleRadForRules(item.face) + autoSeamPerpRad + (relRotDeg * Math.PI) / 180;
+    rotationRad = totalLugRad;
+    unrotatedSpanX = lugBase;
+    unrotatedSpanZ = lugW;
+    const { aabbX, aabbZ } = computeRotatedRectCornersLocal(lugBase, lugW, totalLugRad);
+    holeSpanAxis1 = frame.axis1.localAxis === 'x' ? aabbX : aabbZ;
+    holeSpanAxis2 = frame.axis2.localAxis === 'x' ? aabbX : aabbZ;
     cutoutAreaMm2 = 0; // Tai treo NEVER cuts a hole or subtracts S Phôi!
   } else if (featureCategory === 'inner_v_stiffener' || featureCategory === 'outer_v_frame') {
     const leg = getStiffenerVLegMm(item.stiffenerVSpec ?? DEFAULT_STIFFENER_V_SPEC);
@@ -1438,12 +1851,25 @@ export function resolveFaceFeature(
   ) {
     const rw = Math.max(15, item.rectWidthMm);
     const rl = Math.max(15, item.rectLengthMm);
-    if (frame.isEndCap) {
-      holeSpanAxis1 = rw;
-      holeSpanAxis2 = rl;
+    const doorRotDeg = featureCategory === 'access_door' ? (item.accessDoorRotationDeg ?? 0) : 0;
+    const doorRotRad = (doorRotDeg * Math.PI) / 180;
+    if (featureCategory === 'access_door' && Math.abs(doorRotDeg) > 0.05) {
+      rotationRad = doorRotRad;
+      unrotatedSpanX = rw;
+      unrotatedSpanZ = rl;
+      const { aabbX, aabbZ } = computeRotatedRectCornersLocal(rw, rl, doorRotRad);
+      holeSpanAxis1 = frame.axis1.localAxis === 'x' ? aabbX : aabbZ;
+      holeSpanAxis2 = frame.axis2.localAxis === 'x' ? aabbX : aabbZ;
     } else {
-      holeSpanAxis1 = rl;
-      holeSpanAxis2 = rw;
+      unrotatedSpanX = rw;
+      unrotatedSpanZ = rl;
+      if (frame.isEndCap) {
+        holeSpanAxis1 = rw;
+        holeSpanAxis2 = rl;
+      } else {
+        holeSpanAxis1 = rl;
+        holeSpanAxis2 = rw;
+      }
     }
     cutoutAreaMm2 = rw * rl;
   } else if (item.holeType === 'round') {
@@ -1459,27 +1885,44 @@ export function resolveFaceFeature(
     cutoutAreaMm2 = Math.PI * (holeDiameterMm * 0.5) * (holeDiameterMm * 0.5);
   } else {
     // Oval (Type 1 — 2 semicircles + 2 parallel straight segments preserving circular circumference π·D)
-    const squeezeAxis = ovalSqueezeUserAxis === 'axis2' ? frame.axis2 : frame.axis1;
     const dHole = isHoleExact ? nomD : nomD + COLLAR_DIAMETER_GAP_MM;
     const dCollar = isHoleExact ? Math.max(10, nomD - COLLAR_DIAMETER_GAP_MM) : nomD;
     holeDiameterMm = dHole;
     collarDiameterMm = dCollar;
 
-    let rawBHole: number;
-    let rawBCollar: number;
-
-    if (item.ovalSizingMode === 'two_margins') {
-      rawBHole = squeezeAxis.spanMm - item.ovalMargin1Mm - item.ovalMargin2Mm;
-      rawBCollar = rawBHole - COLLAR_DIAMETER_GAP_MM;
-    } else {
-      if (isHoleExact) {
-        rawBHole = item.ovalDirectBMm;
-        rawBCollar = rawBHole - COLLAR_DIAMETER_GAP_MM;
+    const evalOvalWithSqueezeSpan = (squeezeSpanMm: number) => {
+      let rBHole: number;
+      let rBCollar: number;
+      if (item.ovalSizingMode === 'two_margins') {
+        rBHole = squeezeSpanMm - item.ovalMargin1Mm - item.ovalMargin2Mm;
+        rBCollar = rBHole - COLLAR_DIAMETER_GAP_MM;
+      } else if (isHoleExact) {
+        rBHole = item.ovalDirectBMm;
+        rBCollar = rBHole - COLLAR_DIAMETER_GAP_MM;
       } else {
-        rawBCollar = item.ovalDirectBMm;
-        rawBHole = rawBCollar + COLLAR_DIAMETER_GAP_MM;
+        rBCollar = item.ovalDirectBMm;
+        rBHole = rBCollar + COLLAR_DIAMETER_GAP_MM;
       }
+      const effB = Math.max(20, rBHole);
+      const effBC = Math.max(14, rBCollar);
+      const s = effB < dHole ? (Math.PI * (dHole - effB)) / 2 : 0;
+      return { rBHole, effB, effBC, s: Math.max(0, s), aHole: effB + Math.max(0, s) };
+    };
+
+    let squeezeSpanMm =
+      ovalSqueezeUserAxis === 'axis2' ? frame.axis2.spanMm : frame.axis1.spanMm;
+    if (ovalSqueezeUserAxis === 'axis2' && frame.evalAxis2BoundsForAxis1Interval) {
+      // 2-pass fixed point against exact trapezoid width at the oval's Axis-1 span
+      const m1Pass1 = estimateAxis1M1A(dHole);
+      const bPass1 = frame.evalAxis2BoundsForAxis1Interval(m1Pass1, m1Pass1 + dHole);
+      const pass1 = evalOvalWithSqueezeSpan(bPass1.spanMm);
+      const m1Pass2 = estimateAxis1M1A(pass1.aHole);
+      const bPass2 = frame.evalAxis2BoundsForAxis1Interval(m1Pass2, m1Pass2 + pass1.aHole);
+      squeezeSpanMm = bPass2.spanMm;
     }
+
+    const ovalRes = evalOvalWithSqueezeSpan(squeezeSpanMm);
+    const rawBHole = ovalRes.rBHole;
 
     if (rawBHole <= 20) {
       warnings.push({
@@ -1493,14 +1936,10 @@ export function resolveFaceFeature(
       });
     }
 
-    const effBHole = Math.max(20, rawBHole);
-    const effBCollar = Math.max(14, rawBCollar);
-    // Exact perimeter preservation: S = π * (D_lỗ - B_lỗ) / 2  ===  π * (D_cổ - B_cổ) / 2
-    const rawS = effBHole < dHole ? (Math.PI * (dHole - effBHole)) / 2 : 0;
-    ovalStraightSMm = Math.max(0, rawS);
-    ovalHoleBMm = effBHole;
-    ovalHoleAMm = effBHole + ovalStraightSMm;
-    ovalCollarBMm = Math.min(effBHole - COLLAR_DIAMETER_GAP_MM, effBCollar);
+    ovalStraightSMm = ovalRes.s;
+    ovalHoleBMm = ovalRes.effB;
+    ovalHoleAMm = ovalRes.aHole;
+    ovalCollarBMm = Math.min(ovalRes.effB - COLLAR_DIAMETER_GAP_MM, ovalRes.effBC);
     ovalCollarAMm = ovalCollarBMm + ovalStraightSMm;
 
     if (effectiveOvalOrientation === 'along_axis1') {
@@ -1515,67 +1954,127 @@ export function resolveFaceFeature(
       Math.PI * (ovalHoleBMm * 0.5) * (ovalHoleBMm * 0.5) + ovalHoleBMm * ovalStraightSMm;
   }
 
-  // --- Compute 2D position along Axis 1 & Axis 2 ---
-  const resolveAxisCenterAndMargins = (
-    axisInfo: FaceAxisFrame['axis1'],
-    holeSpan: number,
-    isTwoMarginOvalOnThisAxis: boolean,
-    ref: PositionRefEdge,
-    offsetMm: number,
-    centered: boolean
-  ): { center: number; marginA: number; marginB: number } => {
-    const span = axisInfo.spanMm;
-    const s = axisInfo.refASign;
-
-    if (isTwoMarginOvalOnThisAxis) {
-      const m1 = item.ovalMargin1Mm;
-      const m2 = item.ovalMargin2Mm;
-      const midFromA = m1 + (span - m1 - m2) * 0.5;
-      const center = s * (span * 0.5 - midFromA);
-      const marginA = span * 0.5 - s * center - holeSpan * 0.5;
-      const marginB = span * 0.5 + s * center - holeSpan * 0.5;
-      return { center, marginA, marginB };
-    }
-
-    if (centered) {
-      const m = (span - holeSpan) * 0.5;
-      return { center: 0, marginA: m, marginB: m };
-    }
-
-    if (ref === 'refA') {
-      const center = s * (span * 0.5 - offsetMm - holeSpan * 0.5);
-      return { center, marginA: offsetMm, marginB: span - holeSpan - offsetMm };
-    }
-
-    const center = -s * (span * 0.5 - offsetMm - holeSpan * 0.5);
-    return { center, marginA: span - holeSpan - offsetMm, marginB: offsetMm };
-  };
-
+  // --- Compute 2D position along Axis 1 & Axis 2 (supports both straight rects & piecewise trapezoids) ---
   const isOvalTwoMargins =
     featureCategory === 'hole_collar' &&
     item.holeType === 'oval' &&
     item.ovalSizingMode === 'two_margins';
-  const res1 = resolveAxisCenterAndMargins(
-    frame.axis1,
-    holeSpanAxis1,
-    isOvalTwoMargins && ovalSqueezeUserAxis === 'axis1',
-    item.axis1Ref,
-    item.axis1OffsetMm,
-    item.axis1Centered
-  );
-  const res2 = resolveAxisCenterAndMargins(
-    frame.axis2,
-    holeSpanAxis2,
-    isOvalTwoMargins && ovalSqueezeUserAxis === 'axis2',
-    item.axis2Ref,
-    item.axis2OffsetMm,
-    item.axis2Centered
-  );
 
-  const centerX = frame.axis1.localAxis === 'x' ? res1.center : res2.center;
-  const centerZ = frame.axis1.localAxis === 'z' ? res1.center : res2.center;
+  // Axis 1 resolution
+  let res1: { center: number; marginA: number; marginB: number };
+  let activeRegionId: FacePlanarRegionId | undefined;
+  {
+    const span1 = frame.axis1.spanMm;
+    const s1 = frame.axis1.refASign;
+    let m1A: number;
+    if (isOvalTwoMargins && ovalSqueezeUserAxis === 'axis1') {
+      const m1 = item.ovalMargin1Mm;
+      const m2 = item.ovalMargin2Mm;
+      const midFromA = m1 + (span1 - m1 - m2) * 0.5;
+      const center = s1 * (span1 * 0.5 - midFromA);
+      m1A = span1 * 0.5 - s1 * center - holeSpanAxis1 * 0.5;
+    } else if (item.axis1Centered) {
+      const bodyReg = frame.planarRegions?.find((r) => r.id === 'body');
+      if (bodyReg) {
+        const lo = bodyReg.d1StartMm + bodyReg.padStartMm;
+        const hi = bodyReg.d1EndMm - bodyReg.padEndMm;
+        m1A = lo + (hi - lo - holeSpanAxis1) * 0.5;
+      } else {
+        m1A = (span1 - holeSpanAxis1) * 0.5;
+      }
+    } else if (item.axis1Ref === 'refA') {
+      m1A = item.axis1OffsetMm;
+    } else {
+      m1A = span1 - holeSpanAxis1 - item.axis1OffsetMm;
+    }
+
+    // On multi-region faces (Mặt chuyển vuông enabled), ensure feature stays inside one planar region (never straddling a fold line)
+    if (frame.planarRegions && frame.planarRegions.length > 0) {
+      if (frame.planarRegions.length > 1) {
+        const pick = selectPlanarRegionForAxis1(frame, m1A, holeSpanAxis1, holeSpanAxis2);
+        if (pick) {
+          activeRegionId = pick.region.id;
+          // Only clamp across interior fold lines (allow out-of-bounds warning if user explicitly typed negative or > L_dev)
+          const reg = pick.region;
+          const crossesInteriorStart = reg.padStartMm > 0 && m1A < reg.d1StartMm + reg.padStartMm;
+          const crossesInteriorEnd =
+            reg.padEndMm > 0 && m1A + holeSpanAxis1 > reg.d1EndMm - reg.padEndMm;
+          if (crossesInteriorStart || crossesInteriorEnd) {
+            m1A = pick.clampedM1A;
+          }
+        }
+      } else {
+        activeRegionId = frame.planarRegions[0].id;
+      }
+    }
+
+    const center1 = s1 * (span1 * 0.5 - m1A - holeSpanAxis1 * 0.5);
+    res1 = {
+      center: center1,
+      marginA: m1A,
+      marginB: span1 - holeSpanAxis1 - m1A,
+    };
+  }
+
+  // Axis 2 resolution (evaluates exact local trapezoid width & centerline at [res1.marginA, res1.marginA + holeSpanAxis1])
+  const bounds2 = frame.evalAxis2BoundsForAxis1Interval
+    ? frame.evalAxis2BoundsForAxis1Interval(res1.marginA, res1.marginA + holeSpanAxis1)
+    : {
+        minU: -frame.axis2.spanMm * 0.5,
+        maxU: frame.axis2.spanMm * 0.5,
+        spanMm: frame.axis2.spanMm,
+        midU: 0,
+      };
+  const localAxis2SpanMm = bounds2.spanMm;
+
+  let res2: { center: number; marginA: number; marginB: number };
+  {
+    const span2 = bounds2.spanMm;
+    const midU = bounds2.midU;
+    const s2 = frame.axis2.refASign;
+    if (isOvalTwoMargins && ovalSqueezeUserAxis === 'axis2') {
+      const m1 = item.ovalMargin1Mm;
+      const m2 = item.ovalMargin2Mm;
+      const midFromA = m1 + (span2 - m1 - m2) * 0.5;
+      const center = midU + s2 * (span2 * 0.5 - midFromA);
+      const marginA = span2 * 0.5 - s2 * (center - midU) - holeSpanAxis2 * 0.5;
+      const marginB = span2 * 0.5 + s2 * (center - midU) - holeSpanAxis2 * 0.5;
+      res2 = { center, marginA, marginB };
+    } else if (item.axis2Centered) {
+      const m = (span2 - holeSpanAxis2) * 0.5;
+      res2 = { center: midU, marginA: m, marginB: m };
+    } else if (item.axis2Ref === 'refA') {
+      const center = midU + s2 * (span2 * 0.5 - item.axis2OffsetMm - holeSpanAxis2 * 0.5);
+      res2 = { center, marginA: item.axis2OffsetMm, marginB: span2 - holeSpanAxis2 - item.axis2OffsetMm };
+    } else {
+      const center = midU - s2 * (span2 * 0.5 - item.axis2OffsetMm - holeSpanAxis2 * 0.5);
+      res2 = { center, marginA: span2 - holeSpanAxis2 - item.axis2OffsetMm, marginB: item.axis2OffsetMm };
+    }
+  }
+
+  let centerX = frame.axis1.localAxis === 'x' ? res1.center : res2.center;
+  let centerZ = frame.axis1.localAxis === 'z' ? res1.center : res2.center;
   const holeSpanX = frame.axis1.localAxis === 'x' ? holeSpanAxis1 : holeSpanAxis2;
   const holeSpanZ = frame.axis1.localAxis === 'z' ? holeSpanAxis1 : holeSpanAxis2;
+
+  // Sync primary-face hole center with bent-end tie rod 3D solution on non-rectangular hosts (0.000 mm error!)
+  if (featureCategory === 'tie_rod' && host?.solveTieRod) {
+    const tieSol = host.solveTieRod(item);
+    if (tieSol && tieSol.primaryEnd.wall === item.face) {
+      centerX = round1(tieSol.primaryEnd.holeLocalX);
+      centerZ = round1(tieSol.primaryEnd.holeLocalZ);
+      activeRegionId = tieSol.primaryEnd.regionId;
+      const span1 = frame.axis1.spanMm;
+      const m1A = span1 * 0.5 - frame.axis1.refASign * centerZ - holeSpanAxis1 * 0.5;
+      const b2Exact = frame.evalAxis2BoundsForAxis1Interval
+        ? frame.evalAxis2BoundsForAxis1Interval(m1A, m1A + holeSpanAxis1)
+        : bounds2;
+      const m2A =
+        b2Exact.spanMm * 0.5 - frame.axis2.refASign * (centerX - b2Exact.midU) - holeSpanAxis2 * 0.5;
+      res1 = { center: centerZ, marginA: m1A, marginB: span1 - holeSpanAxis1 - m1A };
+      res2 = { center: centerX, marginA: m2A, marginB: b2Exact.spanMm - holeSpanAxis2 - m2A };
+    }
+  }
 
   // --- Resolve rectangular collar base edges (auto edge-touch detection + user override) ---
   const makeSide = (side: CollarSideId, label: string, marginMm: number): ResolvedCollarSide => {
@@ -1600,7 +2099,26 @@ export function resolveFaceFeature(
   };
 
   // --- Non-blocking boundary, flange/seam clearance, and overlap warnings ---
-  const minMargin = Math.min(res1.marginA, res1.marginB, res2.marginA, res2.marginB);
+  let minMargin = Math.min(res1.marginA, res1.marginB, res2.marginA, res2.marginB);
+  // For rotated Cửa thăm or Tai treo on tapered trapezoids, check all 4 ACTUAL rotated corners against slanted edges!
+  if (
+    Math.abs(rotationRad) > 1e-4 &&
+    unrotatedSpanX !== undefined &&
+    unrotatedSpanZ !== undefined &&
+    frame.axis1.localAxis === 'z' &&
+    frame.evalAxis2BoundsAtAxis1
+  ) {
+    const { corners } = computeRotatedRectCornersLocal(unrotatedSpanX, unrotatedSpanZ, rotationRad);
+    let minSideCorner = Infinity;
+    for (const c of corners) {
+      const czCorner = centerZ + c.dz;
+      const cxCorner = centerX + c.dx;
+      const d1Corner = frame.axis1.spanMm * 0.5 - frame.axis1.refASign * czCorner;
+      const cb = frame.evalAxis2BoundsAtAxis1(d1Corner);
+      minSideCorner = Math.min(minSideCorner, cxCorner - cb.minU, cb.maxU - cxCorner);
+    }
+    minMargin = Math.min(res1.marginA, res1.marginB, minSideCorner);
+  }
   const subjectWord = featureCategory === 'hanging_lug' ? 'Tai treo' : 'Lỗ khoét';
   if (minMargin < -0.5) {
     warnings.push({
@@ -1648,7 +2166,7 @@ export function resolveFaceFeature(
     ) {
       if (otherCat !== featureCategory) continue;
     }
-    const otherRes = resolveFaceFeature(other, config, []);
+    const otherRes = resolveFaceFeature(other, config, [], host);
     const dx = Math.abs(centerX - otherRes.centerX);
     const dz = Math.abs(centerZ - otherRes.centerZ);
     const minDx = (holeSpanX + otherRes.holeSpanX) * 0.5;
@@ -1669,7 +2187,9 @@ export function resolveFaceFeature(
     detailLabel = 'Khung nhô 30 • Nắp bẻ 10 • 4 tai chuồn';
   } else if (featureCategory === 'access_door') {
     const isEI = item.accessDoorVariant === 'ei_fire';
-    shortLabel = `Cửa thăm ${isEI ? 'EI' : 'Tôn'} ${fmtNum(item.rectWidthMm)}×${fmtNum(item.rectLengthMm)}`;
+    const rotDeg = item.accessDoorRotationDeg ?? 0;
+    const rotSuffix = Math.abs(rotDeg) > 0.1 ? ` (${fmtNum(rotDeg)}°)` : '';
+    shortLabel = `Cửa thăm ${isEI ? 'EI' : 'Tôn'} ${fmtNum(item.rectWidthMm)}×${fmtNum(item.rectLengthMm)}${rotSuffix}`;
     detailLabel = isEI ? 'Lắp chìm • Tấm chống cháy EI' : 'Lắp chìm • Cánh tôn gờ 10+15 mm';
   } else if (featureCategory === 'threaded_nipple') {
     const nL = Math.max(15, item.nippleLengthMm ?? DEFAULT_THREADED_NIPPLE_LENGTH_MM);
@@ -1739,6 +2259,8 @@ export function resolveFaceFeature(
     item,
     isDragAxis1Only:
       featureCategory === 'inner_v_stiffener' || featureCategory === 'outer_v_frame',
+    ...(activeRegionId ? { regionId: activeRegionId } : {}),
+    localAxis2SpanMm: round1(localAxis2SpanMm),
     featureCategory,
     cutsHole,
     frame,
@@ -1746,6 +2268,11 @@ export function resolveFaceFeature(
     holeSpanZ,
     holeSpanAxis1,
     holeSpanAxis2,
+    ...(Math.abs(rotationRad) > 1e-6 ? { rotationRad } : {}),
+    ...(unrotatedSpanX !== undefined ? { unrotatedSpanX } : {}),
+    ...(unrotatedSpanZ !== undefined ? { unrotatedSpanZ } : {}),
+    ...(Math.abs(autoSeamPerpRad) > 1e-6 ? { autoSeamPerpRad } : {}),
+    ...(nearestSeamEdgeLabel ? { nearestSeamEdgeLabel } : {}),
     centerX,
     centerZ,
     marginAxis1A: round1(res1.marginA),
@@ -1773,7 +2300,10 @@ export function resolveFaceFeature(
 }
 
 /** Resolves all enabled features belonging to a given duct config */
-export function resolveAllFaceFeatures(config: DuctConfig): ResolvedFaceFeature[] {
+export function resolveAllFaceFeatures(
+  config: DuctConfig,
+  host?: FaceHostAdapter
+): ResolvedFaceFeature[] {
   const list = config.faceFeatures ?? [];
   return list
     .filter((f) => {
@@ -1782,27 +2312,33 @@ export function resolveAllFaceFeatures(config: DuctConfig): ResolvedFaceFeature[
       if (f.face === 'cap_c2' && config.c2.type !== 'end_cap') return false;
       return true;
     })
-    .map((item) => resolveFaceFeature(item, config, list));
+    .map((item) => resolveFaceFeature(item, config, list, host));
 }
 
 /**
  * Resolves all enabled features & projected opposite-face cutouts on ONE target face:
  * - Standard single-face items on `face`
  * - Opposite-face aligned Ø12/Ø14 hole projections for through-duct `tie_rod` items
+ *   (delegates to `host.solveTieRod` on tapered/eccentric reducers so the opposite wall hole sits
+ *   at the exact 90° pierced point of the bent-end tie rod!)
  * - Through-frame Ø12/Ø14 hole projections on both pierced walls when `outer_v_frame.outerVFrameTieRodEnabled === true`
  */
-export function resolveFeaturesForFace(config: DuctConfig, face: FaceId): ResolvedFaceFeature[] {
+export function resolveFeaturesForFace(
+  config: DuctConfig,
+  face: FaceId,
+  host?: FaceHostAdapter
+): ResolvedFaceFeature[] {
   const list = config.faceFeatures ?? [];
   if (face === 'cap_c1' && config.c1.type !== 'end_cap') return [];
   if (face === 'cap_c2' && config.c2.type !== 'end_cap') return [];
   const sameFace = list.filter((f) => f.enabled && f.face === face);
   const out: ResolvedFaceFeature[] = sameFace.map((item) =>
-    resolveFaceFeature(item, config, sameFace)
+    resolveFaceFeature(item, config, sameFace, host)
   );
 
   // Project opposite-face holes for standalone `tie_rod` items
   if (isBodyWall(face)) {
-    const oppFrame = getFaceMetrics(face, config);
+    const oppFrame = getFaceMetrics(face, config, host);
     for (const item of list) {
       if (!item.enabled) continue;
       const cat = getFeatureCategory(item);
@@ -1810,24 +2346,60 @@ export function resolveFeaturesForFace(config: DuctConfig, face: FaceId): Resolv
         const axis = item.tieRodAxis ?? getTieRodAxisFromFace(item.face, config.W, config.H);
         const primaryFace = getTieRodPrimaryFace(axis);
         const oppFace = getTieRodOppositeFace(axis);
-        // Primary face item already added above; synthesize exact mirrored cutout on opposite wall
+        // Primary face item already added above; synthesize exact opposite-wall cutout
         if (item.face === primaryFace && face === oppFace) {
-          const primaryRes = resolveFaceFeature(item, config, []);
-          out.push({
-            ...primaryRes,
-            virtualId: `${item.id}-opp`,
-            isOppositeProjection: true,
-            frame: oppFrame,
-            centerX: round1(-primaryRes.centerX),
-            centerZ: primaryRes.centerZ,
-          });
+          const primaryRes = resolveFaceFeature(item, config, [], host);
+          const tieSol = host?.solveTieRod?.(item);
+          if (tieSol && tieSol.oppositeEnd.wall === face) {
+            const oppX = round1(tieSol.oppositeEnd.holeLocalX);
+            const oppZ = round1(tieSol.oppositeEnd.holeLocalZ);
+            const holeD = primaryRes.holeSpanAxis1;
+            const span1 = oppFrame.axis1.spanMm;
+            const m1A = round1(span1 * 0.5 - oppFrame.axis1.refASign * oppZ - holeD * 0.5);
+            const m1B = round1(span1 - holeD - m1A);
+            const b2 = oppFrame.evalAxis2BoundsForAxis1Interval
+              ? oppFrame.evalAxis2BoundsForAxis1Interval(m1A, m1A + holeD)
+              : {
+                  minU: -oppFrame.axis2.spanMm * 0.5,
+                  maxU: oppFrame.axis2.spanMm * 0.5,
+                  spanMm: oppFrame.axis2.spanMm,
+                  midU: 0,
+                };
+            const m2A = round1(
+              b2.spanMm * 0.5 - oppFrame.axis2.refASign * (oppX - b2.midU) - holeD * 0.5
+            );
+            const m2B = round1(b2.spanMm - holeD - m2A);
+            out.push({
+              ...primaryRes,
+              virtualId: `${item.id}-opp`,
+              isOppositeProjection: true,
+              regionId: tieSol.oppositeEnd.regionId,
+              localAxis2SpanMm: round1(b2.spanMm),
+              frame: oppFrame,
+              centerX: oppX,
+              centerZ: oppZ,
+              marginAxis1A: m1A,
+              marginAxis1B: m1B,
+              marginAxis2A: m2A,
+              marginAxis2B: m2B,
+            });
+          } else {
+            out.push({
+              ...primaryRes,
+              virtualId: `${item.id}-opp`,
+              isOppositeProjection: true,
+              frame: oppFrame,
+              centerX: round1(-primaryRes.centerX),
+              centerZ: primaryRes.centerZ,
+            });
+          }
         }
       } else if (cat === 'outer_v_frame' && item.outerVFrameTieRodEnabled) {
         const axis = item.tieRodAxis ?? getDefaultTieRodAxis(config.W, config.H);
         const piercedA = getTieRodPrimaryFace(axis);
         const piercedB = getTieRodOppositeFace(axis);
         if (face === piercedA || face === piercedB) {
-          const frameRes = resolveFaceFeature(item, config, []);
+          const frameRes = resolveFaceFeature(item, config, [], host);
           const tv = item.stiffenerVThicknessMm ?? DEFAULT_STIFFENER_V_THICKNESS_MM;
           const rodSz = item.tieRodSize ?? 'M10';
           const holeD = getTieRodHoleDiameterMm(rodSz);
@@ -1883,13 +2455,14 @@ export function resolveFeaturesForFace(config: DuctConfig, face: FaceId): Resolv
  */
 export function computeCutoutAreaForFacesM2(
   config: DuctConfig,
-  faces: readonly FaceId[]
+  faces: readonly FaceId[],
+  host?: FaceHostAdapter
 ): { areaM2: number; count: number } {
   const uniqueFaces = Array.from(new Set<FaceId>(faces));
   let areaM2 = 0;
   let count = 0;
   for (const face of uniqueFaces) {
-    const faceRes = resolveFeaturesForFace(config, face);
+    const faceRes = resolveFeaturesForFace(config, face, host);
     for (const rf of faceRes) {
       if (rf.cutsHole) {
         areaM2 += rf.cutoutAreaM2;
@@ -1904,9 +2477,10 @@ export function computeCutoutAreaForFacesM2(
 export function buildOvalModeSwitchPatch(
   item: FaceFeatureItem,
   nextMode: OvalSizingMode,
-  config: DuctConfig
+  config: DuctConfig,
+  host?: FaceHostAdapter
 ): Partial<FaceFeatureItem> {
-  const res = resolveFaceFeature(item, config);
+  const res = resolveFaceFeature(item, config, [], host);
   if (nextMode === 'two_margins') {
     const m1 = res.ovalSqueezeUserAxis === 'axis2' ? res.marginAxis2A : res.marginAxis1A;
     const m2 = res.ovalSqueezeUserAxis === 'axis2' ? res.marginAxis2B : res.marginAxis1B;
@@ -1940,9 +2514,10 @@ export function buildOvalModeSwitchPatch(
 export function buildFlipRefPatch(
   item: FaceFeatureItem,
   axis: 'axis1' | 'axis2',
-  config: DuctConfig
+  config: DuctConfig,
+  host?: FaceHostAdapter
 ): Partial<FaceFeatureItem> {
-  const res = resolveFaceFeature(item, config);
+  const res = resolveFaceFeature(item, config, [], host);
   if (axis === 'axis1') {
     const nextRef: PositionRefEdge = item.axis1Ref === 'refA' ? 'refB' : 'refA';
     return {
@@ -1963,14 +2538,16 @@ export function buildFlipRefPatch(
  */
 export function getOvalSqueezeSuggestion(
   item: FaceFeatureItem,
-  config: DuctConfig
+  config: DuctConfig,
+  host?: FaceHostAdapter
 ): OvalSqueezeSuggestion {
-  const res = resolveFaceFeature(item, config);
+  const res = resolveFaceFeature(item, config, [], host);
   const { frame } = res;
+  const effSpan2 = res.localAxis2SpanMm ?? frame.axis2.spanMm;
   const targetOrientation: OvalOrientation =
-    frame.isEndCap && frame.axis1.spanMm < frame.axis2.spanMm ? 'along_axis2' : 'along_axis1';
+    frame.isEndCap && frame.axis1.spanMm < effSpan2 ? 'along_axis2' : 'along_axis1';
   const squeezeSpanMm =
-    targetOrientation === 'along_axis1' ? frame.axis2.spanMm : frame.axis1.spanMm;
+    targetOrientation === 'along_axis1' ? effSpan2 : frame.axis1.spanMm;
 
   const needed =
     getFeatureCategory(item) === 'hole_collar' &&
@@ -1993,15 +2570,17 @@ export function getOvalSqueezeSuggestion(
 export function buildEnableOvalPatch(
   item: FaceFeatureItem,
   config: DuctConfig,
-  forceMarginMm?: number
+  forceMarginMm?: number,
+  host?: FaceHostAdapter
 ): Partial<FaceFeatureItem> {
-  const res = resolveFaceFeature(item, config);
+  const res = resolveFaceFeature(item, config, [], host);
   const { frame } = res;
-  const suggestion = getOvalSqueezeSuggestion(item, config);
+  const suggestion = getOvalSqueezeSuggestion(item, config, host);
   const orientation: OvalOrientation = frame.isEndCap
     ? suggestion.targetOrientation
     : 'along_axis1';
-  const squeezeSpan = orientation === 'along_axis1' ? frame.axis2.spanMm : frame.axis1.spanMm;
+  const effSpan2 = res.localAxis2SpanMm ?? frame.axis2.spanMm;
+  const squeezeSpan = orientation === 'along_axis1' ? effSpan2 : frame.axis1.spanMm;
 
   let m: number;
   if (forceMarginMm !== undefined) {
@@ -2027,13 +2606,16 @@ export function buildEnableOvalPatch(
 /** Builds clean patch when toggling `Bóp Elip` OFF back to Round hole */
 export function buildDisableOvalPatch(
   item: FaceFeatureItem,
-  config: DuctConfig
+  config: DuctConfig,
+  host?: FaceHostAdapter
 ): Partial<FaceFeatureItem> {
-  const res = resolveFaceFeature(item, config);
+  const res = resolveFaceFeature(item, config, [], host);
   const { frame } = res;
   const isAxis1Squeezed = res.ovalSqueezeUserAxis === 'axis1';
   const squeezeAxis = isAxis1Squeezed ? frame.axis1 : frame.axis2;
-  const squeezeCenter = squeezeAxis.localAxis === 'x' ? res.centerX : res.centerZ;
+  const effSpan = isAxis1Squeezed
+    ? frame.axis1.spanMm
+    : (res.localAxis2SpanMm ?? frame.axis2.spanMm);
   const mA = isAxis1Squeezed ? res.marginAxis1A : res.marginAxis2A;
   const mB = isAxis1Squeezed ? res.marginAxis1B : res.marginAxis2B;
   const isSym = item.ovalSymmetric ?? Math.abs(mA - mB) < 0.5;
@@ -2041,11 +2623,12 @@ export function buildDisableOvalPatch(
     item.diameterToleranceMode === 'hole_exact'
       ? Math.max(20, item.diameterMm)
       : Math.max(20, item.diameterMm) + COLLAR_DIAMETER_GAP_MM;
+  // Preserve current center offset relative to actual local trapezoid span when exiting Oval
+  const curCenterFromA = mA + (isAxis1Squeezed ? res.holeSpanAxis1 : res.holeSpanAxis2) * 0.5;
   const nextOff = isSym
-    ? Math.max(0, round1((squeezeAxis.spanMm - dHole) * 0.5))
-    : round1(
-        Math.max(0, squeezeAxis.spanMm * 0.5 - squeezeAxis.refASign * squeezeCenter - dHole * 0.5)
-      );
+    ? Math.max(0, round1((effSpan - dHole) * 0.5))
+    : round1(Math.max(0, curCenterFromA - dHole * 0.5));
+  void squeezeAxis;
 
   if (isAxis1Squeezed) {
     return {
@@ -2094,9 +2677,10 @@ export function computeDraggedFeaturePatch(
   config: DuctConfig,
   targetCenterX: number,
   targetCenterZ: number,
-  snapStep: FeatureDragSnapStep
+  snapStep: FeatureDragSnapStep,
+  host?: FaceHostAdapter
 ): DragFeatureResult {
-  const res = resolveFaceFeature(item, config);
+  const res = resolveFaceFeature(item, config, [], host);
   const { frame } = res;
   const cat = getFeatureCategory(item);
   const axis1Only = cat === 'inner_v_stiffener' || cat === 'outer_v_frame';
@@ -2106,16 +2690,48 @@ export function computeDraggedFeaturePatch(
 
   const rawM1A =
     frame.axis1.spanMm * 0.5 - frame.axis1.refASign * targetC1 - res.holeSpanAxis1 * 0.5;
+
+  // Evaluate local transverse bounds at the preliminary clamped Axis-1 position
+  // so dragging across eccentric/tapered trapezoids tracks cursor 1:1 with zero drift.
+  const prelimReg = selectPlanarRegionForAxis1(
+    frame,
+    rawM1A,
+    res.holeSpanAxis1,
+    res.holeSpanAxis2
+  );
+  const prelimM1A = prelimReg
+    ? prelimReg.clampedM1A
+    : Math.max(0, Math.min(Math.max(0, frame.axis1.spanMm - res.holeSpanAxis1), rawM1A));
+  const prelimB2 = frame.evalAxis2BoundsForAxis1Interval
+    ? frame.evalAxis2BoundsForAxis1Interval(prelimM1A, prelimM1A + res.holeSpanAxis1)
+    : {
+        minU: -frame.axis2.spanMm * 0.5,
+        maxU: frame.axis2.spanMm * 0.5,
+        spanMm: frame.axis2.spanMm,
+        midU: 0,
+      };
+
   const rawM2A = axis1Only
     ? res.marginAxis2A
-    : frame.axis2.spanMm * 0.5 - frame.axis2.refASign * targetC2 - res.holeSpanAxis2 * 0.5;
+    : prelimB2.spanMm * 0.5 -
+      frame.axis2.refASign * (targetC2 - prelimB2.midU) -
+      res.holeSpanAxis2 * 0.5;
+
+  const rotatedCornersLocal =
+    res.rotationRad !== undefined &&
+    Math.abs(res.rotationRad) > 1e-4 &&
+    res.unrotatedSpanX !== undefined &&
+    res.unrotatedSpanZ !== undefined
+      ? computeRotatedRectCornersLocal(res.unrotatedSpanX, res.unrotatedSpanZ, res.rotationRad).corners
+      : undefined;
 
   const rawClamped = clampToFaceBounds(
     frame,
     rawM1A,
     rawM2A,
     res.holeSpanAxis1,
-    res.holeSpanAxis2
+    res.holeSpanAxis2,
+    rotatedCornersLocal
   );
 
   // Additional safe end-flange clearance for Khung V ngoài / Thanh V trong so they never collide with end flanges
@@ -2146,7 +2762,8 @@ export function computeDraggedFeaturePatch(
     snappedM1,
     axis1Only ? res.marginAxis2A : snapScalar(rawClamped.marginAxis2A, res.marginAxis2A),
     res.holeSpanAxis1,
-    res.holeSpanAxis2
+    res.holeSpanAxis2,
+    rotatedCornersLocal
   );
 
   const nextM1A = snapped.marginAxis1A;
@@ -2177,7 +2794,8 @@ export function computeDraggedFeaturePatch(
   // Axis 2 update
   if (isOvalTwoMargins && res.ovalSqueezeUserAxis === 'axis2') {
     if (moved2) {
-      const totalM = Math.max(0, frame.axis2.spanMm - res.ovalHoleBMm);
+      const effSpan2 = snapped.localAxis2SpanMm ?? frame.axis2.spanMm;
+      const totalM = Math.max(0, effSpan2 - res.ovalHoleBMm);
       const m1 = Math.max(0, Math.min(totalM, nextM2A));
       patch.ovalSymmetric = false;
       patch.ovalMargin1Mm = round1(m1);

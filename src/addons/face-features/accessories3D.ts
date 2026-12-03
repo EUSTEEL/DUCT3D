@@ -41,6 +41,8 @@ export interface BuiltFeatureAnimatedPart {
   pivotLocalM: [number, number, number];
   /** Optional extra translation along face-local (x, y, z) mm at detRetract = 1 (-Y is outward) */
   retractTranslateLocalMm?: [number, number, number];
+  /** Optional static rotation around face-local Y (rad) applied BEFORE hinge swing (for rotated Cửa thăm!) */
+  baseRotationYRad?: number;
   /** Optional hinge rotation axis in face-local space ('x' or 'z') & max opening angle in radians at detRetract = 1 */
   hingeAxis?: 'x' | 'z';
   hingeMaxAngleRad?: number;
@@ -73,6 +75,27 @@ interface MeshBuilder {
 
 function createMeshBuilder(): MeshBuilder {
   return { positions: [], uvs: [] };
+}
+
+/** Rotates all vertices in a MeshBuilder in-plane around (cxMm, czMm) in face-local XZ by rotRad */
+function rotateMeshBuilderAroundXZ(
+  b: MeshBuilder,
+  cxMm: number,
+  czMm: number,
+  rotRad: number
+): void {
+  if (Math.abs(rotRad) <= 1e-6) return;
+  const c = Math.cos(rotRad);
+  const s = Math.sin(rotRad);
+  const cxM = cxMm * MM_TO_M;
+  const czM = czMm * MM_TO_M;
+  const pos = b.positions;
+  for (let i = 0; i < pos.length; i += 3) {
+    const dx = pos[i] - cxM;
+    const dz = pos[i + 2] - czM;
+    pos[i] = cxM + dx * c - dz * s;
+    pos[i + 2] = czM + dx * s + dz * c;
+  }
 }
 
 function pushTriMm(
@@ -578,8 +601,9 @@ export function buildAccessDoor3D(
   const frameT = Math.max(1.2, t);
   const cx = rf.centerX;
   const cz = rf.centerZ;
-  const W = Math.max(80, rf.holeSpanX);
-  const H = Math.max(80, rf.holeSpanZ);
+  const rotRad = rf.rotationRad ?? 0;
+  const W = Math.max(80, rf.unrotatedSpanX ?? rf.holeSpanX);
+  const H = Math.max(80, rf.unrotatedSpanZ ?? rf.holeSpanZ);
   const hw = W * 0.5;
   const hh = H * 0.5;
   const isEI = rf.item.accessDoorVariant === 'ei_fire';
@@ -644,9 +668,15 @@ export function buildAccessDoor3D(
   addBoxMm(frameFlange, cx + hw - inStopLip, cx + hw, stopY, frameEndY, cz - hh + inStopLip, cz + hh - inStopLip);
 
   // --- Hinge Pivot & Outward Swing Calculation (guaranteed 0° -> 90° outward -Y on ALL 24 face×edge combos!) ---
-  const pivotX = hingeLocalAxis === 'x' ? cx + hingeSideSign * hw : cx;
-  const pivotZ = hingeLocalAxis === 'z' ? cz + hingeSideSign * hh : cz;
+  const rawPivotDx = hingeLocalAxis === 'x' ? hingeSideSign * hw : 0;
+  const rawPivotDz = hingeLocalAxis === 'z' ? hingeSideSign * hh : 0;
+  const pivotX = cx + rawPivotDx;
+  const pivotZ = cz + rawPivotDz;
   const pivotY = trimY0; // Right on exterior flush plane!
+  const rotCos = Math.cos(rotRad);
+  const rotSin = Math.sin(rotRad);
+  const rotPivotX = cx + rawPivotDx * rotCos - rawPivotDz * rotSin;
+  const rotPivotZ = cz + rawPivotDx * rotSin + rawPivotDz * rotCos;
   const hingeAxis3D: 'x' | 'z' = hingeLocalAxis === 'x' ? 'z' : 'x';
   const openAngleRad = Math.PI * 0.5; // Full 90° outward swing on Tách mảnh!
   const hingeMaxAngleRad =
@@ -691,7 +721,14 @@ export function buildAccessDoor3D(
     }
   }
 
-  // --- Animated Door Leaf (coordinates relative to pivotX, pivotY, pivotZ!) ---
+  // Rotate static frame & frame hardware in-plane around (cx, cz) when Cửa thăm is freely rotated!
+  if (Math.abs(rotRad) > 1e-6) {
+    rotateMeshBuilderAroundXZ(frameBody, cx, cz, rotRad);
+    rotateMeshBuilderAroundXZ(frameFlange, cx, cz, rotRad);
+    rotateMeshBuilderAroundXZ(frameHw, cx, cz, rotRad);
+  }
+
+  // --- Animated Door Leaf (coordinates relative to unrotated pivotX, pivotY, pivotZ; animated group applies baseRotationYRad = -rotRad!) ---
   const leafGap = 2.0;
   const xMin = cx - hw + leafGap - pivotX;
   const xMax = cx + hw - leafGap - pivotX;
@@ -857,8 +894,9 @@ export function buildAccessDoor3D(
     animatedParts: [
       {
         id: `${rf.item.id}-door-leaf`,
-        pivotLocalM: [pivotX * MM_TO_M, pivotY * MM_TO_M, pivotZ * MM_TO_M],
+        pivotLocalM: [rotPivotX * MM_TO_M, pivotY * MM_TO_M, rotPivotZ * MM_TO_M],
         retractTranslateLocalMm: [0, -14, 0], // Slight outward lift during Tách mảnh for clear hinge/stiffener inspection
+        baseRotationYRad: Math.abs(rotRad) > 1e-6 ? -rotRad : undefined,
         hingeAxis: hingeAxis3D,
         hingeMaxAngleRad, // Smooth 0° -> 90° outward door swing driven strictly by Tách mảnh!
         meshes: animatedMeshes,
@@ -1211,7 +1249,9 @@ export function buildHangingLug3D(
   const isOvalHole = (rf.item.lugHoleShape ?? 'oval') === 'oval';
 
   const totalAngleRad =
-    getLugBaseAngleRad(rf.item.face) + ((rf.item.lugRotationDeg ?? 0) * Math.PI) / 180;
+    getLugBaseAngleRad(rf.item.face) +
+    (rf.autoSeamPerpRad ?? 0) +
+    ((rf.item.lugRotationDeg ?? 0) * Math.PI) / 180;
   const ca = Math.cos(totalAngleRad);
   const sa = Math.sin(totalAngleRad);
 

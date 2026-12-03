@@ -1,12 +1,22 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import {
   ArrowLeftRight,
   Copy,
   Crosshair,
   RotateCcw,
   Sliders,
+  Trash2,
   X,
 } from 'lucide-react';
+import {
+  FaceFeatureInspector,
+  formatFeaturePillLabel,
+  type CreationFeatureKind,
+  type FaceFeatureCategory,
+  type FaceFeatureItem,
+  type FeatureDragSnapStep,
+} from '../../../addons/face-features';
+import { FACE_SHORT_LABELS } from '../../../core/foldGraph/foldGraph';
 import {
   CORNER_SHORT_LABELS,
   END_DIRECTION_LABELS,
@@ -31,6 +41,7 @@ import type {
   CornerId,
   EndConnectionConfig,
   EndConnectionType,
+  FaceId,
   SeamType,
   SelectionTarget,
   WallId,
@@ -43,6 +54,11 @@ import {
 } from '../../../core/types/duct';
 import type { FlatPatternDocument } from '../../../core/types/flatPattern2d';
 import { NumericDraftInput } from '../../../core/ui/NumericDraftInput';
+import {
+  createReducerFaceHostAdapter,
+  REDUCER_ALLOWED_FACE_FEATURES,
+  toReducerFeatureBridgeConfig,
+} from '../reducerFeatureHost';
 import { getWallSeamAllowance, resolveReducerSeams, WALL_ORDER_UI } from '../rules';
 import type { ReducerConfig } from '../types';
 
@@ -69,6 +85,8 @@ export interface ReducerSelectionUIProps {
   selection: SelectionTarget;
   inspectorOpen: boolean;
   contextMenu: ContextMenuState | null;
+  dragSnapStep: FeatureDragSnapStep;
+  onChangeDragSnapStep: (step: FeatureDragSnapStep) => void;
   onCloseContextMenu: () => void;
   onSelectTarget: (target: SelectionTarget) => void;
   onOpenInspector: (target: NonNullable<SelectionTarget>) => void;
@@ -81,6 +99,12 @@ export interface ReducerSelectionUIProps {
     patch: { seamType?: SeamType; weldOverlapWidth?: number; inverted?: boolean }
   ) => void;
   onResetCornerOverrides: () => void;
+  onAddFaceFeature: (face: FaceId, kind: CreationFeatureKind) => void;
+  onUpdateFaceFeature: (featureId: string, patch: Partial<FaceFeatureItem>) => void;
+  onAddFeatureBatch: (items: FaceFeatureItem[], replaceFeatureId?: string) => void;
+  onReplaceCategoryFeatures: (category: FaceFeatureCategory, items: FaceFeatureItem[]) => void;
+  onUpdateCategoryFeatures: (category: FaceFeatureCategory, patch: Partial<FaceFeatureItem>) => void;
+  onDeleteFaceFeature: (featureId: string) => void;
 }
 
 export function ReducerSelectionUI({
@@ -89,6 +113,8 @@ export function ReducerSelectionUI({
   selection,
   inspectorOpen,
   contextMenu,
+  dragSnapStep,
+  onChangeDragSnapStep,
   onCloseContextMenu,
   onSelectTarget,
   onOpenInspector,
@@ -98,6 +124,12 @@ export function ReducerSelectionUI({
   onApplyEndToBoth,
   onUpdateCornerSeam,
   onResetCornerOverrides,
+  onAddFaceFeature,
+  onUpdateFaceFeature,
+  onAddFeatureBatch,
+  onReplaceCategoryFeatures,
+  onUpdateCategoryFeatures,
+  onDeleteFaceFeature,
 }: ReducerSelectionUIProps) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -122,6 +154,9 @@ export function ReducerSelectionUI({
   }, [contextMenu, onCloseContextMenu]);
 
   const activeSeams = resolveReducerSeams(config);
+  const featureBridgeConfig = useMemo(() => toReducerFeatureBridgeConfig(config), [config]);
+  const featureHost = useMemo(() => createReducerFaceHostAdapter(config), [config]);
+  const isFeatureAllowed = (k: CreationFeatureKind) => REDUCER_ALLOWED_FACE_FEATURES.includes(k);
 
   const selectEndType = (endKey: 'c1' | 'c2', type: EndConnectionType) => {
     const cur = config[endKey];
@@ -133,7 +168,7 @@ export function ReducerSelectionUI({
   };
 
   const menuW = 264;
-  const menuH = 340;
+  const menuH = 440;
   const winW = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const winH = typeof window !== 'undefined' ? window.innerHeight : 800;
   const menuX = contextMenu ? Math.max(8, Math.min(contextMenu.x, winW - menuW - 8)) : 0;
@@ -153,6 +188,13 @@ export function ReducerSelectionUI({
           {contextMenu.target.kind === 'piece' && (() => {
             const code = contextMenu.target.partCode;
             const piece = flatPatternDoc.pieces.find((p) => p.partCode === code);
+            const targetFace: FaceId =
+              contextMenu.target.face ??
+              (piece?.isEndCap
+                ? piece.endKey === 'c2'
+                  ? 'cap_c2'
+                  : 'cap_c1'
+                : piece?.faceHitZones?.[0]?.face ?? 'top');
             return (
               <div className="divide-y divide-[#1e2b3e]">
                 <div className="flex items-center justify-between bg-[#141f30] px-3 py-2">
@@ -170,7 +212,119 @@ export function ReducerSelectionUI({
                     </span>
                   )}
                 </div>
-                <div className="space-y-1 p-1.5">
+                <div className="space-y-1.5 p-1.5">
+                  {/* Filtered Phase 8 Quick-Add (strictly REDUCER_ALLOWED_FACE_FEATURES) */}
+                  {(isFeatureAllowed('rect') || isFeatureAllowed('round')) && (
+                    <div className="rounded-lg border border-[#1f2e44] bg-[#0c1320] p-1">
+                      <div className="mb-1 flex items-center justify-between px-1">
+                        <span className="text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+                          Lỗ &amp; Cổ trích
+                        </span>
+                        <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-200">
+                          {FACE_SHORT_LABELS[targetFace]}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {isFeatureAllowed('rect') && (
+                          <button
+                            id="ctx-red-add-rect"
+                            type="button"
+                            onClick={() => {
+                              onAddFaceFeature(targetFace, 'rect');
+                              onCloseContextMenu();
+                            }}
+                            className="rounded border border-[#243248] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-medium text-sky-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/18 hover:text-white"
+                          >
+                            + Vuông
+                          </button>
+                        )}
+                        {isFeatureAllowed('round') && (
+                          <button
+                            id="ctx-red-add-round"
+                            type="button"
+                            onClick={() => {
+                              onAddFaceFeature(targetFace, 'round');
+                              onCloseContextMenu();
+                            }}
+                            className="rounded border border-[#243248] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-medium text-sky-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/18 hover:text-white"
+                          >
+                            + Tròn
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {(isFeatureAllowed('inspection_hatch') ||
+                    isFeatureAllowed('access_door') ||
+                    isFeatureAllowed('hanging_lug')) && (
+                    <div className="rounded-lg border border-[#1f2e44] bg-[#0c1320] p-1">
+                      <div className="mb-1 px-1 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+                        Phụ kiện gắn mặt
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {isFeatureAllowed('inspection_hatch') && (
+                          <button
+                            id="ctx-red-add-hatch"
+                            type="button"
+                            onClick={() => {
+                              onAddFaceFeature(targetFace, 'inspection_hatch');
+                              onCloseContextMenu();
+                            }}
+                            className="rounded border border-[#243248] bg-[#131d2c] px-1 py-1 text-center text-[10px] font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/15 hover:text-white"
+                          >
+                            Nắp thăm
+                          </button>
+                        )}
+                        {isFeatureAllowed('access_door') && (
+                          <button
+                            id="ctx-red-add-door"
+                            type="button"
+                            onClick={() => {
+                              onAddFaceFeature(targetFace, 'access_door');
+                              onCloseContextMenu();
+                            }}
+                            className="rounded border border-[#243248] bg-[#131d2c] px-1 py-1 text-center text-[10px] font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/15 hover:text-white"
+                          >
+                            Cửa thăm
+                          </button>
+                        )}
+                        {isFeatureAllowed('hanging_lug') && (
+                          <button
+                            id="ctx-red-add-lug"
+                            type="button"
+                            onClick={() => {
+                              onAddFaceFeature(targetFace, 'hanging_lug');
+                              onCloseContextMenu();
+                            }}
+                            className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1 py-1 text-center text-[10px] font-medium text-emerald-200 transition-colors hover:border-emerald-400/60 hover:bg-emerald-500/20 hover:text-white"
+                          >
+                            Tai treo
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {isFeatureAllowed('tie_rod') && (
+                    <div className="rounded-lg border border-[#1f2e44] bg-[#0c1320] p-1">
+                      <div className="mb-1 px-1 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+                        Gia cường
+                      </div>
+                      <button
+                        id="ctx-red-add-tie-rod"
+                        type="button"
+                        onClick={() => {
+                          onAddFaceFeature(targetFace, 'tie_rod');
+                          onCloseContextMenu();
+                        }}
+                        className="w-full rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-center text-[10.5px] font-medium text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white"
+                      >
+                        + Tyren tăng cứng (M10 / M12)
+                      </button>
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
@@ -185,7 +339,7 @@ export function ReducerSelectionUI({
                   <button
                     type="button"
                     onClick={() => {
-                      onOpenInspector({ kind: 'piece', partCode: code });
+                      onOpenInspector({ kind: 'piece', partCode: code, face: targetFace });
                       onCloseContextMenu();
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-slate-200 hover:bg-[#1a283d] hover:text-white"
@@ -297,6 +451,45 @@ export function ReducerSelectionUI({
               </div>
             );
           })()}
+
+          {contextMenu.target.kind === 'feature' && (() => {
+            const featureId = contextMenu.target.featureId;
+            const feat = config.faceFeatures?.find((f) => f.id === featureId);
+            const pill = feat ? formatFeaturePillLabel(feat) : { prefix: '', code: 'Phụ kiện mặt' };
+            return (
+              <div className="divide-y divide-[#1e2b3e]">
+                <div className="flex items-center justify-between gap-2 bg-[#141f30] px-3 py-2">
+                  <span className="truncate font-semibold text-sky-200">{pill.code}</span>
+                </div>
+                <div className="space-y-1 p-1.5">
+                  <button
+                    id="ctx-red-feature-edit"
+                    type="button"
+                    onClick={() => {
+                      onOpenInspector({ kind: 'feature', featureId });
+                      onCloseContextMenu();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sky-200 hover:bg-sky-500/18 hover:text-white"
+                  >
+                    <Sliders className="h-3.5 w-3.5 text-sky-400" />
+                    <span>Chỉnh thông số</span>
+                  </button>
+                  <button
+                    id="ctx-red-feature-delete"
+                    type="button"
+                    onClick={() => {
+                      onDeleteFaceFeature(featureId);
+                      onCloseContextMenu();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-red-300 hover:bg-red-500/18 hover:text-red-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-red-400" />
+                    <span>Xóa</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -304,18 +497,25 @@ export function ReducerSelectionUI({
       {inspectorOpen && selection && (
         <div
           id="floating-inspector-card"
-          className="cad-scroll fixed right-3 top-14 z-40 max-h-[calc(100vh-84px)] w-[310px] overflow-y-auto rounded-xl border border-[#2c3f5a] bg-[#0f1622]/96 text-xs text-slate-100 shadow-2xl backdrop-blur-md"
+          className={`cad-scroll fixed right-3 top-14 z-40 max-h-[calc(100vh-84px)] overflow-y-auto rounded-xl border border-[#2c3f5a] bg-[#0f1622]/96 text-xs text-slate-100 shadow-2xl backdrop-blur-md ${
+            selection.kind === 'feature' ? 'w-[328px]' : 'w-[310px]'
+          }`}
         >
           {/* Header */}
           <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#1e2c40] bg-[#131d2d] px-3 py-2">
-            <span className="font-semibold text-sky-200">
+            <span className="truncate font-semibold text-sky-200">
               {selection.kind === 'end'
                 ? END_DIRECTION_LABELS[selection.endKey]
                 : selection.kind === 'seam'
                   ? `Mí ghép ${CORNER_SHORT_LABELS[selection.cornerId]}`
                   : selection.kind === 'piece'
                     ? `Chi tiết mảnh ${selection.partCode}`
-                    : 'Thông số đối tượng'}
+                    : selection.kind === 'feature'
+                      ? (() => {
+                          const feat = config.faceFeatures?.find((f) => f.id === selection.featureId);
+                          return feat ? formatFeaturePillLabel(feat).code : 'Phụ kiện mặt';
+                        })()
+                      : 'Thông số đối tượng'}
             </span>
             <button
               type="button"
@@ -328,10 +528,40 @@ export function ReducerSelectionUI({
           </div>
 
           <div className="space-y-3 p-3">
+            {/* Feature Inspector (Selective Phase 8 on Reducer) */}
+            {selection.kind === 'feature' && (() => {
+              const feat = config.faceFeatures?.find((f) => f.id === selection.featureId);
+              if (!feat) {
+                return <p className="text-slate-400">Phụ kiện / lỗ trổ này không còn tồn tại.</p>;
+              }
+              return (
+                <FaceFeatureInspector
+                  feature={feat}
+                  config={featureBridgeConfig}
+                  host={featureHost}
+                  dragSnapStep={dragSnapStep}
+                  onChangeDragSnapStep={onChangeDragSnapStep}
+                  onUpdateFeature={onUpdateFaceFeature}
+                  onAddFeatureBatch={onAddFeatureBatch}
+                  onReplaceCategoryFeatures={onReplaceCategoryFeatures}
+                  onUpdateCategoryFeatures={onUpdateCategoryFeatures}
+                  onAddSingleFeature={onAddFaceFeature}
+                  onDeleteFeature={onDeleteFaceFeature}
+                />
+              );
+            })()}
+
             {/* Piece Inspector */}
             {selection.kind === 'piece' && (() => {
               const p = flatPatternDoc.pieces.find((it) => it.partCode === selection.partCode);
               if (!p) return <p className="text-slate-400">Không tìm thấy mảnh.</p>;
+              const targetFace: FaceId =
+                selection.face ??
+                (p.isEndCap
+                  ? p.endKey === 'c2'
+                    ? 'cap_c2'
+                    : 'cap_c1'
+                  : p.faceHitZones?.[0]?.face ?? 'top');
               return (
                 <div className="space-y-2.5">
                   <div className="rounded-lg border border-[#223045] bg-[#141d2b] p-2.5">
@@ -348,6 +578,12 @@ export function ReducerSelectionUI({
                           {Math.round(p.widthMm)} × {Math.round(p.heightMm)} mm
                         </span>
                       </div>
+                      {p.cutoutAreaM2 && p.cutoutAreaM2 > 0.0001 ? (
+                        <div className="flex justify-between text-amber-300/90">
+                          <span>Trừ lỗ khoét ({p.cutoutCount ?? 0}):</span>
+                          <span className="font-mono">−{p.cutoutAreaM2.toFixed(3)} m²</span>
+                        </div>
+                      ) : null}
                       <div className="flex justify-between">
                         <span className="text-slate-400">Diện tích thực:</span>
                         <span className="font-mono font-semibold text-sky-300">
@@ -360,6 +596,65 @@ export function ReducerSelectionUI({
                       </div>
                     </div>
                   </div>
+
+                  {/* Quick-Add Filtered Phase 8 Features on this face */}
+                  <div className="space-y-1.5 rounded-lg border border-[#223045] bg-[#111927] p-2">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="font-semibold tracking-wider text-slate-400 uppercase">
+                        Thêm lên mặt
+                      </span>
+                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-bold text-sky-200">
+                        {FACE_SHORT_LABELS[targetFace]}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onAddFaceFeature(targetFace, 'rect')}
+                        className="rounded border border-[#243248] bg-[#141f30] py-1 text-[10.5px] font-medium text-sky-200 hover:border-sky-400/60"
+                      >
+                        + Lỗ vuông
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onAddFaceFeature(targetFace, 'round')}
+                        className="rounded border border-[#243248] bg-[#141f30] py-1 text-[10.5px] font-medium text-sky-200 hover:border-sky-400/60"
+                      >
+                        + Lỗ tròn
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onAddFaceFeature(targetFace, 'inspection_hatch')}
+                        className="rounded border border-[#243248] bg-[#141f30] py-1 text-[10px] font-medium text-slate-200 hover:border-sky-400/60"
+                      >
+                        Nắp thăm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onAddFaceFeature(targetFace, 'access_door')}
+                        className="rounded border border-[#243248] bg-[#141f30] py-1 text-[10px] font-medium text-slate-200 hover:border-sky-400/60"
+                      >
+                        Cửa thăm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onAddFaceFeature(targetFace, 'hanging_lug')}
+                        className="rounded border border-emerald-500/30 bg-emerald-500/10 py-1 text-[10px] font-medium text-emerald-200 hover:border-emerald-400/60"
+                      >
+                        Tai treo
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onAddFaceFeature(targetFace, 'tie_rod')}
+                      className="w-full rounded border border-amber-500/30 bg-amber-500/10 py-1 text-[10.5px] font-medium text-amber-200 hover:border-amber-400/60"
+                    >
+                      + Tyren tăng cứng (M10 / M12)
+                    </button>
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => onFocusPiece(p.partCode)}

@@ -1,20 +1,19 @@
 # EUSTEEL DUCT3D — Đặc Tả Kỹ Thuật Phân Hệ 3: Nhóm Côn Thu (`docs/03_SPEC_CON_THU.md`)
 
-> Tài liệu khóa chuẩn kiến trúc, toán học hình học 3D/2D, tương tác kéo thả và xuất CNC Laser DXF cho **Đợt 2A — `Côn thu vuông - vuông` (`src/products/con-thu-vuong-vuong/`)**, cắm trực tiếp vào kiến trúc 3 lớp của EUSTEEL DUCT3D và sẵn sàng kết nối **Phân hệ 8 (`src/addons/face-features/`)** ở Lượt 2A-2.
+> Tài liệu khóa chuẩn kiến trúc, toán học hình học 3D/2D, tương tác kéo thả, đấu nối chọn lọc **Phân hệ 8 (`src/addons/face-features/`)** và xuất CNC Laser DXF cho **Đợt 2A — `Côn thu vuông - vuông` (`src/products/con-thu-vuong-vuong/`)** trong kiến trúc 3 lớp của EUSTEEL DUCT3D.
 
 ---
 
-## 1. Phạm vi Đợt 2A (Tách rõ Lượt 2A-1 & Lượt 2A-2)
+## 1. Phạm vi Đợt 2A (Lượt 2A-1 & Lượt 2A-2)
 
-- **Lượt 2A-1 (Hoàn thành trong đợt này):**
+- **Lượt 2A-1 (Đã khóa mốc cục bộ `4ac9402`):**
   - Mở khóa sản phẩm **`Côn thu vuông - vuông`** (`id: 'con-thu-vuong-vuong'`, nhóm `Côn thu`) trong `src/products/registry.ts`.
-  - Hỗ trợ đủ **5 dạng hình học**, **kéo thả trực tiếp 1 đầu kết nối trên 3D** có tự hít (snap) + bước lưới `10 / 20 / 50 mm | Tự do`.
+  - Hỗ trợ đủ **5 dạng hình học**, công tắc **`Kéo thả mặt bích`** (mặc định TẮT) kéo thả trực tiếp 1 đầu kết nối trên 3D có tự hít (snap) + bước lưới `10 / 20 / 50 mm | Tự do`, cơ chế `L_min` động thông minh (`getMinValidLengthMm`), và nút **`Về mặc định`** toàn hệ thống.
   - Chia mảnh tự động (`4 / 3 / 2 mảnh`) + quy tắc ưu tiên mí theo thực tế máy chạy mí Pittsburgh (`+31 / +7` vát `8°`), `Hàn chập (7–25 mm)`, `Hàn đấu đầu (0–0 mm)`, `Đảo mí` toàn cục & từng góc.
-  - Hỗ trợ đầy đủ **9 loại đầu kết nối** chuẩn lõi cho cả `Kết nối 1` (`A × B`) và `Kết nối 2` (`C × D`), bích TDC liền thân tự bẻ bù góc nghiêng, tùy chọn **`Mặt chuyển vuông`** độc lập từng mặt/từng đầu (không mặc định cứng) và tự bật đoạn chuyển vuông cho `Bích V ngoài / trong` & `Bích U`.
-  - Gân tăng cứng song song 2 mặt bích, hoạt ảnh 60fps **`Tách mảnh`** & **`Mở phôi 3D`** không dựng lại hình học, **`Trải phẳng 2D`**, xuất **DXF `AC1021` (`CUT` + `DIM`)**, và tính **`S Phôi` (`m²`)** kiểm tra khổ tấm (`0°/90°`) + khổ máy lăn gân.
-  - Thiết kế sẵn mô tả hình học từng mặt côn **`ReducerFaceDescriptor`** (`faceGeometry.ts`) gồm tọa độ 4 góc 3D, hệ trục cục bộ trực chuẩn, biên đa giác hình thang `getWidthBoundsAtZ(z)` và cờ **`FaceMirrorCapability`** để Lượt 2A-2 cắm thẳng `src/addons/face-features/` không cần sửa lõi.
-- **Lượt 2A-2 (Chặng tiếp theo):**
-  - Đấu nối `src/addons/face-features/` (lỗ trổ, cổ trích, phụ kiện gắn mặt, gia cường) vào các mặt côn thu thông qua `ReducerFaceDescriptor` (`FaceMirrorCapability` & `clampToFaceBounds`).
+  - Hỗ trợ đầy đủ **9 loại đầu kết nối** chuẩn lõi cho cả `Kết nối 1` (`A × B`) và `Kết nối 2` (`C × D`), bích TDC liền thân tự bẻ bù góc nghiêng, tùy chọn **`Mặt chuyển vuông`** độc lập từng mặt/từng đầu và tự bật cho `Bích V ngoài / trong` & `Bích U`.
+  - Gân tăng cứng song song 2 mặt bích, hoạt ảnh 60fps **`Tách mảnh`** & **`Mở phôi 3D`**, **`Trải phẳng 2D`**, xuất **DXF `AC1021` (`CUT` + `DIM`)**, và tính **`S Phôi` (`m²`)**.
+- **Lượt 2A-2 (Hoàn thành trong đợt này):**
+  - Đấu nối có chọn lọc **Phân hệ 8 (`src/addons/face-features/`)** vào `Côn thu vuông - vuông` thông qua cơ chế đảo chiều phụ thuộc **`FaceHostAdapter`** (`src/products/con-thu-vuong-vuong/reducerFeatureHost.ts`) và năng lực `capabilities.supportedFaceFeatures`, **bảo toàn 100%** `src/products/ong-vuong-thang/` (0 dòng thay đổi).
 
 ---
 
@@ -103,4 +102,42 @@ Mỗi mặt côn thu xuất sẵn đối tượng **`ReducerFaceDescriptor`** g�
   - Ô nhập `L` nhận `min = getMinValidLengthMm(config)`, hiển thị chú thích `Tối thiểu: XX mm`, và hệ thống tự động nâng `L` lên đúng `L_min` mới mỗi khi đổi loại đầu kết nối hoặc tăng `Mặt chuyển vuông`.
 - **Công tắc `Kéo thả mặt bích` (mặc định TẮT):** đặt ở góc trên–trái màn hình 3D (`ViewportOverlays.tsx`), hiển thị theo năng lực `capabilities.flangeDragSupported`. Khi TẮT sẽ khóa hoàn toàn kéo thả mặt bích để xoay camera bình thường (và tránh xung đột với kéo thả lỗ trổ/phụ kiện ở Lượt 2A-2); khi BẬT mới hiện tay nắm kéo 3D cùng thanh bước kéo `10 | 20 | 50 mm | Tự do`.
 - **Nút `Về mặc định` dùng chung toàn hệ thống:** đặt cố định ở góc trên–phải màn hình 3D (`ViewportOverlays.tsx` + `ProductDefinition.createDefaultConfig`), đặt lại toàn bộ thông số sản phẩm đang mở về mặc định, dọn sạch phụ kiện gắn mặt (nếu có), tắt `Kéo thả mặt bích`, đặt `Tách mảnh = 0%`, `Mở phôi 3D = 0%`, bỏ chọn và đóng toàn bộ menu/thẻ chỉnh nhanh.
+
+---
+
+## 8. Đấu nối có chọn lọc Phân hệ 8 — Lượt 2A-2 (`reducerFeatureHost.ts`)
+
+### 8.1. Khai báo danh mục mở theo năng lực sản phẩm (`capabilities.supportedFaceFeatures`)
+- **Được mở trên `Côn thu vuông - vuông` (`REDUCER_ALLOWED_FACE_FEATURES` — 6 hạng mục):**
+  1. **Lỗ & Cổ trích:** `Vuông` (`rect`), `Tròn` (`round` — gồm tùy chọn `Bóp Elip` Cách A, dung sai `±3 mm`, cổ thẳng `L70`, chân bẻ `20 mm / 10 mm`).
+  2. **Phụ kiện gắn mặt:** `Nắp thăm` (`200×200`), `Cửa thăm` (Tôn & EI `200×200`), `Tai treo` (`V` & `U`).
+  3. **Gia cường:** `Tyren tăng cứng` (`M10` cắt lỗ `Ø12`, `M12` cắt lỗ `Ø14`).
+- **Ẩn hoàn toàn trên `Côn thu vuông - vuông` (bảo toàn 100% trên `Ống vuông thẳng`):** `Ống ren chờ`, `Thanh V trong`, `Khung V ngoài`, chưa làm `Vách ngăn`.
+- Nút **`Xóa hết`** trên accordion `Lỗ & Phụ kiện mặt (N)` và nút **`Về mặc định`** dọn sạch toàn bộ `faceFeatures` của côn thu.
+
+### 8.2. Gắn vuông góc mặt tôn, Kẹp biên hình thang & Vùng phẳng `Mặt chuyển vuông`
+- Mỗi mặt vách thân côn được chia thành tối đa 3 vùng phẳng độc lập (`collar_c1` | `body` | `collar_c2`) theo đúng đường gấp `Mặt chuyển vuông` (chừa khoảng hở an toàn `≥ 2 mm` khỏi đường gấp).
+- `clampToFaceBounds` kẹp chính xác theo bề rộng thu hẹp thực tế `S(z)` tại đúng khoảng dọc `L` của chi tiết trên đa giác hình thang, và **tuyệt đối không cho chi tiết nằm vắt ngang đường gấp `Mặt chuyển vuông`**. Nếu vùng phẳng `Mặt chuyển vuông` đủ rộng, người dùng có thể đặt và kéo thả chi tiết gắn vuông góc trực tiếp vào chính vùng chuyển vuông đó.
+- **Loại trừ xung đột tương tác kéo thả:**
+  - Khi công tắc **`Kéo thả mặt bích`** đang **TẮT** (mặc định): kéo thả lỗ trổ & phụ kiện trực tiếp trên mặt 3D và 2D hoạt động bình thường theo bước lưới `10 | 20 | 50 mm | Tự do` (khóa tạm Orbit/Pan).
+  - Khi công tắc **`Kéo thả mặt bích`** đang **BẬT**: ưu tiên kéo thả đầu kết nối, tự khóa kéo thả lỗ/phụ kiện để tránh cướp chuột.
+- **`Tai treo` (`V` & `U`):** hỗ trợ đối xứng dọc / ngang / sang mặt đối diện qua `FaceMirrorCapability`, neo mép gần nhất trên biên hình thang, gắn nhãn `isReferenceOnly: true` (không xuất vào DXF `CUT`/`DIM`, không trừ `S Phôi`, không cắt gân tăng cứng).
+
+### 8.3. `Tyren tăng cứng` uốn gập đầu chuẩn xưởng (`solveReducerTieRodGeometry` & `buildCurvedTieRod3D`)
+- **Trục mặc định:** song song cạnh có kích thước trung bình ngắn hơn (`avgW >= avgH ? 'vertical' : 'horizontal'`), hỗ trợ chuyển đổi `Trên ↔ Dưới` | `Trái ↔ Phải`.
+- **7 sơ đồ bố trí tỉ lệ (`1 | 2 | 4 | 5 | 6 | 7 | 9` thanh):** khoảng cách dọc lấy theo tỉ lệ xưởng `280 / 1110`, khoảng cách ngang từng hàng co tỉ lệ theo đúng bề rộng hình thang `S(z)` tại hàng đó (hàng gần `Kết nối 2` hẹp hơn hàng gần `Kết nối 1`). Mỗi thanh chỉnh sửa và kéo thả độc lập trên 3D/2D, đồng bộ tức thì cả 2 lỗ đối diện.
+- **Hình học 3D chuẩn xưởng:**
+  - Phần thân giữa thẳng song song 2 mặt bích (`XY`).
+  - Tại đầu xuyên vào mặt nghiêng, thanh tyren **uốn cong tròn mượt (liên tục $C^1$) trong vùng `50–100 mm` (`5–10 cm`) tính từ vách** (tự thu nhỏ mượt khi lòng ống hẹp `< 150 mm` để 2 đoạn uốn không bao giờ tự cắt nhau) sao cho đoạn đầu xuyên qua mặt tôn nghiêng **vuông góc tuyệt đối `90.0°`**.
+  - Tại đầu gặp vách phẳng hoặc đoạn `Mặt chuyển vuông`, thanh đi thẳng không uốn thừa.
+  - Đủ trọn bộ phần cứng 2 đầu: **gioăng silicon** + **long đen rộng trong & ngoài** + **ê-cu lục giác trong & ngoài** + **đầu ren ló đúng `5.0 mm`**.
+
+### 8.4. Khoét lỗ thật 3D/2D, Cắt gân, DXF, `S Phôi` & Hoạt ảnh 60fps
+- **3D & Cắt gân:** khoét lỗ xuyên tôn thật trên mặt hình thang, đoạn `Mặt chuyển vuông` và `Đầu bịt kín` (`cap_c1`/`cap_c2`); tự động ngắt gân tăng cứng 3D và 2D quanh mọi lỗ khoét thật (không ngắt với `Tai treo`).
+- **2D & DXF (`AC1021`):** xuất đúng 2 layer `CUT` (`bulge = 1` cho lỗ tròn, Bóp Elip và đủ **2 lỗ `Ø12`/`Ø14`** trên mỗi thanh `Tyren`) + `DIM` (đường gióng ngang bắt chính xác vào cạnh xiên hình thang).
+- **`S Phôi` (`m²`):** trừ chính xác diện tích từng lỗ khoét thật (gồm đủ 2 lỗ/thanh `Tyren`; không trừ `Tai treo`), hiển thị rõ tổng số lỗ và diện tích đã trừ trên tab `S Phôi` (tuyệt đối không có `kg`).
+- **Hoạt ảnh 60fps:**
+  - `Mở phôi 3D`: tự động mờ nhanh và ẩn sạch toàn bộ cổ trích, phụ kiện gắn mặt và `Tyren` trong đoạn `0% → 8%` để phôi trải phẳng tuyệt đối sạch.
+  - `Tách mảnh`: phụ kiện gắn mặt trượt theo đúng pháp tuyến mặt tôn sống (`body` hoặc `Mặt chuyển vuông`), kích hoạt chuyển động bản lề `Cửa thăm 90°` & nhấc `Nắp thăm +115 mm`; riêng **`Tyren tăng cứng`** giữ nguyên vị trí trong khung ống (`stayFixedInDuctFrame: true`) để lộ rõ 2 đầu uốn gập và bộ ê-cu/long đen.
+
 

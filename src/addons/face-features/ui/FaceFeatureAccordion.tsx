@@ -17,11 +17,15 @@ import {
 import { FACE_SHORT_LABELS } from '../../../core/foldGraph/foldGraph';
 import type { DuctConfig, FaceId, SelectionTarget } from '../../../core/types/duct';
 import { resolveAllFaceFeatures } from '../rules';
-import type { CreationFeatureKind } from '../types';
+import type { CreationFeatureKind, FaceHostAdapter } from '../types';
 
 export interface FaceFeatureAccordionProps {
   config: DuctConfig;
   selection: SelectionTarget;
+  /** Optional capability allowlist — when omitted, all 9 straight-duct feature kinds are shown */
+  allowedKinds?: readonly CreationFeatureKind[];
+  /** Optional host geometry adapter (e.g. Côn thu vuông - vuông) */
+  host?: FaceHostAdapter;
   onAddFeature: (face: FaceId, kind: CreationFeatureKind) => void;
   onSelectFeature: (featureId: string) => void;
   onOpenFeatureInspector: (featureId: string) => void;
@@ -32,24 +36,42 @@ export interface FaceFeatureAccordionProps {
 /**
  * Slim collapsible accordion for Left Sidebar ParamsTab (`Lỗ & Phụ kiện mặt (N)`).
  * Defaults CLOSED when N === 0 so the 320 px sidebar remains uncluttered.
- * Organized into 3 compact groups:
+ * Organized into 3 compact groups filtered automatically by `allowedKinds`:
  * - Lỗ & Cổ trích: + Vuông | + Tròn (Cách A: Bóp Elip lives inside Tròn)
- * - Phụ kiện gắn mặt: Nắp thăm | Cửa thăm | Ống ren chờ | Tai treo
- * - Gia cường: Tyren | Thanh V trong | Khung V ngoài
+ * - Phụ kiện gắn mặt: Nắp thăm | Cửa thăm | (Ống ren chờ) | Tai treo
+ * - Gia cường: Tyren | (Thanh V trong | Khung V ngoài)
  */
 export function FaceFeatureAccordion({
   config,
   selection,
+  allowedKinds,
+  host,
   onAddFeature,
   onSelectFeature,
   onOpenFeatureInspector,
   onDeleteFeature,
   onClearAllFeatures,
 }: FaceFeatureAccordionProps) {
-  const resolvedList = resolveAllFaceFeatures(config);
+  const resolvedList = resolveAllFaceFeatures(config, host);
   const count = resolvedList.length;
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const isOpen = userOpen ?? count > 0;
+
+  const isAllowed = (k: CreationFeatureKind): boolean =>
+    !allowedKinds || allowedKinds.includes(k);
+
+  const allowRect = isAllowed('rect');
+  const allowRound = isAllowed('round');
+  const allowHatch = isAllowed('inspection_hatch');
+  const allowDoor = isAllowed('access_door');
+  const allowNipple = isAllowed('threaded_nipple');
+  const allowLug = isAllowed('hanging_lug');
+  const allowTieRod = isAllowed('tie_rod');
+  const allowInnerV = isAllowed('inner_v_stiffener');
+  const allowOuterV = isAllowed('outer_v_frame');
+
+  const accessoryCount = [allowHatch, allowDoor, allowNipple, allowLug].filter(Boolean).length;
+  const stiffenerCount = [allowTieRod, allowInnerV, allowOuterV].filter(Boolean).length;
 
   const triggerAdd = (face: FaceId, kind: CreationFeatureKind) => {
     setUserOpen(true);
@@ -96,110 +118,144 @@ export function FaceFeatureAccordion({
       {isOpen && (
         <div className="space-y-2 border-t border-[#1e2838] p-2">
           {/* Group 1: Lỗ & Cổ trích (Cách A) */}
-          <div className="space-y-1">
-            <div className="px-0.5 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
-              Lỗ &amp; Cổ trích
+          {(allowRect || allowRound) && (
+            <div className="space-y-1">
+              <div className="px-0.5 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+                Lỗ &amp; Cổ trích
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {allowRect && (
+                  <button
+                    id="btn-sidebar-add-rect"
+                    type="button"
+                    onClick={() => triggerAdd('top', 'rect')}
+                    className="flex items-center justify-center gap-1 rounded-md border border-sky-500/45 bg-sky-500/14 px-2 py-1.5 text-[11px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/24 hover:text-white"
+                  >
+                    <Square className="h-3 w-3" />
+                    <span>+ Vuông</span>
+                  </button>
+                )}
+                {allowRound && (
+                  <button
+                    id="btn-sidebar-add-round"
+                    type="button"
+                    onClick={() => triggerAdd('top', 'round')}
+                    className="flex items-center justify-center gap-1 rounded-md border border-sky-500/45 bg-sky-500/14 px-2 py-1.5 text-[11px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/24 hover:text-white"
+                  >
+                    <Circle className="h-3 w-3" />
+                    <span>+ Tròn</span>
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                id="btn-sidebar-add-rect"
-                type="button"
-                onClick={() => triggerAdd('top', 'rect')}
-                className="flex items-center justify-center gap-1 rounded-md border border-sky-500/45 bg-sky-500/14 px-2 py-1.5 text-[11px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/24 hover:text-white"
-              >
-                <Square className="h-3 w-3" />
-                <span>+ Vuông</span>
-              </button>
-              <button
-                id="btn-sidebar-add-round"
-                type="button"
-                onClick={() => triggerAdd('top', 'round')}
-                className="flex items-center justify-center gap-1 rounded-md border border-sky-500/45 bg-sky-500/14 px-2 py-1.5 text-[11px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/24 hover:text-white"
-              >
-                <Circle className="h-3 w-3" />
-                <span>+ Tròn</span>
-              </button>
-            </div>
-          </div>
+          )}
 
-          {/* Group 2: Phụ kiện gắn mặt (Đợt 8B) */}
-          <div className="space-y-1">
-            <div className="px-0.5 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
-              Phụ kiện gắn mặt
+          {/* Group 2: Phụ kiện gắn mặt */}
+          {accessoryCount > 0 && (
+            <div className="space-y-1">
+              <div className="px-0.5 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+                Phụ kiện gắn mặt
+              </div>
+              <div
+                className={`grid gap-1 ${accessoryCount === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}
+              >
+                {allowHatch && (
+                  <button
+                    id="btn-sidebar-add-hatch"
+                    type="button"
+                    onClick={() => triggerAdd('right', 'inspection_hatch')}
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/55 hover:bg-sky-500/14 hover:text-white"
+                  >
+                    <PanelTop className="h-3 w-3 shrink-0 text-sky-300" />
+                    <span className="truncate">Nắp thăm</span>
+                  </button>
+                )}
+                {allowDoor && (
+                  <button
+                    id="btn-sidebar-add-door"
+                    type="button"
+                    onClick={() => triggerAdd('right', 'access_door')}
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/55 hover:bg-sky-500/14 hover:text-white"
+                  >
+                    <DoorOpen className="h-3 w-3 shrink-0 text-sky-300" />
+                    <span className="truncate">Cửa thăm</span>
+                  </button>
+                )}
+                {allowNipple && (
+                  <button
+                    id="btn-sidebar-add-nipple"
+                    type="button"
+                    onClick={() => triggerAdd('top', 'threaded_nipple')}
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/55 hover:bg-sky-500/14 hover:text-white"
+                  >
+                    <Wrench className="h-3 w-3 shrink-0 text-amber-300" />
+                    <span className="truncate">Ống ren chờ</span>
+                  </button>
+                )}
+                {allowLug && (
+                  <button
+                    id="btn-sidebar-add-lug"
+                    type="button"
+                    onClick={() => triggerAdd('right', 'hanging_lug')}
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-emerald-400/55 hover:bg-emerald-500/14 hover:text-white"
+                  >
+                    <Anchor className="h-3 w-3 shrink-0 text-emerald-300" />
+                    <span className="truncate">Tai treo</span>
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-1">
-              <button
-                id="btn-sidebar-add-hatch"
-                type="button"
-                onClick={() => triggerAdd('right', 'inspection_hatch')}
-                className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/55 hover:bg-sky-500/14 hover:text-white"
-              >
-                <PanelTop className="h-3 w-3 shrink-0 text-sky-300" />
-                <span className="truncate">Nắp thăm</span>
-              </button>
-              <button
-                id="btn-sidebar-add-door"
-                type="button"
-                onClick={() => triggerAdd('right', 'access_door')}
-                className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/55 hover:bg-sky-500/14 hover:text-white"
-              >
-                <DoorOpen className="h-3 w-3 shrink-0 text-sky-300" />
-                <span className="truncate">Cửa thăm</span>
-              </button>
-              <button
-                id="btn-sidebar-add-nipple"
-                type="button"
-                onClick={() => triggerAdd('top', 'threaded_nipple')}
-                className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/55 hover:bg-sky-500/14 hover:text-white"
-              >
-                <Wrench className="h-3 w-3 shrink-0 text-amber-300" />
-                <span className="truncate">Ống ren chờ</span>
-              </button>
-              <button
-                id="btn-sidebar-add-lug"
-                type="button"
-                onClick={() => triggerAdd('right', 'hanging_lug')}
-                className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-emerald-400/55 hover:bg-emerald-500/14 hover:text-white"
-              >
-                <Anchor className="h-3 w-3 shrink-0 text-emerald-300" />
-                <span className="truncate">Tai treo</span>
-              </button>
-            </div>
-          </div>
+          )}
 
-          {/* Group 3: Gia cường (Đợt 8C — Tyren | Thanh V trong | Khung V ngoài) */}
-          <div className="space-y-1">
-            <div className="px-0.5 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
-              Gia cường
+          {/* Group 3: Gia cường */}
+          {stiffenerCount > 0 && (
+            <div className="space-y-1">
+              <div className="px-0.5 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+                Gia cường
+              </div>
+              <div
+                className={
+                  stiffenerCount === 3
+                    ? 'grid grid-cols-[minmax(0,0.82fr)_minmax(0,1.06fr)_minmax(0,1.12fr)] gap-1'
+                    : stiffenerCount === 2
+                      ? 'grid grid-cols-2 gap-1'
+                      : 'grid grid-cols-1 gap-1'
+                }
+              >
+                {allowTieRod && (
+                  <button
+                    id="btn-sidebar-add-tie-rod"
+                    type="button"
+                    onClick={() => triggerAdd('top', 'tie_rod')}
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-2 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white"
+                  >
+                    <Minus className="h-3 w-3 shrink-0 rotate-90 text-amber-300" />
+                    <span>{stiffenerCount === 1 ? '+ Tyren tăng cứng (M10 / M12)' : 'Tyren'}</span>
+                  </button>
+                )}
+                {allowInnerV && (
+                  <button
+                    id="btn-sidebar-add-inner-v"
+                    type="button"
+                    onClick={() => triggerAdd('top', 'inner_v_stiffener')}
+                    className="flex items-center justify-center rounded-md border border-[#2d3d54] bg-[#162030] px-1 py-1.5 text-[10px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white"
+                  >
+                    <span>Thanh V trong</span>
+                  </button>
+                )}
+                {allowOuterV && (
+                  <button
+                    id="btn-sidebar-add-outer-v"
+                    type="button"
+                    onClick={() => triggerAdd('top', 'outer_v_frame')}
+                    className="flex items-center justify-center rounded-md border border-[#2d3d54] bg-[#162030] px-1 py-1.5 text-[10px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white"
+                  >
+                    <span>Khung V ngoài</span>
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="grid grid-cols-[minmax(0,0.82fr)_minmax(0,1.06fr)_minmax(0,1.12fr)] gap-1">
-              <button
-                id="btn-sidebar-add-tie-rod"
-                type="button"
-                onClick={() => triggerAdd('top', 'tie_rod')}
-                className="flex items-center justify-center gap-0.5 rounded-md border border-[#2d3d54] bg-[#162030] px-1 py-1.5 text-[10px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white"
-              >
-                <Minus className="h-3 w-3 shrink-0 rotate-90 text-amber-300" />
-                <span>Tyren</span>
-              </button>
-              <button
-                id="btn-sidebar-add-inner-v"
-                type="button"
-                onClick={() => triggerAdd('top', 'inner_v_stiffener')}
-                className="flex items-center justify-center rounded-md border border-[#2d3d54] bg-[#162030] px-1 py-1.5 text-[10px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white"
-              >
-                <span>Thanh V trong</span>
-              </button>
-              <button
-                id="btn-sidebar-add-outer-v"
-                type="button"
-                onClick={() => triggerAdd('top', 'outer_v_frame')}
-                className="flex items-center justify-center rounded-md border border-[#2d3d54] bg-[#162030] px-1 py-1.5 text-[10px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white"
-              >
-                <span>Khung V ngoài</span>
-              </button>
-            </div>
-          </div>
+          )}
 
           {count === 0 ? (
             <p className="px-1 text-[10px] leading-snug text-slate-400">

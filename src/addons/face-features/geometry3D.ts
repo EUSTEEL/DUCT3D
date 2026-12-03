@@ -16,11 +16,12 @@ import {
   type BuiltFeatureSubmesh,
 } from './accessories3D';
 import {
+  buildCurvedTieRod3D,
   buildInnerVStiffener3D,
   buildOuterVFrame3D,
   buildTieRod3D,
 } from './reinforcements3D';
-import type { CollarSideId, ResolvedFaceFeature } from './types';
+import type { CollarSideId, CurvedTieRodSolution, ResolvedFaceFeature } from './types';
 
 interface ZoneBuf {
   positions: number[];
@@ -152,6 +153,15 @@ function sampleHoleLoopCW(
       rf.ovalStraightSMm <= 0.05);
 
   if (isRect) {
+    const rot = rf.rotationRad ?? 0;
+    if (Math.abs(rot) > 1e-4) {
+      const hx = (rf.unrotatedSpanX ?? rf.holeSpanX) * 0.5;
+      const hz = (rf.unrotatedSpanZ ?? rf.holeSpanZ) * 0.5;
+      const ca = Math.cos(rot);
+      const sa = Math.sin(rot);
+      const rc = (lx: number, lz: number) => clampPt(cx + lx * ca - lz * sa, cz + lx * sa + lz * ca);
+      return deduplicateLoop([rc(-hx, -hz), rc(-hx, hz), rc(hx, hz), rc(hx, -hz)]);
+    }
     const x0 = Math.max(minX, cx - rf.holeSpanX * 0.5);
     const x1 = Math.min(maxX, cx + rf.holeSpanX * 0.5);
     const z0 = Math.max(minZ, cz - rf.holeSpanZ * 0.5);
@@ -224,6 +234,143 @@ function deduplicateLoop(pts: THREE.Vector2[]): THREE.Vector2[] | null {
   return out.length >= 3 ? out : null;
 }
 
+/**
+ * Generates a strictly CW (in 2D x,z) closed point loop representing a hole cutout inside an
+ * arbitrary convex/trapezoidal panel whose X span `[minX(z), maxX(z)]` varies linearly with Z.
+ * Clamps safely inside `inset` mm so Earcut triangulation is guaranteed watertight.
+ */
+export function sampleHoleLoopCWInPolygon(
+  rf: ResolvedFaceFeature,
+  zMin: number,
+  zMax: number,
+  evalXBoundsAtZ: (z: number) => { minX: number; maxX: number },
+  inset = 0.6
+): THREE.Vector2[] | null {
+  if (!rf.cutsHole) return null;
+  const loZ = zMin + inset;
+  const hiZ = zMax - inset;
+  if (hiZ - loZ < 4) return null;
+
+  const cx = rf.centerX;
+  const cz = rf.centerZ;
+  if (cz + rf.holeSpanZ * 0.5 <= loZ + 0.5 || cz - rf.holeSpanZ * 0.5 >= hiZ - 0.5) {
+    return null;
+  }
+  const midBounds = evalXBoundsAtZ(Math.max(loZ, Math.min(hiZ, cz)));
+  if (
+    cx + rf.holeSpanX * 0.5 <= midBounds.minX + inset + 0.5 ||
+    cx - rf.holeSpanX * 0.5 >= midBounds.maxX - inset - 0.5
+  ) {
+    return null;
+  }
+
+  const clampPt = (x: number, z: number): THREE.Vector2 => {
+    const czClamped = Math.max(loZ, Math.min(hiZ, z));
+    const bx = evalXBoundsAtZ(czClamped);
+    const minX = bx.minX + inset;
+    const maxX = bx.maxX - inset;
+    if (maxX <= minX) {
+      return new THREE.Vector2((bx.minX + bx.maxX) * 0.5, czClamped);
+    }
+    return new THREE.Vector2(Math.max(minX, Math.min(maxX, x)), czClamped);
+  };
+
+  const feat = rf.item;
+  const cat = rf.featureCategory;
+  const isRect =
+    cat === 'inspection_hatch' ||
+    cat === 'access_door' ||
+    (cat === 'hole_collar' && feat.holeType === 'rect');
+  const isRound =
+    !isRect &&
+    (cat === 'tie_rod' ||
+      cat === 'threaded_nipple' ||
+      feat.holeType === 'round' ||
+      rf.ovalStraightSMm <= 0.05);
+
+  let raw: THREE.Vector2[];
+  if (isRect) {
+    const rot = rf.rotationRad ?? 0;
+    if (Math.abs(rot) > 1e-6) {
+      const spanX = rf.unrotatedSpanX ?? rf.holeSpanX;
+      const spanZ = rf.unrotatedSpanZ ?? rf.holeSpanZ;
+      const hx = spanX * 0.5;
+      const hz = spanZ * 0.5;
+      const c = Math.cos(rot);
+      const s = Math.sin(rot);
+      const rotCorner = (dx: number, dz: number) =>
+        clampPt(cx + dx * c - dz * s, cz + dx * s + dz * c);
+      raw = [
+        rotCorner(-hx, -hz),
+        rotCorner(-hx, hz),
+        rotCorner(hx, hz),
+        rotCorner(hx, -hz),
+      ];
+    } else {
+      const z0 = Math.max(loZ, cz - rf.holeSpanZ * 0.5);
+      const z1 = Math.min(hiZ, cz + rf.holeSpanZ * 0.5);
+      if (z1 - z0 < 4) return null;
+      const x0 = cx - rf.holeSpanX * 0.5;
+      const x1 = cx + rf.holeSpanX * 0.5;
+      raw = [clampPt(x0, z0), clampPt(x0, z1), clampPt(x1, z1), clampPt(x1, z0)];
+    }
+  } else if (isRound) {
+    const r =
+      (cat === 'tie_rod' || cat === 'threaded_nipple' || feat.holeType === 'round'
+        ? rf.holeDiameterMm
+        : rf.ovalHoleBMm) * 0.5;
+    const segs = cat === 'tie_rod' ? 28 : 48;
+    raw = [];
+    for (let i = 0; i < segs; i++) {
+      const th = -(i / segs) * Math.PI * 2;
+      raw.push(clampPt(cx + r * Math.cos(th), cz + r * Math.sin(th)));
+    }
+  } else {
+    const r = rf.ovalHoleBMm * 0.5;
+    const halfS = rf.ovalStraightSMm * 0.5;
+    const ux = rf.ovalMajorLocalAxis === 'x' ? 1 : 0;
+    const uz = rf.ovalMajorLocalAxis === 'z' ? 1 : 0;
+    const vx = -uz;
+    const vz = ux;
+    const arcSegs = 22;
+    raw = [];
+    for (let i = 0; i <= arcSegs; i++) {
+      const ang = Math.PI / 2 - (Math.PI * i) / arcSegs;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      raw.push(
+        clampPt(cx + (halfS + r * ca) * ux + r * sa * vx, cz + (halfS + r * ca) * uz + r * sa * vz)
+      );
+    }
+    for (let i = 0; i <= arcSegs; i++) {
+      const ang = -Math.PI / 2 - (Math.PI * i) / arcSegs;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      raw.push(
+        clampPt(
+          cx + (-halfS + r * ca) * ux + r * sa * vx,
+          cz + (-halfS + r * ca) * uz + r * sa * vz
+        )
+      );
+    }
+  }
+
+  const cleaned = deduplicateLoop(raw);
+  if (!cleaned) return null;
+  let minX = Infinity,
+    maxX = -Infinity,
+    minZ = Infinity,
+    maxZ = -Infinity;
+  for (const p of cleaned) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minZ) minZ = p.y;
+    if (p.y > maxZ) maxZ = p.y;
+  }
+  if (maxX - minX < 3 || maxZ - minZ < 3) return null;
+  return cleaned;
+}
+
 /** Checks if a 2D point (x, z) lies inside a real cutout hole (expanded by `padMm`; false for Tai treo) */
 export function isPointInsideHoleXZ(
   x: number,
@@ -236,14 +383,29 @@ export function isPointInsideHoleXZ(
   const dz = z - rf.centerZ;
   const cat = rf.featureCategory;
   if (cat === 'inspection_hatch' || cat === 'access_door' || rf.item.holeType === 'rect') {
+    const rot = rf.rotationRad ?? 0;
+    if (Math.abs(rot) > 1e-6) {
+      const c = Math.cos(rot);
+      const s = Math.sin(rot);
+      const lx = dx * c + dz * s;
+      const lz = -dx * s + dz * c;
+      const spanX = rf.unrotatedSpanX ?? rf.holeSpanX;
+      const spanZ = rf.unrotatedSpanZ ?? rf.holeSpanZ;
+      return Math.abs(lx) <= spanX * 0.5 + padMm && Math.abs(lz) <= spanZ * 0.5 + padMm;
+    }
     return (
       Math.abs(dx) <= rf.holeSpanX * 0.5 + padMm &&
       Math.abs(dz) <= rf.holeSpanZ * 0.5 + padMm
     );
   }
-  if (cat === 'threaded_nipple' || rf.item.holeType === 'round' || rf.ovalStraightSMm <= 0.05) {
+  if (
+    cat === 'tie_rod' ||
+    cat === 'threaded_nipple' ||
+    rf.item.holeType === 'round' ||
+    rf.ovalStraightSMm <= 0.05
+  ) {
     const r =
-      (cat === 'threaded_nipple' || rf.item.holeType === 'round'
+      (cat === 'tie_rod' || cat === 'threaded_nipple' || rf.item.holeType === 'round'
         ? rf.holeDiameterMm
         : rf.ovalHoleBMm) *
         0.5 +
@@ -321,12 +483,14 @@ export function findSafeFaceLabelXZ(
 // 2. Real-Cutout Thick Sheet-Metal Panel Builder + Interrupted 3D Ribs
 // ---------------------------------------------------------------------------
 
-function computeBlocked1DIntervalsOnRib(
+export function computeBlocked1DIntervalsOnRib(
   ribPerp: number,
   ribsAlongX: boolean,
   ribHalfW: number,
   features: readonly ResolvedFaceFeature[],
-  halfAlong: number
+  halfAlong: number,
+  minAlong = -halfAlong,
+  maxAlong = halfAlong
 ): [number, number][] {
   const blocked: [number, number][] = [];
   const clearance = ribHalfW + 8.0; // clean smooth ramp clearance around every hole
@@ -339,21 +503,56 @@ function computeBlocked1DIntervalsOnRib(
     const dp = Math.abs(ribPerp - holeCenterPerp);
 
     if (cat === 'inspection_hatch' || cat === 'access_door' || rf.item.holeType === 'rect') {
-      const halfPerp = (ribsAlongX ? rf.holeSpanZ : rf.holeSpanX) * 0.5 + clearance;
-      const halfAl = (ribsAlongX ? rf.holeSpanX : rf.holeSpanZ) * 0.5 + clearance;
-      if (dp < halfPerp) {
-        blocked.push([
-          Math.max(-halfAlong, holeCenterAlong - halfAl),
-          Math.min(halfAlong, holeCenterAlong + halfAl),
-        ]);
+      const rot = rf.rotationRad ?? 0;
+      if (Math.abs(rot) > 1e-6) {
+        const c = Math.cos(rot);
+        const s = Math.sin(rot);
+        const hx = (rf.unrotatedSpanX ?? rf.holeSpanX) * 0.5 + clearance;
+        const hz = (rf.unrotatedSpanZ ?? rf.holeSpanZ) * 0.5 + clearance;
+        let t0 = minAlong;
+        let t1 = maxAlong;
+        const clipSlab = (o: number, d: number, half: number): boolean => {
+          if (Math.abs(d) < 1e-9) return Math.abs(o) <= half;
+          let a = (-half - o) / d;
+          let b = (half - o) / d;
+          if (a > b) {
+            const tmp = a;
+            a = b;
+            b = tmp;
+          }
+          t0 = Math.max(t0, a);
+          t1 = Math.min(t1, b);
+          return t0 <= t1;
+        };
+        const u0 = ribsAlongX
+          ? -rf.centerX * c + (ribPerp - rf.centerZ) * s
+          : (ribPerp - rf.centerX) * c - rf.centerZ * s;
+        const du = ribsAlongX ? c : s;
+        const v0 = ribsAlongX
+          ? rf.centerX * s + (ribPerp - rf.centerZ) * c
+          : -(ribPerp - rf.centerX) * s - rf.centerZ * c;
+        const dv = ribsAlongX ? -s : c;
+        if (clipSlab(u0, du, hx) && clipSlab(v0, dv, hz) && t1 > t0 + 1e-4) {
+          blocked.push([t0, t1]);
+        }
+      } else {
+        const halfPerp = (ribsAlongX ? rf.holeSpanZ : rf.holeSpanX) * 0.5 + clearance;
+        const halfAl = (ribsAlongX ? rf.holeSpanX : rf.holeSpanZ) * 0.5 + clearance;
+        if (dp < halfPerp) {
+          blocked.push([
+            Math.max(minAlong, holeCenterAlong - halfAl),
+            Math.min(maxAlong, holeCenterAlong + halfAl),
+          ]);
+        }
       }
     } else if (
+      cat === 'tie_rod' ||
       cat === 'threaded_nipple' ||
       rf.item.holeType === 'round' ||
       rf.ovalStraightSMm <= 0.05
     ) {
       const r =
-        (cat === 'threaded_nipple' || rf.item.holeType === 'round'
+        (cat === 'tie_rod' || cat === 'threaded_nipple' || rf.item.holeType === 'round'
           ? rf.holeDiameterMm
           : rf.ovalHoleBMm) *
           0.5 +
@@ -361,8 +560,8 @@ function computeBlocked1DIntervalsOnRib(
       if (dp < r) {
         const dx = Math.sqrt(Math.max(0, r * r - dp * dp));
         blocked.push([
-          Math.max(-halfAlong, holeCenterAlong - dx),
-          Math.min(halfAlong, holeCenterAlong + dx),
+          Math.max(minAlong, holeCenterAlong - dx),
+          Math.min(maxAlong, holeCenterAlong + dx),
         ]);
       }
     } else {
@@ -374,23 +573,23 @@ function computeBlocked1DIntervalsOnRib(
           const capDx = Math.sqrt(Math.max(0, r * r - dp * dp));
           const span = halfS + capDx;
           blocked.push([
-            Math.max(-halfAlong, holeCenterAlong - span),
-            Math.min(halfAlong, holeCenterAlong + span),
+            Math.max(minAlong, holeCenterAlong - span),
+            Math.min(maxAlong, holeCenterAlong + span),
           ]);
         }
       } else {
         // Major axis is perpendicular to rib
         if (dp <= halfS) {
           blocked.push([
-            Math.max(-halfAlong, holeCenterAlong - r),
-            Math.min(halfAlong, holeCenterAlong + r),
+            Math.max(minAlong, holeCenterAlong - r),
+            Math.min(maxAlong, holeCenterAlong + r),
           ]);
         } else if (dp < halfS + r) {
           const dd = dp - halfS;
           const dx = Math.sqrt(Math.max(0, r * r - dd * dd));
           blocked.push([
-            Math.max(-halfAlong, holeCenterAlong - dx),
-            Math.min(halfAlong, holeCenterAlong + dx),
+            Math.max(minAlong, holeCenterAlong - dx),
+            Math.min(maxAlong, holeCenterAlong + dx),
           ]);
         }
       }
@@ -691,17 +890,16 @@ export interface BuiltFaceHoleInteractive3D {
   highlightRimGeometry: THREE.BufferGeometry;
 }
 
-export function buildFaceHoleInteractive3D(
-  rf: ResolvedFaceFeature,
+export function buildFaceHoleInteractive3DFromLoop(
+  featureId: string,
+  face: FaceId,
+  loop: readonly THREE.Vector2[],
   t: number
 ): BuiltFaceHoleInteractive3D | null {
-  const halfX = rf.frame.dimX * 0.5;
-  const halfZ = rf.frame.dimZ * 0.5;
-  const loop = sampleHoleLoopCW(rf, halfX, halfZ);
-  if (!loop || loop.length < 3) return null;
+  if (loop.length < 3) return null;
 
   // 1. Invisible hit disc inside opening (DoubleSide rendered at y = -t * 0.5)
-  const hitFaces = THREE.ShapeUtils.triangulateShape(loop, []);
+  const hitFaces = THREE.ShapeUtils.triangulateShape([...loop], []);
   const hitPos: number[] = [];
   for (const [a, b, c] of hitFaces) {
     hitPos.push(
@@ -761,11 +959,22 @@ export function buildFaceHoleInteractive3D(
   highlightRimGeometry.computeBoundingSphere();
 
   return {
-    featureId: rf.item.id,
-    face: rf.item.face,
+    featureId,
+    face,
     hitGeometry,
     highlightRimGeometry,
   };
+}
+
+export function buildFaceHoleInteractive3D(
+  rf: ResolvedFaceFeature,
+  t: number
+): BuiltFaceHoleInteractive3D | null {
+  const halfX = rf.frame.dimX * 0.5;
+  const halfZ = rf.frame.dimZ * 0.5;
+  const loop = sampleHoleLoopCW(rf, halfX, halfZ);
+  if (!loop || loop.length < 3) return null;
+  return buildFaceHoleInteractive3DFromLoop(rf.item.id, rf.frame.face, loop, t);
 }
 
 // ---------------------------------------------------------------------------
@@ -795,6 +1004,8 @@ export interface BuiltCollarAttachment3D {
   unfoldOutwardMm: number;
   /** True for duct-spanning items (Tyren & Khung V ngoài) that stay fixed in folded duct frame while walls open during Tách mảnh */
   stayFixedInDuctFrame?: boolean;
+  /** Optional host region lookup key (e.g. 'top:body' or 'top:collar_c1') for multi-region animated rigs */
+  hostRegionKey?: string;
 }
 
 interface SweptLoopPoint {
@@ -1243,7 +1454,11 @@ export interface FaceBasisInput {
 export function buildCollarAttachment3D(
   rf: ResolvedFaceFeature,
   config: DuctConfig,
-  faceBasis: FaceBasisInput
+  faceBasis: FaceBasisInput,
+  opts?: {
+    curvedTieRodSolution?: CurvedTieRodSolution | null;
+    hostRegionKey?: string;
+  }
 ): BuiltCollarAttachment3D | null {
   const cat = rf.featureCategory;
   if (cat === 'hole_collar' && rf.item.attachmentType !== 'straight_collar') return null;
@@ -1267,6 +1482,7 @@ export function buildCollarAttachment3D(
     -faceBasis.ey.y,
     -faceBasis.ey.z,
   ];
+  const hostRegionKey = opts?.hostRegionKey;
 
   /** Đợt 8B & 8C dedicated accessories & reinforcements */
   if (cat !== 'hole_collar') {
@@ -1280,7 +1496,9 @@ export function buildCollarAttachment3D(
             : cat === 'hanging_lug'
               ? buildHangingLug3D(rf, config)
               : cat === 'tie_rod'
-                ? buildTieRod3D(rf, config)
+                ? opts?.curvedTieRodSolution
+                  ? buildCurvedTieRod3D(rf.item, opts.curvedTieRodSolution, t)
+                  : buildTieRod3D(rf, config)
                 : cat === 'inner_v_stiffener'
                   ? buildInnerVStiffener3D(rf, config)
                   : buildOuterVFrame3D(rf, config);
@@ -1299,6 +1517,7 @@ export function buildCollarAttachment3D(
       explodeOutwardMm: bundle.explodeOutwardMm,
       unfoldOutwardMm: bundle.unfoldOutwardMm,
       stayFixedInDuctFrame: bundle.stayFixedInDuctFrame,
+      ...(hostRegionKey ? { hostRegionKey } : {}),
     };
   }
 
@@ -1321,6 +1540,7 @@ export function buildCollarAttachment3D(
       outwardNormalWorld,
       explodeOutwardMm,
       unfoldOutwardMm,
+      ...(hostRegionKey ? { hostRegionKey } : {}),
     };
   }
 
@@ -1362,5 +1582,6 @@ export function buildCollarAttachment3D(
     outwardNormalWorld,
     explodeOutwardMm,
     unfoldOutwardMm,
+    ...(hostRegionKey ? { hostRegionKey } : {}),
   };
 }

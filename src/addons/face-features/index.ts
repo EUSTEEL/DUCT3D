@@ -11,3 +11,4 @@ export * from './reinforcements3D';
 export * from './geometry3D';
 export { FaceFeatureInspector, type FaceFeatureInspectorProps } from './ui/FaceFeatureInspector';
 export { FaceFeatureAccordion, type FaceFeatureAccordionProps } from './ui/FaceFeatureAccordion';
+export { FeatureRotateGizmo3D, type FeatureRotateGizmo3DProps } from './ui/FeatureRotateGizmo3D';

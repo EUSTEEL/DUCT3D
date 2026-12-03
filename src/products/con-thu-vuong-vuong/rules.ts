@@ -96,6 +96,7 @@ export function createDefaultReducerConfig(): ReducerConfig {
     stiffenerRibs: true,
     showFaceLabels: true,
     materialMode: 'realistic',
+    faceFeatures: [],
   };
 }
 

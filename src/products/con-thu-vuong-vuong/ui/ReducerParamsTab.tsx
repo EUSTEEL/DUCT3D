@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   ChevronDown,
@@ -10,6 +10,7 @@ import {
   Sliders,
   Sparkles,
 } from 'lucide-react';
+import { FaceFeatureAccordion, type CreationFeatureKind } from '../../../addons/face-features';
 import {
   computeRibLayout,
   CORNER_SHORT_LABELS,
@@ -21,6 +22,7 @@ import { END_CONNECTION_SHORT_LABELS, getEndAllowanceMm } from '../../../core/ru
 import { getActiveSheetDimensions } from '../../../core/rules/workshopSettings';
 import type {
   CornerId,
+  FaceId,
   SeamType,
   SelectionTarget,
   SheetMaterialType,
@@ -29,6 +31,11 @@ import type {
   WorkshopSettings,
 } from '../../../core/types/duct';
 import { NumericDraftInput } from '../../../core/ui/NumericDraftInput';
+import {
+  createReducerFaceHostAdapter,
+  REDUCER_ALLOWED_FACE_FEATURES,
+  toReducerFeatureBridgeConfig,
+} from '../reducerFeatureHost';
 import {
   buildFormPresetPatch,
   getMinValidLengthInfo,
@@ -58,6 +65,9 @@ interface ReducerParamsTabProps {
     wall: WallId,
     patch: { enabled?: boolean; lengthMm?: number | null }
   ) => void;
+  onAddFaceFeature: (face: FaceId, kind: CreationFeatureKind) => void;
+  onDeleteFaceFeature: (featureId: string) => void;
+  onClearAllFaceFeatures: () => void;
 }
 
 const STEP_PRESETS = [10, 50, 100] as const;
@@ -209,10 +219,16 @@ export function ReducerParamsTab({
   onCopyC1ToC2,
   onSwapSeams,
   onUpdateWallTransition,
+  onAddFaceFeature,
+  onDeleteFaceFeature,
+  onClearAllFaceFeatures,
 }: ReducerParamsTabProps) {
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [dimStep, setDimStep] = useState<number>(50);
   const [transitionEndTab, setTransitionEndTab] = useState<'c1' | 'c2'>('c1');
+
+  const featureBridgeConfig = useMemo(() => toReducerFeatureBridgeConfig(config), [config]);
+  const featureHost = useMemo(() => createReducerFaceHostAdapter(config), [config]);
 
   const activeSheet = getActiveSheetDimensions(config.sheetMaterial, workshopSettings);
   const allowedThicknesses = getAllowedThicknesses(config.sheetMaterial);
@@ -1010,7 +1026,22 @@ export function ReducerParamsTab({
         </div>
       </section>
 
-      {/* 8. Stiffener Ribs */}
+      {/* 8. Phase 8 Selective Face Features (Lỗ & Cổ trích, Nắp thăm, Cửa thăm, Tai treo, Tyren tăng cứng) */}
+      <section className="border-t border-[#1e2838] pt-3">
+        <FaceFeatureAccordion
+          config={featureBridgeConfig}
+          selection={selection}
+          allowedKinds={REDUCER_ALLOWED_FACE_FEATURES}
+          host={featureHost}
+          onAddFeature={onAddFaceFeature}
+          onSelectFeature={(featureId) => onSelectTarget({ kind: 'feature', featureId })}
+          onOpenFeatureInspector={(featureId) => onOpenInspector({ kind: 'feature', featureId })}
+          onDeleteFeature={onDeleteFaceFeature}
+          onClearAllFeatures={onClearAllFaceFeatures}
+        />
+      </section>
+
+      {/* 9. Stiffener Ribs */}
       <section className="border-t border-[#1e2838] pt-3">
         <div className="flex items-center justify-between rounded-lg border border-[#232e40] bg-[#141b26] px-2.5 py-2">
           <div className="flex items-center gap-2">
@@ -1045,7 +1076,7 @@ export function ReducerParamsTab({
       </section>
 
       <div className="text-center text-[10px] text-slate-500">
-        {REDUCER_FORM_LABELS[classification.form]} • Lượt 2A-1 (Lỗ trổ & phụ kiện mặt sẽ mở ở Lượt 2A-2)
+        {REDUCER_FORM_LABELS[classification.form]} • Côn thu vuông – vuông
       </div>
     </div>
   );

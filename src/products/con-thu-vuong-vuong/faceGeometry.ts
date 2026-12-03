@@ -344,9 +344,7 @@ export function buildReducerFaceDescriptors(
     // Mirror capability for Turn 2A-2 (`FaceMirrorCapability`)
     const oppWall = getOppositeWall(wall);
     const oppProf = computeWallProfileBreakdown(oppWall, config, transitions);
-    const canMirrorAlongLength =
-      Math.abs(spanC1 - spanC2) <= 0.25 &&
-      Math.abs(prof.collarC1Mm - prof.collarC2Mm) <= 0.25;
+    const canMirrorAlongLength = Math.abs(prof.collarC1Mm - prof.collarC2Mm) <= 0.25;
     const midU1 = (bC1.uStart + bC1.uEnd) * 0.5;
     const midU2 = (bC2.uStart + bC2.uEnd) * 0.5;
     const canMirrorAcrossWidth = Math.abs(midU1 - midU2) <= 0.25;

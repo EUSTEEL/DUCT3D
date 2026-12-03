@@ -11,7 +11,11 @@ import type {
   WallId,
 } from '../../core/types/duct';
 import type { Point2D } from '../../core/types/flatPattern2d';
-import type { FaceMetrics, FaceMirrorCapability } from '../../addons/face-features/types';
+import type {
+  FaceFeatureItem,
+  FaceMetrics,
+  FaceMirrorCapability,
+} from '../../addons/face-features/types';
 
 export interface Vec3 {
   x: number;
@@ -86,6 +90,8 @@ export interface ReducerConfig {
   stiffenerRibs: boolean;
   showFaceLabels: boolean;
   materialMode: MaterialMode;
+  /** Phase 8 face features selectively enabled for Côn thu vuông - vuông (Turn 2A-2) */
+  faceFeatures?: FaceFeatureItem[];
 }
 
 export interface ResolvedWallTransition {

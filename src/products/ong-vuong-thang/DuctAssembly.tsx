@@ -3,6 +3,9 @@ import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
   computeDraggedFeaturePatch,
+  FeatureRotateGizmo3D,
+  getFaceMetrics,
+  getFeatureCategory,
   resolveFaceFeature,
   type BuiltFeatureAnimatedPart,
   type FaceFeatureItem,
@@ -210,12 +213,17 @@ function applyRigTransforms(
       part.pivotLocalM[1] + ty,
       part.pivotLocalM[2] + tz
     );
+    group.rotation.order = 'YXZ';
+    const baseY = part.baseRotationYRad ?? 0;
     if (part.hingeAxis && part.hingeMaxAngleRad) {
       const ang = part.hingeMaxAngleRad * explodeRatio;
-      group.rotation.x = part.hingeAxis === 'x' ? ang : 0;
-      group.rotation.z = part.hingeAxis === 'z' ? ang : 0;
+      group.rotation.set(
+        part.hingeAxis === 'x' ? ang : 0,
+        baseY,
+        part.hingeAxis === 'z' ? ang : 0
+      );
     } else {
-      group.rotation.set(0, 0, 0);
+      group.rotation.set(0, baseY, 0);
     }
   });
 
@@ -1837,6 +1845,45 @@ export function DuctAssembly({
           </group>
         );
       })}
+
+      {/* Interactive 3D Free-Rotation Handle Gizmo for selected Tai treo / Cửa thăm in Xoay tự do mode */}
+      {config.explode < 2 &&
+        config.unfoldProgress < 2 &&
+        selection?.kind === 'feature' &&
+        onUpdateFaceFeature &&
+        (() => {
+          const selItem = config.faceFeatures?.find((f) => f.id === selection.featureId);
+          if (!selItem) return null;
+          const cat = getFeatureCategory(selItem);
+          const isFree =
+            (cat === 'access_door' && Boolean(selItem.accessDoorFreeRotate)) ||
+            (cat === 'hanging_lug' && Boolean(selItem.lugFreeRotate));
+          if (!isFree) return null;
+          const axes = rig.faceWorldAxes[selItem.face];
+          const collar = rig.collars.find((c) => c.featureId === selItem.id);
+          if (!axes || !collar) return null;
+          const selRes = resolveFaceFeature(selItem, config);
+          const frame = getFaceMetrics(selItem.face, config);
+          return (
+            <FeatureRotateGizmo3D
+              feature={selItem}
+              resolved={selRes}
+              frame={frame}
+              originWorldM={collar.basePositionM}
+              axesWorld={{ ex: axes.ex, ey: axes.ey, ez: axes.ez }}
+              thicknessMm={config.thickness}
+              onRotateChange={(fid, p) => onUpdateFeatureRef.current?.(fid, p)}
+              setOrbitLocked={setOrbitLocked}
+              setDragTooltip={setDragTooltip}
+              onSuppressClick={() => {
+                suppressNextClickRef.current = true;
+                window.setTimeout(() => {
+                  suppressNextClickRef.current = false;
+                }, 60);
+              }}
+            />
+          );
+        })()}
     </group>
   );
 }

@@ -209,6 +209,8 @@ export interface SelectionContextUIProps {
   onPatchConfig: (patch: Partial<DuctConfig>) => void;
   onAddFaceFeature?: (face: FaceId, kind: AddFaceFeatureKind) => void;
   onDeleteFaceFeature?: (featureId: string) => void;
+  /** Optional capability allowlist — when omitted, all 9 straight-duct feature kinds are shown */
+  allowedFeatureKinds?: readonly AddFaceFeatureKind[];
   renderFeatureInspector?: (featureId: string) => ReactNode;
 }
 
@@ -233,8 +235,11 @@ export function SelectionContextUI({
   onPatchConfig,
   onAddFaceFeature,
   onDeleteFaceFeature,
+  allowedFeatureKinds,
   renderFeatureInspector,
 }: SelectionContextUIProps) {
+  const isFeatureAllowed = (k: AddFaceFeatureKind): boolean =>
+    !allowedFeatureKinds || allowedFeatureKinds.includes(k);
   // Close ContextMenu -> Floating Inspector -> Selection cleanly on Esc key
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -331,128 +336,157 @@ export function SelectionContextUI({
                 </div>
 
                 <div className="space-y-1 p-1.5">
-                  <div className="grid grid-cols-2 gap-1">
-                    <button
-                      id="ctx-add-face-feature-rect"
-                      type="button"
-                      onClick={() => {
-                        onAddFaceFeature?.(targetFace, 'rect');
-                        onCloseContextMenu();
-                      }}
-                      className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2 py-1.5 text-[11px] font-semibold text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/24 hover:text-white"
-                    >
-                      <Square className="h-3 w-3 text-sky-400" />
-                      <span>+ Vuông</span>
-                    </button>
-                    <button
-                      id="ctx-add-face-feature-round"
-                      type="button"
-                      onClick={() => {
-                        onAddFaceFeature?.(targetFace, 'round');
-                        onCloseContextMenu();
-                      }}
-                      className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2 py-1.5 text-[11px] font-semibold text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/24 hover:text-white"
-                    >
-                      <Circle className="h-3 w-3 text-sky-400" />
-                      <span>+ Tròn</span>
-                    </button>
-                  </div>
-                  <div className="rounded-lg border border-[#1f2e44] bg-[#0c1320] p-1">
-                    <div className="mb-1 flex items-center justify-between px-1">
-                      <span className="text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
-                        Phụ kiện gắn mặt
-                      </span>
-                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-200">
-                        {FACE_SHORT_LABELS[targetFace]}
-                      </span>
-                    </div>
+                  {(isFeatureAllowed('rect') || isFeatureAllowed('round')) && (
                     <div className="grid grid-cols-2 gap-1">
-                      <button
-                        id="ctx-add-face-feature-hatch"
-                        type="button"
-                        onClick={() => {
-                          onAddFaceFeature?.(targetFace, 'inspection_hatch');
-                          onCloseContextMenu();
-                        }}
-                        className="rounded border border-[#243248] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/15 hover:text-white"
-                      >
-                        Nắp thăm
-                      </button>
-                      <button
-                        id="ctx-add-face-feature-door"
-                        type="button"
-                        onClick={() => {
-                          onAddFaceFeature?.(targetFace, 'access_door');
-                          onCloseContextMenu();
-                        }}
-                        className="rounded border border-[#243248] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/15 hover:text-white"
-                      >
-                        Cửa thăm
-                      </button>
-                      <button
-                        id="ctx-add-face-feature-nipple"
-                        type="button"
-                        onClick={() => {
-                          onAddFaceFeature?.(targetFace, 'threaded_nipple');
-                          onCloseContextMenu();
-                        }}
-                        className="rounded border border-[#243248] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/15 hover:text-white"
-                      >
-                        Ống ren chờ
-                      </button>
-                      <button
-                        id="ctx-add-face-feature-lug"
-                        type="button"
-                        onClick={() => {
-                          onAddFaceFeature?.(targetFace, 'hanging_lug');
-                          onCloseContextMenu();
-                        }}
-                        className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-center text-[10.5px] font-medium text-emerald-200 transition-colors hover:border-emerald-400/60 hover:bg-emerald-500/20 hover:text-white"
-                      >
-                        Tai treo
-                      </button>
+                      {isFeatureAllowed('rect') && (
+                        <button
+                          id="ctx-add-face-feature-rect"
+                          type="button"
+                          onClick={() => {
+                            onAddFaceFeature?.(targetFace, 'rect');
+                            onCloseContextMenu();
+                          }}
+                          className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2 py-1.5 text-[11px] font-semibold text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/24 hover:text-white"
+                        >
+                          <Square className="h-3 w-3 text-sky-400" />
+                          <span>+ Vuông</span>
+                        </button>
+                      )}
+                      {isFeatureAllowed('round') && (
+                        <button
+                          id="ctx-add-face-feature-round"
+                          type="button"
+                          onClick={() => {
+                            onAddFaceFeature?.(targetFace, 'round');
+                            onCloseContextMenu();
+                          }}
+                          className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/12 px-2 py-1.5 text-[11px] font-semibold text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/24 hover:text-white"
+                        >
+                          <Circle className="h-3 w-3 text-sky-400" />
+                          <span>+ Tròn</span>
+                        </button>
+                      )}
                     </div>
-                  </div>
-                  <div className="rounded-lg border border-[#1f2e44] bg-[#0c1320] p-1">
-                    <div className="mb-1 px-1 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
-                      Gia cường
+                  )}
+                  {(isFeatureAllowed('inspection_hatch') ||
+                    isFeatureAllowed('access_door') ||
+                    isFeatureAllowed('threaded_nipple') ||
+                    isFeatureAllowed('hanging_lug')) && (
+                    <div className="rounded-lg border border-[#1f2e44] bg-[#0c1320] p-1">
+                      <div className="mb-1 flex items-center justify-between px-1">
+                        <span className="text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+                          Phụ kiện gắn mặt
+                        </span>
+                        <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-200">
+                          {FACE_SHORT_LABELS[targetFace]}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {isFeatureAllowed('inspection_hatch') && (
+                          <button
+                            id="ctx-add-face-feature-hatch"
+                            type="button"
+                            onClick={() => {
+                              onAddFaceFeature?.(targetFace, 'inspection_hatch');
+                              onCloseContextMenu();
+                            }}
+                            className="rounded border border-[#243248] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/15 hover:text-white"
+                          >
+                            Nắp thăm
+                          </button>
+                        )}
+                        {isFeatureAllowed('access_door') && (
+                          <button
+                            id="ctx-add-face-feature-door"
+                            type="button"
+                            onClick={() => {
+                              onAddFaceFeature?.(targetFace, 'access_door');
+                              onCloseContextMenu();
+                            }}
+                            className="rounded border border-[#243248] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/15 hover:text-white"
+                          >
+                            Cửa thăm
+                          </button>
+                        )}
+                        {isFeatureAllowed('threaded_nipple') && (
+                          <button
+                            id="ctx-add-face-feature-nipple"
+                            type="button"
+                            onClick={() => {
+                              onAddFaceFeature?.(targetFace, 'threaded_nipple');
+                              onCloseContextMenu();
+                            }}
+                            className="rounded border border-[#243248] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/15 hover:text-white"
+                          >
+                            Ống ren chờ
+                          </button>
+                        )}
+                        {isFeatureAllowed('hanging_lug') && (
+                          <button
+                            id="ctx-add-face-feature-lug"
+                            type="button"
+                            onClick={() => {
+                              onAddFaceFeature?.(targetFace, 'hanging_lug');
+                              onCloseContextMenu();
+                            }}
+                            className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-center text-[10.5px] font-medium text-emerald-200 transition-colors hover:border-emerald-400/60 hover:bg-emerald-500/20 hover:text-white"
+                          >
+                            Tai treo
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="grid grid-cols-3 gap-1">
-                      <button
-                        id="ctx-add-face-feature-tie-rod"
-                        type="button"
-                        onClick={() => {
-                          onAddFaceFeature?.(targetFace, 'tie_rod');
-                          onCloseContextMenu();
-                        }}
-                        className="rounded border border-amber-500/30 bg-amber-500/10 px-1 py-1 text-center text-[10px] font-medium text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white"
-                      >
-                        Tyren
-                      </button>
-                      <button
-                        id="ctx-add-face-feature-inner-v"
-                        type="button"
-                        onClick={() => {
-                          onAddFaceFeature?.(targetFace, 'inner_v_stiffener');
-                          onCloseContextMenu();
-                        }}
-                        className="rounded border border-amber-500/30 bg-amber-500/10 px-1 py-1 text-center text-[10px] font-medium text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white"
-                      >
-                        Thanh V trong
-                      </button>
-                      <button
-                        id="ctx-add-face-feature-outer-v"
-                        type="button"
-                        onClick={() => {
-                          onAddFaceFeature?.(targetFace, 'outer_v_frame');
-                          onCloseContextMenu();
-                        }}
-                        className="rounded border border-amber-500/30 bg-amber-500/10 px-1 py-1 text-center text-[10px] font-medium text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white"
-                      >
-                        Khung V ngoài
-                      </button>
+                  )}
+                  {(isFeatureAllowed('tie_rod') ||
+                    isFeatureAllowed('inner_v_stiffener') ||
+                    isFeatureAllowed('outer_v_frame')) && (
+                    <div className="rounded-lg border border-[#1f2e44] bg-[#0c1320] p-1">
+                      <div className="mb-1 px-1 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+                        Gia cường
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {isFeatureAllowed('tie_rod') && (
+                          <button
+                            id="ctx-add-face-feature-tie-rod"
+                            type="button"
+                            onClick={() => {
+                              onAddFaceFeature?.(targetFace, 'tie_rod');
+                              onCloseContextMenu();
+                            }}
+                            className="rounded border border-amber-500/30 bg-amber-500/10 px-1 py-1 text-center text-[10px] font-medium text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white"
+                          >
+                            Tyren
+                          </button>
+                        )}
+                        {isFeatureAllowed('inner_v_stiffener') && (
+                          <button
+                            id="ctx-add-face-feature-inner-v"
+                            type="button"
+                            onClick={() => {
+                              onAddFaceFeature?.(targetFace, 'inner_v_stiffener');
+                              onCloseContextMenu();
+                            }}
+                            className="rounded border border-amber-500/30 bg-amber-500/10 px-1 py-1 text-center text-[10px] font-medium text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white"
+                          >
+                            Thanh V trong
+                          </button>
+                        )}
+                        {isFeatureAllowed('outer_v_frame') && (
+                          <button
+                            id="ctx-add-face-feature-outer-v"
+                            type="button"
+                            onClick={() => {
+                              onAddFaceFeature?.(targetFace, 'outer_v_frame');
+                              onCloseContextMenu();
+                            }}
+                            className="rounded border border-amber-500/30 bg-amber-500/10 px-1 py-1 text-center text-[10px] font-medium text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white"
+                          >
+                            Khung V ngoài
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  )}
                   <button
                     id="ctx-focus-piece"
                     type="button"
@@ -1290,96 +1324,125 @@ export function SelectionContextUI({
                               Mặt {FACE_SHORT_LABELS[targetFace]}
                             </span>
                           </div>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <button
-                              id="btn-inspector-add-rect"
-                              type="button"
-                              onClick={() => onAddFaceFeature?.(targetFace, 'rect')}
-                              className="inline-flex items-center justify-center gap-1 rounded-md border border-sky-400/50 bg-sky-500/18 px-2 py-1.5 text-[11px] font-semibold text-sky-100 transition-colors hover:bg-sky-500/30 hover:text-white"
-                            >
-                              <Square className="h-3 w-3" />
-                              <span>Vuông</span>
-                            </button>
-                            <button
-                              id="btn-inspector-add-round"
-                              type="button"
-                              onClick={() => onAddFaceFeature?.(targetFace, 'round')}
-                              className="inline-flex items-center justify-center gap-1 rounded-md border border-sky-400/50 bg-sky-500/18 px-2 py-1.5 text-[11px] font-semibold text-sky-100 transition-colors hover:bg-sky-500/30 hover:text-white"
-                            >
-                              <Circle className="h-3 w-3" />
-                              <span>Tròn</span>
-                            </button>
-                          </div>
-                          <div className="border-t border-sky-500/20 pt-1.5">
-                            <div className="mb-1 text-[10px] font-semibold text-slate-300">
-                              Phụ kiện gắn mặt:
+                          {(isFeatureAllowed('rect') || isFeatureAllowed('round')) && (
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {isFeatureAllowed('rect') && (
+                                <button
+                                  id="btn-inspector-add-rect"
+                                  type="button"
+                                  onClick={() => onAddFaceFeature?.(targetFace, 'rect')}
+                                  className="inline-flex items-center justify-center gap-1 rounded-md border border-sky-400/50 bg-sky-500/18 px-2 py-1.5 text-[11px] font-semibold text-sky-100 transition-colors hover:bg-sky-500/30 hover:text-white"
+                                >
+                                  <Square className="h-3 w-3" />
+                                  <span>Vuông</span>
+                                </button>
+                              )}
+                              {isFeatureAllowed('round') && (
+                                <button
+                                  id="btn-inspector-add-round"
+                                  type="button"
+                                  onClick={() => onAddFaceFeature?.(targetFace, 'round')}
+                                  className="inline-flex items-center justify-center gap-1 rounded-md border border-sky-400/50 bg-sky-500/18 px-2 py-1.5 text-[11px] font-semibold text-sky-100 transition-colors hover:bg-sky-500/30 hover:text-white"
+                                >
+                                  <Circle className="h-3 w-3" />
+                                  <span>Tròn</span>
+                                </button>
+                              )}
                             </div>
-                            <div className="grid grid-cols-2 gap-1">
-                              <button
-                                id="btn-inspector-add-hatch"
-                                type="button"
-                                onClick={() => onAddFaceFeature?.(targetFace, 'inspection_hatch')}
-                                className="rounded border border-[#283a54] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/18 hover:text-white"
-                              >
-                                Nắp thăm
-                              </button>
-                              <button
-                                id="btn-inspector-add-door"
-                                type="button"
-                                onClick={() => onAddFaceFeature?.(targetFace, 'access_door')}
-                                className="rounded border border-[#283a54] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/18 hover:text-white"
-                              >
-                                Cửa thăm
-                              </button>
-                              <button
-                                id="btn-inspector-add-nipple"
-                                type="button"
-                                onClick={() => onAddFaceFeature?.(targetFace, 'threaded_nipple')}
-                                className="rounded border border-[#283a54] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/18 hover:text-white"
-                              >
-                                Ống ren chờ
-                              </button>
-                              <button
-                                id="btn-inspector-add-lug"
-                                type="button"
-                                onClick={() => onAddFaceFeature?.(targetFace, 'hanging_lug')}
-                                className="rounded border border-emerald-500/35 bg-emerald-500/12 px-2 py-1 text-center text-[10.5px] font-semibold text-emerald-200 transition-colors hover:border-emerald-400/65 hover:bg-emerald-500/22 hover:text-white"
-                              >
-                                Tai treo
-                              </button>
+                          )}
+                          {(isFeatureAllowed('inspection_hatch') ||
+                            isFeatureAllowed('access_door') ||
+                            isFeatureAllowed('threaded_nipple') ||
+                            isFeatureAllowed('hanging_lug')) && (
+                            <div className="border-t border-sky-500/20 pt-1.5">
+                              <div className="mb-1 text-[10px] font-semibold text-slate-300">
+                                Phụ kiện gắn mặt:
+                              </div>
+                              <div className="grid grid-cols-2 gap-1">
+                                {isFeatureAllowed('inspection_hatch') && (
+                                  <button
+                                    id="btn-inspector-add-hatch"
+                                    type="button"
+                                    onClick={() => onAddFaceFeature?.(targetFace, 'inspection_hatch')}
+                                    className="rounded border border-[#283a54] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/18 hover:text-white"
+                                  >
+                                    Nắp thăm
+                                  </button>
+                                )}
+                                {isFeatureAllowed('access_door') && (
+                                  <button
+                                    id="btn-inspector-add-door"
+                                    type="button"
+                                    onClick={() => onAddFaceFeature?.(targetFace, 'access_door')}
+                                    className="rounded border border-[#283a54] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/18 hover:text-white"
+                                  >
+                                    Cửa thăm
+                                  </button>
+                                )}
+                                {isFeatureAllowed('threaded_nipple') && (
+                                  <button
+                                    id="btn-inspector-add-nipple"
+                                    type="button"
+                                    onClick={() => onAddFaceFeature?.(targetFace, 'threaded_nipple')}
+                                    className="rounded border border-[#283a54] bg-[#131d2c] px-2 py-1 text-center text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/60 hover:bg-sky-500/18 hover:text-white"
+                                  >
+                                    Ống ren chờ
+                                  </button>
+                                )}
+                                {isFeatureAllowed('hanging_lug') && (
+                                  <button
+                                    id="btn-inspector-add-lug"
+                                    type="button"
+                                    onClick={() => onAddFaceFeature?.(targetFace, 'hanging_lug')}
+                                    className="rounded border border-emerald-500/35 bg-emerald-500/12 px-2 py-1 text-center text-[10.5px] font-semibold text-emerald-200 transition-colors hover:border-emerald-400/65 hover:bg-emerald-500/22 hover:text-white"
+                                  >
+                                    Tai treo
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                          <div className="border-t border-sky-500/20 pt-1.5">
-                            <div className="mb-1 text-[10px] font-semibold text-slate-300">
-                              Gia cường:
+                          )}
+                          {(isFeatureAllowed('tie_rod') ||
+                            isFeatureAllowed('inner_v_stiffener') ||
+                            isFeatureAllowed('outer_v_frame')) && (
+                            <div className="border-t border-sky-500/20 pt-1.5">
+                              <div className="mb-1 text-[10px] font-semibold text-slate-300">
+                                Gia cường:
+                              </div>
+                              <div className="grid grid-cols-3 gap-1">
+                                {isFeatureAllowed('tie_rod') && (
+                                  <button
+                                    id="btn-inspector-add-tie-rod"
+                                    type="button"
+                                    onClick={() => onAddFaceFeature?.(targetFace, 'tie_rod')}
+                                    className="rounded border border-amber-500/35 bg-amber-500/12 px-1.5 py-1 text-center text-[10px] font-semibold text-amber-200 transition-colors hover:border-amber-400/65 hover:bg-amber-500/22 hover:text-white"
+                                  >
+                                    Tyren
+                                  </button>
+                                )}
+                                {isFeatureAllowed('inner_v_stiffener') && (
+                                  <button
+                                    id="btn-inspector-add-inner-v"
+                                    type="button"
+                                    onClick={() => onAddFaceFeature?.(targetFace, 'inner_v_stiffener')}
+                                    className="rounded border border-amber-500/35 bg-amber-500/12 px-1.5 py-1 text-center text-[10px] font-semibold text-amber-200 transition-colors hover:border-amber-400/65 hover:bg-amber-500/22 hover:text-white"
+                                  >
+                                    Thanh V trong
+                                  </button>
+                                )}
+                                {isFeatureAllowed('outer_v_frame') && (
+                                  <button
+                                    id="btn-inspector-add-outer-v"
+                                    type="button"
+                                    onClick={() => onAddFaceFeature?.(targetFace, 'outer_v_frame')}
+                                    className="rounded border border-amber-500/35 bg-amber-500/12 px-1.5 py-1 text-center text-[10px] font-semibold text-amber-200 transition-colors hover:border-amber-400/65 hover:bg-amber-500/22 hover:text-white"
+                                  >
+                                    Khung V ngoài
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                            <div className="grid grid-cols-3 gap-1">
-                              <button
-                                id="btn-inspector-add-tie-rod"
-                                type="button"
-                                onClick={() => onAddFaceFeature?.(targetFace, 'tie_rod')}
-                                className="rounded border border-amber-500/35 bg-amber-500/12 px-1.5 py-1 text-center text-[10px] font-semibold text-amber-200 transition-colors hover:border-amber-400/65 hover:bg-amber-500/22 hover:text-white"
-                              >
-                                Tyren
-                              </button>
-                              <button
-                                id="btn-inspector-add-inner-v"
-                                type="button"
-                                onClick={() => onAddFaceFeature?.(targetFace, 'inner_v_stiffener')}
-                                className="rounded border border-amber-500/35 bg-amber-500/12 px-1.5 py-1 text-center text-[10px] font-semibold text-amber-200 transition-colors hover:border-amber-400/65 hover:bg-amber-500/22 hover:text-white"
-                              >
-                                Thanh V trong
-                              </button>
-                              <button
-                                id="btn-inspector-add-outer-v"
-                                type="button"
-                                onClick={() => onAddFaceFeature?.(targetFace, 'outer_v_frame')}
-                                className="rounded border border-amber-500/35 bg-amber-500/12 px-1.5 py-1 text-center text-[10px] font-semibold text-amber-200 transition-colors hover:border-amber-400/65 hover:bg-amber-500/22 hover:text-white"
-                              >
-                                Khung V ngoài
-                              </button>
-                            </div>
-                          </div>
+                          )}
                         </div>
                       );
                     })()}

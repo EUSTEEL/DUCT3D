@@ -6,6 +6,7 @@ import {
   Move,
   Plus,
   RotateCcw,
+  RotateCw,
   Trash2,
   Unlink2,
 } from 'lucide-react';
@@ -49,13 +50,17 @@ import {
   DEFAULT_STIFFENER_V_THICKNESS_MM,
   DEFAULT_THREADED_NIPPLE_LENGTH_MM,
   getDefaultTieRodAxis,
-  getFaceAxisFrame,
+  getFaceMetrics,
   getFeatureCategory,
   getOvalSqueezeSuggestion,
+  getQuickEdgeAlignTargets,
   getTieRodHoleDiameterMm,
   getTieRodPrimaryFace,
+  normalizeAngleDeg360,
+  normalizeAngleDegSigned,
   resolveFaceFeature,
   resolveOuterVFrameTieRodPositionsMm,
+  snapFeatureRotationDeg,
   TIE_ROD_LAYOUT_SPEC,
 } from '../rules';
 import {
@@ -63,7 +68,6 @@ import {
   ACCESS_DOOR_HINGE_LABELS,
   FEATURE_DRAG_SNAP_STEPS,
   HANGING_LUG_HOLE_DIAMETERS,
-  HANGING_LUG_ROTATIONS,
   OUTER_V_FRAME_TIE_ROD_COUNTS,
   STIFFENER_V_SPECS,
   STIFFENER_V_THICKNESSES,
@@ -76,6 +80,7 @@ import {
   type CreationFeatureKind,
   type FaceFeatureCategory,
   type FaceFeatureItem,
+  type FaceHostAdapter,
   type FeatureDragSnapStep,
   type StiffenerVSpec,
   type StiffenerVThickness,
@@ -114,6 +119,8 @@ function fmtMm(v: number): string {
 export interface FaceFeatureInspectorProps {
   feature: FaceFeatureItem;
   config: DuctConfig;
+  /** Optional host geometry adapter (e.g. Côn thu vuông - vuông) */
+  host?: FaceHostAdapter;
   dragSnapStep: FeatureDragSnapStep;
   onChangeDragSnapStep: (step: FeatureDragSnapStep) => void;
   onUpdateFeature: (featureId: string, patch: Partial<FaceFeatureItem>) => void;
@@ -127,6 +134,7 @@ export interface FaceFeatureInspectorProps {
 export function FaceFeatureInspector({
   feature,
   config,
+  host,
   dragSnapStep,
   onChangeDragSnapStep,
   onUpdateFeature,
@@ -137,7 +145,7 @@ export function FaceFeatureInspector({
   onDeleteFeature,
 }: FaceFeatureInspectorProps) {
   const siblings = config.faceFeatures ?? [];
-  const res = resolveFaceFeature(feature, config, siblings);
+  const res = resolveFaceFeature(feature, config, siblings, host);
   const { frame } = res;
   const cat = res.featureCategory;
   const isHoleCollar = cat === 'hole_collar';
@@ -158,7 +166,7 @@ export function FaceFeatureInspector({
   const isSymLocked =
     feature.ovalSymmetric ?? Math.abs(feature.ovalMargin1Mm - feature.ovalMargin2Mm) < 0.05;
   const squeezeAxisInfo = res.ovalSqueezeUserAxis === 'axis2' ? frame.axis2 : frame.axis1;
-  const ovalSuggestion = getOvalSqueezeSuggestion(feature, config);
+  const ovalSuggestion = getOvalSqueezeSuggestion(feature, config, host);
 
   const updateRectOuterEnd = (endPatch: Partial<EndConnectionConfig>) => {
     patch({
@@ -187,7 +195,9 @@ export function FaceFeatureInspector({
       : feature.rectOuterEnd;
 
   const tieRodSiblings = siblings.filter((s) => getFeatureCategory(s) === 'tie_rod');
-  const recommendedTieRodAxis = getDefaultTieRodAxis(config.W, config.H);
+  const recommendedTieRodAxis = host
+    ? host.getDefaultTieRodAxis()
+    : getDefaultTieRodAxis(config.W, config.H);
 
   return (
     <div className="space-y-3">
@@ -204,7 +214,7 @@ export function FaceFeatureInspector({
           <div className={`grid gap-1 ${availableFaces.length > 4 ? 'grid-cols-3' : 'grid-cols-4'}`}>
             {availableFaces.map((f) => {
               const active = feature.face === f;
-              const fFrame = getFaceAxisFrame(f, config.W, config.H, config.L);
+              const fFrame = getFaceMetrics(f, config, host);
               return (
                 <button
                   key={f}
@@ -304,12 +314,28 @@ export function FaceFeatureInspector({
               <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
-                    { id: 'vertical' as const, label: 'Trên ↔ Dưới', span: config.H },
-                    { id: 'horizontal' as const, label: 'Trái ↔ Phải', span: config.W },
+                    {
+                      id: 'vertical' as const,
+                      label: 'Trên ↔ Dưới',
+                      spanInfo: host
+                        ? host.getTieRodAxisSpanMm('vertical')
+                        : { minMm: config.H, maxMm: config.H, avgMm: config.H },
+                    },
+                    {
+                      id: 'horizontal' as const,
+                      label: 'Trái ↔ Phải',
+                      spanInfo: host
+                        ? host.getTieRodAxisSpanMm('horizontal')
+                        : { minMm: config.W, maxMm: config.W, avgMm: config.W },
+                    },
                   ] as const
                 ).map((opt) => {
                   const active = curAxis === opt.id;
                   const isRec = recommendedTieRodAxis === opt.id;
+                  const spanText =
+                    Math.abs(opt.spanInfo.maxMm - opt.spanInfo.minMm) > 0.5
+                      ? `${fmtMm(opt.spanInfo.minMm)}–${fmtMm(opt.spanInfo.maxMm)}`
+                      : `L=${fmtMm(opt.spanInfo.avgMm)}`;
                   return (
                     <button
                       key={opt.id}
@@ -331,7 +357,7 @@ export function FaceFeatureInspector({
                     >
                       <span className="text-[10.5px] font-semibold">{opt.label}</span>
                       <span className="font-mono text-[9px] text-slate-400">
-                        L={fmtMm(opt.span)}
+                        {spanText}
                         {isRec ? ' • Gợi ý' : ''}
                       </span>
                     </button>
@@ -359,10 +385,12 @@ export function FaceFeatureInspector({
                         id={`btn-tierod-pattern-${cnt}`}
                         type="button"
                         onClick={() => {
-                          const batch = buildTieRodPatternBatch(cnt, config, {
-                            size: curSize,
-                            axis: curAxis,
-                          });
+                          const batch = buildTieRodPatternBatch(
+                            cnt,
+                            config,
+                            { size: curSize, axis: curAxis },
+                            host
+                          );
                           onReplaceCategoryFeatures('tie_rod', batch);
                         }}
                         title={`Bố trí nhanh ${cnt} thanh tyren ${curSize} tỷ lệ theo chiều dài L = ${fmtMm(config.L)} mm (d = ${insetD} mm)`}
@@ -392,6 +420,12 @@ export function FaceFeatureInspector({
             )}
 
             <div className="rounded bg-[#111a28] px-2 py-1.5 text-[10px] leading-snug text-slate-300">
+              {host && (
+                <>
+                  Đầu uốn <strong className="text-emerald-300">5–10 cm</strong> xuyên{' '}
+                  <strong className="text-emerald-300">vuông góc 90°</strong> vách chéo •{' '}
+                </>
+              )}
               Long đen + ê-cu <strong className="text-amber-200">trong &amp; ngoài</strong> • Keo mặt
               trong • Đầu ren nhô <strong className="text-sky-200">5 mm</strong> • Kéo{' '}
               <strong className="text-sky-200">Tách mảnh</strong> để mở vách xem toàn bộ thanh tyren.
@@ -914,6 +948,136 @@ export function FaceFeatureInspector({
                 </div>
               </div>
             </div>
+
+            {(() => {
+              const isDoorFree = Boolean(feature.accessDoorFreeRotate);
+              const curDoorDeg = normalizeAngleDegSigned(feature.accessDoorRotationDeg ?? 0);
+              const d1Start = res.marginAxis1A;
+              const d1End = Math.max(d1Start, frame.axis1.spanMm - res.marginAxis1B);
+              const snapCheck = snapFeatureRotationDeg(curDoorDeg, frame, d1Start, d1End, 0, 0.35, true);
+              const quickTargets = getQuickEdgeAlignTargets(frame, d1Start, d1End, 0, true);
+              return (
+                <div className="space-y-1.5 border-t border-[#1b273a] pt-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-semibold text-slate-400">Góc xoay cửa:</span>
+                      <span className="rounded bg-[#131d2c] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
+                        {fmtMm(curDoorDeg)}°
+                      </span>
+                      {!isDoorFree && Math.abs(curDoorDeg) > 0.05 && (
+                        <button
+                          id="btn-door-rot-reset-inline"
+                          type="button"
+                          onClick={() => patch({ accessDoorRotationDeg: 0 })}
+                          title="Đặt lại góc xoay về 0°"
+                          className="rounded border border-[#243248] bg-[#131d2c] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-300 hover:border-sky-400/60 hover:text-white"
+                        >
+                          0°
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      id="btn-door-free-rotate"
+                      type="button"
+                      onClick={() => patch({ accessDoorFreeRotate: !isDoorFree })}
+                      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                        isDoorFree
+                          ? 'border-sky-400/80 bg-sky-500/25 text-sky-100'
+                          : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-500/50 hover:text-white'
+                      }`}
+                    >
+                      <RotateCw className="h-3 w-3" />
+                      Xoay tự do
+                    </button>
+                  </div>
+
+                  {isDoorFree && (
+                    <div className="space-y-1.5 rounded-md border border-sky-500/30 bg-[#0d1624] p-2">
+                      <div className="flex items-center gap-2">
+                        <input
+                          id="slider-door-rot"
+                          type="range"
+                          min={-180}
+                          max={180}
+                          step={0.5}
+                          value={curDoorDeg}
+                          onChange={(e) => {
+                            const raw = Number(e.target.value);
+                            const snapped = snapFeatureRotationDeg(
+                              raw,
+                              frame,
+                              d1Start,
+                              d1End,
+                              0,
+                              4.5,
+                              true
+                            );
+                            patch({ accessDoorRotationDeg: snapped.angleDeg });
+                          }}
+                          className="h-1.5 flex-1 cursor-pointer accent-sky-400"
+                        />
+                        <div className="w-16">
+                          <NumericDraftInput
+                            id="input-door-rot-deg"
+                            value={curDoorDeg}
+                            min={-180}
+                            max={180}
+                            step={1}
+                            onCommit={(v) =>
+                              patch({ accessDoorRotationDeg: normalizeAngleDegSigned(v) })
+                            }
+                            className="w-full rounded border border-[#243247] bg-[#111926] px-1.5 py-0.5 text-center font-mono text-[10.5px] font-semibold text-sky-200 outline-none focus:border-sky-400"
+                          />
+                        </div>
+                        <button
+                          id="btn-door-rot-reset"
+                          type="button"
+                          onClick={() => patch({ accessDoorRotationDeg: 0 })}
+                          title="Đặt góc về 0°"
+                          className="rounded border border-[#243248] bg-[#131d2c] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-300 hover:border-sky-400/60 hover:text-white"
+                        >
+                          0°
+                        </button>
+                      </div>
+
+                      {quickTargets.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="text-[9.5px] text-slate-400">Căn 90° cạnh:</span>
+                          {quickTargets.map((qt, idx) => {
+                            const isAt = Math.abs(curDoorDeg - qt.angleDeg) < 0.25;
+                            return (
+                              <button
+                                key={`${qt.label}-${idx}`}
+                                id={`btn-door-align-${idx}`}
+                                type="button"
+                                onClick={() => patch({ accessDoorRotationDeg: qt.angleDeg })}
+                                className={`rounded border px-1.5 py-0.5 text-[9.5px] font-semibold transition-colors ${
+                                  isAt
+                                    ? 'border-amber-400/75 bg-amber-500/20 text-amber-100'
+                                    : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-sky-400/50 hover:text-white'
+                                }`}
+                              >
+                                {qt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-1 text-[9.5px] leading-snug text-slate-400">
+                        {snapCheck.snapped && snapCheck.snapLabel ? (
+                          <span className="font-semibold text-amber-200">
+                            Hít vuông góc: {snapCheck.snapLabel}
+                          </span>
+                        ) : (
+                          <span>Kéo vòng xoay 3D trực tiếp hoặc thanh trượt — tự hít 4 cạnh.</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="rounded bg-[#111a28] px-2 py-1.5 text-[10px] leading-snug text-slate-300">
@@ -1173,29 +1337,156 @@ export function FaceFeatureInspector({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-semibold text-slate-400">Hướng treo:</span>
-                <div className="grid grid-cols-4 gap-1">
-                  {HANGING_LUG_ROTATIONS.map((deg) => {
-                    const active = (feature.lugRotationDeg ?? 0) === deg;
-                    return (
-                      <button
-                        key={deg}
-                        id={`btn-lug-rot-${deg}`}
-                        type="button"
-                        onClick={() => patch({ lugRotationDeg: deg })}
-                        className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
-                          active
-                            ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-100'
-                            : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        {deg}°
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              {(() => {
+                const isLugFree = Boolean(feature.lugFreeRotate);
+                const curLugDeg = normalizeAngleDeg360(feature.lugRotationDeg ?? 0);
+                const d1Start = res.marginAxis1A;
+                const d1End = Math.max(d1Start, frame.axis1.spanMm - res.marginAxis1B);
+                const autoRad = res.autoSeamPerpRad ?? 0;
+                const snapCheck = snapFeatureRotationDeg(
+                  curLugDeg,
+                  frame,
+                  d1Start,
+                  d1End,
+                  autoRad,
+                  0.35,
+                  false
+                );
+                const quickTargets = getQuickEdgeAlignTargets(frame, d1Start, d1End, autoRad, false);
+                return (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-semibold text-slate-400">Hướng treo:</span>
+                        <span className="rounded bg-[#131d2c] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-200">
+                          {fmtMm(curLugDeg)}°
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          id="btn-lug-rotate-90"
+                          type="button"
+                          onClick={() => {
+                            const nextDeg = normalizeAngleDeg360(
+                              Math.round(curLugDeg / 90) * 90 + 90
+                            );
+                            patch({ lugFreeRotate: false, lugRotationDeg: nextDeg });
+                          }}
+                          title="Xoay tiếp +90° liên tục quanh 4 hướng"
+                          className="inline-flex items-center gap-1 rounded border border-emerald-400/60 bg-emerald-500/18 px-2 py-0.5 text-[10px] font-semibold text-emerald-100 transition-colors hover:bg-emerald-500/30 hover:text-white"
+                        >
+                          <RotateCw className="h-3 w-3" />
+                          Xoay 90°
+                        </button>
+                        <button
+                          id="btn-lug-free-rotate"
+                          type="button"
+                          onClick={() => patch({ lugFreeRotate: !isLugFree })}
+                          className={`rounded border px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                            isLugFree
+                              ? 'border-amber-400/80 bg-amber-500/22 text-amber-100'
+                              : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-emerald-400/60 hover:text-white'
+                          }`}
+                        >
+                          Xoay tự do
+                        </button>
+                      </div>
+                    </div>
+
+                    {isLugFree && (
+                      <div className="space-y-1.5 rounded-md border border-emerald-500/30 bg-[#0d1624] p-2">
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="slider-lug-rot"
+                            type="range"
+                            min={0}
+                            max={360}
+                            step={0.5}
+                            value={curLugDeg}
+                            onChange={(e) => {
+                              const raw = Number(e.target.value);
+                              const snapped = snapFeatureRotationDeg(
+                                raw,
+                                frame,
+                                d1Start,
+                                d1End,
+                                autoRad,
+                                4.5,
+                                false
+                              );
+                              patch({ lugRotationDeg: snapped.angleDeg });
+                            }}
+                            className="h-1.5 flex-1 cursor-pointer accent-emerald-400"
+                          />
+                          <div className="w-16">
+                            <NumericDraftInput
+                              id="input-lug-rot-deg"
+                              value={curLugDeg}
+                              min={0}
+                              max={360}
+                              step={1}
+                              onCommit={(v) =>
+                                patch({ lugRotationDeg: normalizeAngleDeg360(v) })
+                              }
+                              className="w-full rounded border border-[#243247] bg-[#111926] px-1.5 py-0.5 text-center font-mono text-[10.5px] font-semibold text-emerald-200 outline-none focus:border-emerald-400"
+                            />
+                          </div>
+                          <button
+                            id="btn-lug-rot-reset"
+                            type="button"
+                            onClick={() => patch({ lugRotationDeg: 0 })}
+                            title="Đặt lại hướng mặc định 0°"
+                            className="rounded border border-[#243248] bg-[#131d2c] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-300 hover:border-emerald-400/60 hover:text-white"
+                          >
+                            0°
+                          </button>
+                        </div>
+
+                        {quickTargets.length > 1 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[9.5px] text-slate-400">Căn 90° cạnh:</span>
+                            {quickTargets.map((qt, idx) => {
+                              const isAt = Math.abs(curLugDeg - qt.angleDeg) < 0.25;
+                              return (
+                                <button
+                                  key={`${qt.label}-${idx}`}
+                                  id={`btn-lug-align-${idx}`}
+                                  type="button"
+                                  onClick={() => patch({ lugRotationDeg: qt.angleDeg })}
+                                  className={`rounded border px-1.5 py-0.5 text-[9.5px] font-semibold transition-colors ${
+                                    isAt
+                                      ? 'border-amber-400/75 bg-amber-500/20 text-amber-100'
+                                      : 'border-[#243248] bg-[#131d2c] text-slate-300 hover:border-emerald-400/50 hover:text-white'
+                                  }`}
+                                >
+                                  {qt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <div className="text-[9.5px] leading-snug text-slate-400">
+                          {snapCheck.snapped && snapCheck.snapLabel ? (
+                            <span className="font-semibold text-amber-200">
+                              Hít vuông góc: {snapCheck.snapLabel}
+                            </span>
+                          ) : (
+                            <span>Kéo vòng xoay 3D trực tiếp hoặc thanh trượt — tự hít 4 cạnh.</span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {res.nearestSeamEdgeLabel && (
+                      <div className="text-[9.5px] leading-snug text-slate-400">
+                        Mặc định <span className="font-mono text-emerald-200">0°</span> tự căn vuông góc{' '}
+                        <span className="text-slate-200">{res.nearestSeamEdgeLabel}</span>.
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {onAddFeatureBatch && (
@@ -1211,7 +1502,7 @@ export function FaceFeatureInspector({
                     type="button"
                     disabled={!canMirrorAlongLength}
                     onClick={() => {
-                      const created = buildMirrorLugAlongLength(feature, config);
+                      const created = buildMirrorLugAlongLength(feature, config, host);
                       if (created.length > 0) onAddFeatureBatch(created);
                     }}
                     title={
@@ -1236,7 +1527,7 @@ export function FaceFeatureInspector({
                       type="button"
                       disabled={!canMirrorAcrossWidth}
                       onClick={() => {
-                        const created = buildMirrorLugAcrossWidth(feature, config);
+                        const created = buildMirrorLugAcrossWidth(feature, config, host);
                         if (created.length > 0) onAddFeatureBatch(created);
                       }}
                       title={
@@ -1258,7 +1549,7 @@ export function FaceFeatureInspector({
                       type="button"
                       disabled={!oppositeFaceId}
                       onClick={() => {
-                        const created = buildMirrorLugsToOppositeFace(feature, config);
+                        const created = buildMirrorLugsToOppositeFace(feature, config, host);
                         if (created.length > 0) onAddFeatureBatch(created);
                       }}
                       title={
@@ -1328,7 +1619,10 @@ export function FaceFeatureInspector({
                 htmlFor="input-feature-rect-w"
                 className="mb-1 block text-[10px] text-slate-400"
               >
-                Rộng lỗ {frame.isEndCap ? '(W)' : `(ngang ${fmtMm(frame.axis2.spanMm)})`}
+                Rộng lỗ{' '}
+                {frame.isEndCap
+                  ? '(W)'
+                  : `(ngang ${fmtMm(res.localAxis2SpanMm ?? frame.axis2.spanMm)})`}
               </label>
               <NumericDraftInput
                 id="input-feature-rect-w"
@@ -1438,7 +1732,14 @@ export function FaceFeatureInspector({
                 id="btn-suggest-squeeze-oval"
                 type="button"
                 onClick={() =>
-                  patch(buildEnableOvalPatch(feature, config, ovalSuggestion.suggestedMarginMm))
+                  patch(
+                    buildEnableOvalPatch(
+                      feature,
+                      config,
+                      ovalSuggestion.suggestedMarginMm,
+                      host
+                    )
+                  )
                 }
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-400/70 bg-amber-500/18 px-2 py-1.5 text-center text-[10.5px] font-semibold text-amber-100 transition-colors hover:bg-amber-500/28 hover:text-white"
               >
@@ -1458,8 +1759,8 @@ export function FaceFeatureInspector({
                 onClick={() =>
                   patch(
                     isOvalOn
-                      ? buildDisableOvalPatch(feature, config)
-                      : buildEnableOvalPatch(feature, config)
+                      ? buildDisableOvalPatch(feature, config, host)
+                      : buildEnableOvalPatch(feature, config, undefined, host)
                   )
                 }
                 aria-pressed={isOvalOn}
@@ -1652,6 +1953,15 @@ export function FaceFeatureInspector({
           </div>
         </div>
 
+        {(res.regionId === 'collar_c1' || res.regionId === 'collar_c2') && (
+          <div className="rounded bg-sky-500/12 px-2 py-1 text-[10px] font-medium text-sky-200 ring-1 ring-sky-400/25">
+            Đang gắn vuông góc trên{' '}
+            <strong>
+              Mặt chuyển vuông ({res.regionId === 'collar_c1' ? 'Kết nối 1' : 'Kết nối 2'})
+            </strong>
+          </div>
+        )}
+
         {/* Axis 1 (hidden only if end-cap oval is squeezed along axis1) */}
         {!(isOvalOn && res.ovalSqueezeUserAxis === 'axis1') && (
           <div className="space-y-1">
@@ -1666,7 +1976,7 @@ export function FaceFeatureInspector({
                 <button
                   id="btn-flip-axis1-ref"
                   type="button"
-                  onClick={() => patch(buildFlipRefPatch(feature, 'axis1', config))}
+                  onClick={() => patch(buildFlipRefPatch(feature, 'axis1', config, host))}
                   className="inline-flex items-center gap-0.5 rounded bg-[#162234] px-1.5 py-0.5 text-[9.5px] font-medium text-sky-300 hover:bg-[#20324b]"
                   title={`Đảo đo từ ${frame.axis1.refALabel} ↔ ${frame.axis1.refBLabel}`}
                 >
@@ -1721,7 +2031,7 @@ export function FaceFeatureInspector({
                 <button
                   id="btn-flip-axis2-ref"
                   type="button"
-                  onClick={() => patch(buildFlipRefPatch(feature, 'axis2', config))}
+                  onClick={() => patch(buildFlipRefPatch(feature, 'axis2', config, host))}
                   className="inline-flex items-center gap-0.5 rounded bg-[#162234] px-1.5 py-0.5 text-[9.5px] font-medium text-sky-300 hover:bg-[#20324b]"
                   title={`Đảo đo từ ${frame.axis2.refALabel} ↔ ${frame.axis2.refBLabel}`}
                 >

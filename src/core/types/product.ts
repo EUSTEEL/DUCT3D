@@ -14,6 +14,17 @@ export type ProductGroupId =
 
 export type ProductStatus = 'active' | 'coming_soon';
 
+export type SupportedFaceFeatureKind =
+  | 'rect'
+  | 'round'
+  | 'inspection_hatch'
+  | 'access_door'
+  | 'threaded_nipple'
+  | 'hanging_lug'
+  | 'tie_rod'
+  | 'inner_v_stiffener'
+  | 'outer_v_frame';
+
 export interface ProductCapabilities {
   /** True when the product supports 60fps 3D sheet unfolding (`Mở phôi 3D`) */
   unfoldSupported: boolean;
@@ -25,6 +36,8 @@ export interface ProductCapabilities {
   freeMergeSupported?: boolean;
   /** True when the product supports interactive 3D flange dragging (`Kéo thả mặt bích`) */
   flangeDragSupported?: boolean;
+  /** Optional allowlist of Phase 8 face-feature kinds supported on this product (undefined = all kinds) */
+  supportedFaceFeatures?: readonly SupportedFaceFeatureKind[];
 }
 
 export interface ProductDefinition {

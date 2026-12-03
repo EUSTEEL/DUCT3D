@@ -69,6 +69,12 @@ export interface CutoutPrimitive2D {
   /** Unit vector along oval major axis in piece-local 2D SVG coordinates */
   majorDirX?: number;
   majorDirY?: number;
+  /** Optional unit vector of rotated rect's local X edge in piece-local 2D coordinates (for exact rotated rib clipping) */
+  axisXDirX?: number;
+  axisXDirY?: number;
+  /** Optional unrotated rect width/height (mm) when rotated */
+  unrotatedWidthMm?: number;
+  unrotatedHeightMm?: number;
 }
 
 /**

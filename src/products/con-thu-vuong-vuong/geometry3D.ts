@@ -2,13 +2,28 @@ import * as THREE from 'three';
 import { MM_TO_M, TDC_GROOVE_DEPTH_MM } from '../../core/constants';
 import {
   buildSingleEndAccessories,
+  getDetachedEndCapInnerOffsetMm,
   type BuiltAccessoryMesh,
   type BuiltFaceLabel,
+  type EndCapCutoutPlateBuilder,
   type ExtendedMaterialZone,
 } from '../../core/flanges/endConnectionBuilder';
 import { computeRibLayout, indexToPartCode } from '../../core/rules/ductRules';
 import { bichVHasTurnedLip, getEndCapEdgeSeam } from '../../core/rules/endConnectionRules';
-import type { CornerId, EndConnectionConfig, WallId } from '../../core/types/duct';
+import type { CornerId, EndConnectionConfig, FaceId, WallId } from '../../core/types/duct';
+import {
+  buildCollarAttachment3D,
+  buildCutoutRectPanelGeometry,
+  buildFaceHoleInteractive3D,
+  buildFaceHoleInteractive3DFromLoop,
+  computeBlocked1DIntervalsOnRib,
+  findSafeFaceLabelXZ,
+  sampleHoleLoopCWInPolygon,
+  type BuiltCollarAttachment3D,
+  type BuiltFaceHoleInteractive3D,
+} from '../../addons/face-features/geometry3D';
+import { resolveAllFaceFeatures, resolveFeaturesForFace } from '../../addons/face-features/rules';
+import type { FacePlanarRegionId, ResolvedFaceFeature } from '../../addons/face-features/types';
 import {
   buildReducerFaceDescriptors,
   computeWallProfileBreakdown,
@@ -17,6 +32,13 @@ import {
   getNeighborWallsForWall,
   type WallProfileBreakdown,
 } from './faceGeometry';
+import {
+  createReducerFaceHostAdapter,
+  getReducerEndCapBasis,
+  getReducerWallRegionBasis,
+  solveReducerTieRodGeometry,
+  toReducerFeatureBridgeConfig,
+} from './reducerFeatureHost';
 import {
   getEndSeamStop3DMm,
   getWallCorners,
@@ -40,6 +62,8 @@ export interface ReducerHingeNode {
   endKey?: 'c1' | 'c2';
   cornerId?: CornerId;
   wall?: WallId;
+  /** Host planar region key (e.g. 'top:body', 'top:collar_c1', 'top:collar_c2') */
+  hostRegionKey?: string;
   /** Hinge pivot in parent's local frame (meters) */
   pivotM: [number, number, number];
   /** Static in-plane Y rotation aligning local +Z along a slanted seam edge (never animates) */
@@ -57,7 +81,28 @@ export interface ReducerHingeNode {
   geometry: THREE.BufferGeometry | null;
   edgesGeometry: THREE.EdgesGeometry | null;
   faceLabel?: BuiltFaceLabel;
+  /** Interactive hit discs & highlight rims for real cutouts on this planar sub-panel */
+  holeInteractives?: BuiltFaceHoleInteractive3D[];
   children: ReducerHingeNode[];
+}
+
+export interface ReducerDetachedCapHoleGroup3D {
+  accId: string;
+  endKey: 'c1' | 'c2';
+  originM: [number, number, number];
+  quaternion: [number, number, number, number];
+  interactives: BuiltFaceHoleInteractive3D[];
+}
+
+export interface ReducerRegionWorldAxes {
+  face: FaceId;
+  regionId: FacePlanarRegionId;
+  originMm: [number, number, number];
+  ex: [number, number, number];
+  ey: [number, number, number];
+  ez: [number, number, number];
+  /** Add to sub-panel local Z to recover unified wall centerZ (`lz = v - L_dev/2`) */
+  zLocalOffsetMm: number;
 }
 
 export interface ReducerPieceRig {
@@ -85,6 +130,14 @@ export interface UnfoldableReducerRig {
   pieces: ReducerPieceRig[];
   weldBeads: ReducerWeldBeadRig[];
   accessories: BuiltAccessoryMesh[];
+  /** Phase 8 attachments (Straight Collars, Nắp thăm, Cửa thăm, Tai treo, Bent-End Tyren) */
+  collars: BuiltCollarAttachment3D[];
+  /** Interactive hole hit/highlight groups mounted on detached End Caps */
+  detachedCapHoleInteractives: ReducerDetachedCapHoleGroup3D[];
+  /** Fast FaceId -> owning ReducerPieceRig id lookup for syncing explode motion */
+  faceToPieceId: Partial<Record<FaceId, string>>;
+  /** Exact folded 3D planar region frames for 3D raycast feature drag across body & collars */
+  regionWorldAxes: Record<string, ReducerRegionWorldAxes>;
   faceDescriptors: Record<WallId, ReducerFaceDescriptor>;
   seams: ReducerCornerSeam[];
   maxCrossMm: number;
@@ -404,6 +457,270 @@ function buildTrapezoidPanelGeometry(
   return finalizeZoneGeometry(zoneBuffers);
 }
 
+/**
+ * Builds a watertight 3D trapezoidal/piecewise-polygonal sheet-metal sub-panel with:
+ * - REAL punched through-holes (rect, round, flat-oval, Ø12/Ø14 tie-rod holes)
+ * - Automatically interrupted 3D embossed stiffener ribs around real cutouts (ignoring Tai treo)
+ * - Matching interactive hit discs + highlight rims for 3D selection & dragging!
+ * Falls back directly to `buildTrapezoidPanelGeometry` when there are 0 real cutouts.
+ */
+function buildTrapezoidPanelWithCutouts(
+  wall: WallId,
+  slices: PanelSlice[],
+  t: number,
+  ribLocalZs: number[],
+  edgeZones: {
+    negX: ExtendedMaterialZone | null;
+    posX: ExtendedMaterialZone | null;
+    negZ: ExtendedMaterialZone | null;
+    posZ: ExtendedMaterialZone | null;
+  },
+  subPanelFeaturesLocal: readonly ResolvedFaceFeature[]
+): { geometry: THREE.BufferGeometry; holeInteractives: BuiltFaceHoleInteractive3D[] } {
+  const cutFeatures = subPanelFeaturesLocal.filter((rf) => rf.cutsHole);
+  if (cutFeatures.length === 0) {
+    return {
+      geometry: buildTrapezoidPanelGeometry(slices, t, ribLocalZs, edgeZones),
+      holeInteractives: [],
+    };
+  }
+
+  const zMin = slices[0].zLocal;
+  const zMax = slices[slices.length - 1].zLocal;
+  const evalXBoundsAtZ = (z: number) => {
+    const b = interpolateSlice(slices, z);
+    return { minX: b.uStart, maxX: b.uEnd };
+  };
+
+  // Sample valid non-overlapping CW hole loops inside the trapezoid polygon
+  const validHoles: THREE.Vector2[][] = [];
+  const acceptedBboxes: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
+  const holeInteractives: BuiltFaceHoleInteractive3D[] = [];
+
+  for (const rf of cutFeatures) {
+    const loop = sampleHoleLoopCWInPolygon(rf, zMin, zMax, evalXBoundsAtZ, 0.7);
+    if (!loop) continue;
+    let loX = Infinity,
+      hiX = -Infinity,
+      loZ = Infinity,
+      hiZ = -Infinity;
+    for (const p of loop) {
+      if (p.x < loX) loX = p.x;
+      if (p.x > hiX) hiX = p.x;
+      if (p.y < loZ) loZ = p.y;
+      if (p.y > hiZ) hiZ = p.y;
+    }
+    const overlaps = acceptedBboxes.some(
+      (b) => loX < b.maxX + 0.4 && hiX > b.minX - 0.4 && loZ < b.maxZ + 0.4 && hiZ > b.minZ - 0.4
+    );
+    const inter = buildFaceHoleInteractive3DFromLoop(rf.item.id, wall, loop, t);
+    if (inter) holeInteractives.push(inter);
+    if (overlaps) continue;
+    acceptedBboxes.push({ minX: loX, maxX: hiX, minZ: loZ, maxZ: hiZ });
+    validHoles.push(loop);
+  }
+
+  if (validHoles.length === 0) {
+    return {
+      geometry: buildTrapezoidPanelGeometry(slices, t, ribLocalZs, edgeZones),
+      holeInteractives,
+    };
+  }
+
+  const zoneBuffers = createEmptyZoneBuffers();
+  const bodyBuf = zoneBuffers[0];
+  const uvScale = 1 / 280;
+  const uvOf = (x: number, z: number): [number, number] => [x * uvScale, (z - zMin) * uvScale];
+
+  // Build strictly CCW outer polygon from ascending slices
+  const rawOuter: THREE.Vector2[] = [];
+  for (let i = 0; i < slices.length; i++) {
+    rawOuter.push(new THREE.Vector2(slices[i].uEnd, slices[i].zLocal));
+  }
+  for (let i = slices.length - 1; i >= 0; i--) {
+    rawOuter.push(new THREE.Vector2(slices[i].uStart, slices[i].zLocal));
+  }
+  const outerContour: THREE.Vector2[] = [];
+  for (const p of rawOuter) {
+    const prev = outerContour[outerContour.length - 1];
+    if (!prev || prev.distanceTo(p) > 0.1) outerContour.push(p);
+  }
+  while (
+    outerContour.length > 2 &&
+    outerContour[0].distanceTo(outerContour[outerContour.length - 1]) <= 0.1
+  ) {
+    outerContour.pop();
+  }
+
+  const allPts: THREE.Vector2[] = [...outerContour];
+  for (const h of validHoles) {
+    for (const p of h) allPts.push(p);
+  }
+  const faces = THREE.ShapeUtils.triangulateShape(outerContour, validHoles);
+  for (const [ia, ib, ic] of faces) {
+    const a = allPts[ia];
+    const b = allPts[ib];
+    const c = allPts[ic];
+    const uva = uvOf(a.x, a.y);
+    const uvb = uvOf(b.x, b.y);
+    const uvc = uvOf(c.x, c.y);
+    // Outer face (-Y normal)
+    pushTri(bodyBuf, [a.x, -t, a.y], uva, [b.x, -t, b.y], uvb, [c.x, -t, c.y], uvc);
+    // Inner face (+Y normal)
+    pushTri(bodyBuf, [a.x, 0, a.y], uva, [c.x, 0, c.y], uvc, [b.x, 0, b.y], uvb);
+  }
+
+  // Watertight hole thickness walls (normals facing into hole interior)
+  for (const hole of validHoles) {
+    const n = hole.length;
+    let arcAcc = 0;
+    for (let i = 0; i < n; i++) {
+      const p0 = hole[i];
+      const p1 = hole[(i + 1) % n];
+      const segLen = p0.distanceTo(p1);
+      const u0 = arcAcc * uvScale;
+      const u1 = (arcAcc + segLen) * uvScale;
+      arcAcc += segLen;
+      pushQuad(
+        bodyBuf,
+        [p0.x, 0, p0.y], [u0, t * uvScale],
+        [p1.x, 0, p1.y], [u1, t * uvScale],
+        [p1.x, -t, p1.y], [u1, 0],
+        [p0.x, -t, p0.y], [u0, 0]
+      );
+    }
+  }
+
+  // Outer perimeter thickness caps (left, right, -Z, +Z)
+  const negXBuf = zoneBuffers[edgeZones.negX ?? 0];
+  const posXBuf = zoneBuffers[edgeZones.posX ?? 0];
+  for (let i = 0; i < slices.length - 1; i++) {
+    const b0 = slices[i];
+    const b1 = slices[i + 1];
+    const segLenL = Math.hypot(b1.uStart - b0.uStart, b1.zLocal - b0.zLocal) * uvScale;
+    pushQuad(
+      negXBuf,
+      [b0.uStart, -t, b0.zLocal], [0, 0],
+      [b1.uStart, -t, b1.zLocal], [0, segLenL],
+      [b1.uStart, 0, b1.zLocal], [t * uvScale, segLenL],
+      [b0.uStart, 0, b0.zLocal], [t * uvScale, 0]
+    );
+    const segLenR = Math.hypot(b1.uEnd - b0.uEnd, b1.zLocal - b0.zLocal) * uvScale;
+    pushQuad(
+      posXBuf,
+      [b0.uEnd, -t, b0.zLocal], [0, 0],
+      [b0.uEnd, 0, b0.zLocal], [t * uvScale, 0],
+      [b1.uEnd, 0, b1.zLocal], [t * uvScale, segLenR],
+      [b1.uEnd, -t, b1.zLocal], [0, segLenR]
+    );
+  }
+  const bMin = slices[0];
+  const bMax = slices[slices.length - 1];
+  const negZBuf = zoneBuffers[edgeZones.negZ ?? 0];
+  const posZBuf = zoneBuffers[edgeZones.posZ ?? 0];
+  pushQuad(
+    negZBuf,
+    [bMin.uStart, -t, zMin], [0, 0],
+    [bMin.uStart, 0, zMin], [0, t * uvScale],
+    [bMin.uEnd, 0, zMin], [(bMin.uEnd - bMin.uStart) * uvScale, t * uvScale],
+    [bMin.uEnd, -t, zMin], [(bMin.uEnd - bMin.uStart) * uvScale, 0]
+  );
+  pushQuad(
+    posZBuf,
+    [bMax.uStart, -t, zMax], [0, 0],
+    [bMax.uEnd, -t, zMax], [(bMax.uEnd - bMax.uStart) * uvScale, 0],
+    [bMax.uEnd, 0, zMax], [(bMax.uEnd - bMax.uStart) * uvScale, t * uvScale],
+    [bMax.uStart, 0, zMax], [0, t * uvScale]
+  );
+
+  // Interrupted 3D Embossed Straight Stiffener Ribs on outer face (-Y), clipped cleanly around cutouts!
+  if (ribLocalZs.length > 0 && zMax - zMin >= 45) {
+    const ribHalfW = 7.2;
+    const ribDepth = Math.max(1.3, Math.min(2.2, t * 2.0));
+    const perpFracs = [-1, -0.52, 0, 0.52, 1];
+    const baseOutY = -t - 0.05;
+
+    for (const rz of ribLocalZs) {
+      if (rz - ribHalfW < zMin + 4 || rz + ribHalfW > zMax - 4) continue;
+      const bTop = interpolateSlice(slices, rz + ribHalfW);
+      const bBot = interpolateSlice(slices, rz - ribHalfW);
+      const uMinSafe = Math.max(bTop.uStart, bBot.uStart);
+      const uMaxSafe = Math.min(bTop.uEnd, bBot.uEnd);
+      const spanU = uMaxSafe - uMinSafe;
+      if (spanU < 45) continue;
+      const margin = Math.min(24, spanU * 0.12);
+      const runLo = uMinSafe + margin;
+      const runHi = uMaxSafe - margin;
+      if (runHi - runLo < 22) continue;
+
+      const blocked = computeBlocked1DIntervalsOnRib(
+        rz,
+        true,
+        ribHalfW,
+        cutFeatures,
+        0,
+        runLo,
+        runHi
+      );
+      const validRuns: [number, number][] = [];
+      let cursor = runLo;
+      for (const [b0, b1] of blocked) {
+        if (b0 > cursor) validRuns.push([cursor, Math.min(b0, runHi)]);
+        cursor = Math.max(cursor, b1);
+      }
+      if (cursor < runHi) validRuns.push([cursor, runHi]);
+
+      for (const [s0, s1] of validRuns) {
+        if (s1 - s0 < 22) continue;
+        const localRamp = Math.min(16, (s1 - s0) * 0.32);
+        const alongStops = [
+          s0,
+          s0 + localRamp * 0.5,
+          s0 + localRamp,
+          s1 - localRamp,
+          s1 - localRamp * 0.5,
+          s1,
+        ].filter((v, idx, arr) => idx === 0 || v - arr[idx - 1] > 0.4);
+
+        const evalBump = (al: number, pf: number): number => {
+          const fade =
+            smoothstep(s0, s0 + localRamp, al) *
+            smoothstep(s0, s0 + localRamp, s0 + (s1 - al));
+          const cross = 0.5 * (1 + Math.cos(Math.PI * Math.abs(pf)));
+          return fade * cross * ribDepth;
+        };
+
+        for (let ia = 0; ia < alongStops.length - 1; ia++) {
+          const a0 = alongStops[ia];
+          const a1 = alongStops[ia + 1];
+          for (let ip = 0; ip < perpFracs.length - 1; ip++) {
+            const pf0 = perpFracs[ip];
+            const pf1 = perpFracs[ip + 1];
+            const p0 = rz + pf0 * ribHalfW;
+            const p1 = rz + pf1 * ribHalfW;
+            const y00 = baseOutY - evalBump(a0, pf0);
+            const y10 = baseOutY - evalBump(a1, pf0);
+            const y11 = baseOutY - evalBump(a1, pf1);
+            const y01 = baseOutY - evalBump(a0, pf1);
+            pushQuad(
+              bodyBuf,
+              [a0, y00, p0], uvOf(a0, p0),
+              [a1, y10, p0], uvOf(a1, p0),
+              [a1, y11, p1], uvOf(a1, p1),
+              [a0, y01, p1], uvOf(a0, p1)
+            );
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    geometry: finalizeZoneGeometry(zoneBuffers),
+    holeInteractives,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // 2. Integral Flange & Slanted Seam Strip Geometry Builders (matching core specs)
 // ---------------------------------------------------------------------------
@@ -601,8 +918,10 @@ function makeHinge(
     endKey?: 'c1' | 'c2';
     cornerId?: CornerId;
     wall?: WallId;
+    hostRegionKey?: string;
     showEdges?: boolean;
     faceLabel?: BuiltFaceLabel;
+    holeInteractives?: BuiltFaceHoleInteractive3D[];
   }
 ): ReducerHingeNode {
   return {
@@ -610,6 +929,7 @@ function makeHinge(
     endKey: opts?.endKey,
     cornerId: opts?.cornerId,
     wall: opts?.wall,
+    hostRegionKey: opts?.hostRegionKey,
     pivotM: [pivotMm[0] * MM_TO_M, pivotMm[1] * MM_TO_M, pivotMm[2] * MM_TO_M],
     staticRotYRad: opts?.staticRotYRad,
     axis,
@@ -626,6 +946,7 @@ function makeHinge(
     geometry,
     edgesGeometry: geometry && opts?.showEdges ? new THREE.EdgesGeometry(geometry, 24) : null,
     faceLabel: opts?.faceLabel,
+    holeInteractives: opts?.holeInteractives,
     children,
   };
 }
@@ -1029,6 +1350,7 @@ function buildWallSubtree(params: {
   seamMap: Map<CornerId, ReducerCornerSeam>;
   bendCornerSet: Set<CornerId>;
   ribWorldZs: readonly number[];
+  wallFeatures: readonly ResolvedFaceFeature[];
   attachPivotMm: [number, number, number];
   attachFoldAngleRad: number;
   attachChildOffsetMm?: [number, number, number];
@@ -1046,6 +1368,7 @@ function buildWallSubtree(params: {
     seamMap,
     bendCornerSet,
     ribWorldZs,
+    wallFeatures,
     attachPivotMm,
     attachFoldAngleRad,
     attachChildOffsetMm,
@@ -1078,6 +1401,22 @@ function buildWallSubtree(params: {
   const hasCollar1 = !prof.isFlat && prof.collarC1Mm > 0.5;
   const hasCollar2 = !prof.isFlat && prof.collarC2Mm > 0.5;
 
+  // Partition resolved features by exact planar region and shift centerZ into each sub-panel's local frame
+  const effRegionOf = (rf: ResolvedFaceFeature): FacePlanarRegionId => {
+    if (rf.regionId === 'collar_c1' && hasCollar1) return 'collar_c1';
+    if (rf.regionId === 'collar_c2' && hasCollar2) return 'collar_c2';
+    return 'body';
+  };
+  const featuresForRegion = (reg: FacePlanarRegionId): ResolvedFaceFeature[] => {
+    const { zLocalOffsetMm } = getReducerWallRegionBasis(wall, reg, prof);
+    return wallFeatures
+      .filter((rf) => effRegionOf(rf) === reg)
+      .map((rf) => ({ ...rf, centerZ: rf.centerZ - zLocalOffsetMm }));
+  };
+  const bodyFeaturesLocal = featuresForRegion('body');
+  const col1FeaturesLocal = hasCollar1 ? featuresForRegion('collar_c1') : [];
+  const col2FeaturesLocal = hasCollar2 ? featuresForRegion('collar_c2') : [];
+
   // Build main body slices in body-local z ∈ [-slantLength/2, +slantLength/2]
   const bodyWorldZs = prof.criticalZBreakpoints.filter(
     (z) => z >= prof.z2Bend - 1e-4 && z <= prof.z1Bend + 1e-4
@@ -1103,12 +1442,20 @@ function buildWallSubtree(params: {
     }
   }
 
-  const bodyGeom = buildTrapezoidPanelGeometry(bodySlices, t, bodyRibZs, {
-    negX: negXZone,
-    posX: posXZone,
-    negZ: hasCollar2 ? 3 : null,
-    posZ: hasCollar1 ? 3 : null,
-  });
+  const bodyBuilt = buildTrapezoidPanelWithCutouts(
+    wall,
+    bodySlices,
+    t,
+    bodyRibZs,
+    {
+      negX: negXZone,
+      posX: posXZone,
+      negZ: hasCollar2 ? 3 : null,
+      posZ: hasCollar1 ? 3 : null,
+    },
+    bodyFeaturesLocal
+  );
+  const bodyGeom = bodyBuilt.geometry;
 
   const children: ReducerHingeNode[] = [];
 
@@ -1167,12 +1514,19 @@ function buildWallSubtree(params: {
     const col1Ribs = ribWorldZs
       .filter((rz) => rz > prof.z1Bend + 18 && rz < halfL - 18)
       .map((rz) => rz - prof.z1Bend);
-    const col1Geom = buildTrapezoidPanelGeometry(col1Slices, t, col1Ribs, {
-      negX: negXZone,
-      posX: posXZone,
-      negZ: 3,
-      posZ: null,
-    });
+    const col1Built = buildTrapezoidPanelWithCutouts(
+      wall,
+      col1Slices,
+      t,
+      col1Ribs,
+      {
+        negX: negXZone,
+        posX: posXZone,
+        negZ: 3,
+        posZ: null,
+      },
+      col1FeaturesLocal
+    );
     const col1Children: ReducerHingeNode[] = [];
     if (!startIsBend && startSeam) {
       col1Children.push(
@@ -1233,9 +1587,15 @@ function buildWallSubtree(params: {
         [0, 0, prof.slantLengthMm * 0.5],
         'x',
         -prof.alphaRad,
-        col1Geom,
+        col1Built.geometry,
         col1Children,
-        { wall, isBodyFold: true, showEdges: true }
+        {
+          wall,
+          hostRegionKey: `${wall}:collar_c1`,
+          isBodyFold: true,
+          showEdges: true,
+          holeInteractives: col1Built.holeInteractives,
+        }
       )
     );
   } else {
@@ -1267,12 +1627,19 @@ function buildWallSubtree(params: {
     const col2Ribs = ribWorldZs
       .filter((rz) => rz > -halfL + 18 && rz < prof.z2Bend - 18)
       .map((rz) => rz - prof.z2Bend);
-    const col2Geom = buildTrapezoidPanelGeometry(col2Slices, t, col2Ribs, {
-      negX: negXZone,
-      posX: posXZone,
-      negZ: null,
-      posZ: 3,
-    });
+    const col2Built = buildTrapezoidPanelWithCutouts(
+      wall,
+      col2Slices,
+      t,
+      col2Ribs,
+      {
+        negX: negXZone,
+        posX: posXZone,
+        negZ: null,
+        posZ: 3,
+      },
+      col2FeaturesLocal
+    );
     const col2Children: ReducerHingeNode[] = [];
     if (!startIsBend && startSeam) {
       col2Children.push(
@@ -1333,9 +1700,15 @@ function buildWallSubtree(params: {
         [0, 0, -prof.slantLengthMm * 0.5],
         'x',
         -prof.alphaRad,
-        col2Geom,
+        col2Built.geometry,
         col2Children,
-        { wall, isBodyFold: true, showEdges: true }
+        {
+          wall,
+          hostRegionKey: `${wall}:collar_c2`,
+          isBodyFold: true,
+          showEdges: true,
+          holeInteractives: col2Built.holeInteractives,
+        }
       )
     );
   } else {
@@ -1355,17 +1728,30 @@ function buildWallSubtree(params: {
     if (f2) children.push(f2);
   }
 
-  // Inner face marking decal (`1-A`, `1-B`...) sitting on inner face +Y (MẶT ĐÁNH DẤU)
+  // Inner face marking decal (`1-A`, `1-B`...) shifted cleanly clear of any punched cutout!
   const bMid = interpolateSlice(bodySlices, 0);
   const midU = (bMid.uStart + bMid.uEnd) * 0.5;
   const midSpan = Math.max(40, bMid.uEnd - bMid.uStart);
   const labelW = Math.max(46, Math.min(165, midSpan * 0.42, prof.slantLengthMm * 0.42));
   const labelH = labelW * 0.46;
+  const centeredBodyFeatures = bodyFeaturesLocal.map((rf) => ({
+    ...rf,
+    centerX: rf.centerX - midU,
+  }));
+  const [safeRelX, safeZ] = findSafeFaceLabelXZ(
+    midSpan,
+    prof.slantLengthMm,
+    0,
+    0,
+    labelW,
+    labelH,
+    centeredBodyFeatures
+  );
   const faceLabel: BuiltFaceLabel = {
     id: `${pieceId}-${wall}-label`,
     partCode,
     pieceId,
-    position: [midU * MM_TO_M, 0.55 * MM_TO_M, 0],
+    position: [(midU + safeRelX) * MM_TO_M, 0.55 * MM_TO_M, safeZ * MM_TO_M],
     rotation: [-Math.PI / 2, 0, 0],
     sizeM: [labelW * MM_TO_M, labelH * MM_TO_M],
   };
@@ -1379,10 +1765,12 @@ function buildWallSubtree(params: {
     children,
     {
       wall,
+      hostRegionKey: `${wall}:body`,
       isBodyFold: true,
       childOffsetMm: attachChildOffsetMm,
       showEdges: true,
       faceLabel,
+      holeInteractives: bodyBuilt.holeInteractives,
     }
   );
 
@@ -1483,10 +1871,14 @@ export function buildUnfoldableReducerRig(
   const seamMap = new Map<CornerId, ReducerCornerSeam>(seams.map((s) => [s.cornerId, s]));
   const bendCornerSet = new Set<CornerId>(bendCorners);
   const faceDescriptors = buildReducerFaceDescriptors(config);
+  const bridgeCfg = toReducerFeatureBridgeConfig(config);
+  const featureHost = createReducerFaceHostAdapter(config);
 
   const profiles = {} as Record<WallId, WallProfileBreakdown>;
+  const wallFeatureMap = {} as Record<WallId, ResolvedFaceFeature[]>;
   for (const w of ['top', 'bottom', 'left', 'right'] as WallId[]) {
     profiles[w] = computeWallProfileBreakdown(w, config, transitions);
+    wallFeatureMap[w] = resolveFeaturesForFace(bridgeCfg, w, featureHost);
   }
 
   const ribWorldZs = computeRibLayout(config.L, config.stiffenerRibs, ribPitchMm).zPositionsMm;
@@ -1508,6 +1900,7 @@ export function buildUnfoldableReducerRig(
       seamMap,
       bendCornerSet,
       ribWorldZs,
+      wallFeatures: wallFeatureMap[rootWall],
       attachPivotMm: [0, 0, 0],
       attachFoldAngleRad: 0,
     });
@@ -1534,6 +1927,7 @@ export function buildUnfoldableReducerRig(
         seamMap,
         bendCornerSet,
         ribWorldZs,
+        wallFeatures: wallFeatureMap[prevWall],
         attachPivotMm: [rootB.uStart, 0, 0],
         attachFoldAngleRad: -Math.PI / 2,
         attachChildOffsetMm: [-prevB.uEnd, 0, 0],
@@ -1560,6 +1954,7 @@ export function buildUnfoldableReducerRig(
         seamMap,
         bendCornerSet,
         ribWorldZs,
+        wallFeatures: wallFeatureMap[nextWall],
         attachPivotMm: [rootB.uEnd, 0, 0],
         attachFoldAngleRad: Math.PI / 2,
         attachChildOffsetMm: [-nextB.uStart, 0, 0],
@@ -1626,6 +2021,37 @@ export function buildUnfoldableReducerRig(
     cursorX += w + gapMm;
   });
 
+  // Dependency-inverted cutout plate builder for detached End Caps (`cap_c1` A×B and `cap_c2` C×D)
+  const customEndCapPlateBuilder: EndCapCutoutPlateBuilder = (
+    endKey,
+    capW,
+    capH,
+    thick,
+    ribCenters,
+    ribAlongX
+  ) => {
+    const capFace: FaceId = endKey === 'c1' ? 'cap_c1' : 'cap_c2';
+    const capFeatures = resolveFeaturesForFace(bridgeCfg, capFace, featureHost).filter(
+      (rf) => rf.cutsHole
+    );
+    if (capFeatures.length === 0) return null;
+    const endW = endKey === 'c1' ? config.A : config.C;
+    const endH = endKey === 'c1' ? config.B : config.D;
+    const labelW = Math.max(54, Math.min(180, Math.min(endW, endH) * 0.42));
+    const labelH = labelW * 0.46;
+    const geometry = buildCutoutRectPanelGeometry(
+      capW,
+      capH,
+      thick,
+      ribCenters,
+      ribAlongX,
+      { negX: null, posX: null, negZ: null, posZ: null },
+      capFeatures
+    );
+    const safeLabelXZ = findSafeFaceLabelXZ(endW, endH, 0, 0, labelW, labelH, capFeatures);
+    return { geometry, safeLabelXZ };
+  };
+
   // Build detached end accessories for BOTH Kết nối 1 (A×B @ 0,0,+L/2) and Kết nối 2 (C×D @ offsetX,offsetY,-L/2)
   const cap1Code = indexToPartCode(builtPieces.length);
   const cap2Code = indexToPartCode(builtPieces.length + (config.c1.type === 'end_cap' ? 1 : 0));
@@ -1646,6 +2072,7 @@ export function buildUnfoldableReducerRig(
       seamLockProgress: config.seamState === 'seamed' ? 1 : 0,
       explodeRatio: 0,
       endCapPartCode: cap1Code,
+      customEndCapPlateBuilder,
     }),
     ...buildSingleEndAccessories({
       endKey: 'c2',
@@ -1662,8 +2089,148 @@ export function buildUnfoldableReducerRig(
       seamLockProgress: config.seamState === 'seamed' ? 1 : 0,
       explodeRatio: 0,
       endCapPartCode: cap2Code,
+      customEndCapPlateBuilder,
     }),
   ];
+
+  // Build interactive hit/highlight groups for cutouts punched into detached End Caps
+  const detachedCapHoleInteractives: ReducerDetachedCapHoleGroup3D[] = [];
+  for (const acc of accessories) {
+    if (acc.kind !== 'end_cap' || !acc.endKey) continue;
+    const capFace: 'cap_c1' | 'cap_c2' = acc.endKey === 'c1' ? 'cap_c1' : 'cap_c2';
+    const capFeatures = resolveFeaturesForFace(bridgeCfg, capFace, featureHost).filter(
+      (rf) => rf.cutsHole
+    );
+    if (capFeatures.length === 0) continue;
+    const interactives = capFeatures
+      .map((rf) => buildFaceHoleInteractive3D(rf, config.thickness))
+      .filter((h): h is BuiltFaceHoleInteractive3D => h !== null);
+    if (interactives.length === 0) continue;
+    const capBasis = getReducerEndCapBasis(capFace, config);
+    const dzInner = getDetachedEndCapInnerOffsetMm(config[acc.endKey], config.thickness);
+    const quat = basisToQuaternion(capBasis.ex, capBasis.ey, capBasis.ez);
+    detachedCapHoleInteractives.push({
+      accId: acc.id,
+      endKey: acc.endKey,
+      originM: [
+        (capBasis.origin.x - capBasis.ey.x * dzInner) * MM_TO_M,
+        (capBasis.origin.y - capBasis.ey.y * dzInner) * MM_TO_M,
+        (capBasis.origin.z - capBasis.ey.z * dzInner) * MM_TO_M,
+      ],
+      quaternion: [quat.x, quat.y, quat.z, quat.w],
+      interactives,
+    });
+  }
+
+  // Fast face -> owning ReducerPieceRig id lookup
+  const faceToPieceId: Partial<Record<FaceId, string>> = {};
+  for (const p of builtPieces) {
+    for (const w of p.walls) {
+      faceToPieceId[w] = p.id;
+    }
+  }
+
+  // Build exact folded world-space planar region frames for 3D raycast dragging & mounting
+  const regionWorldAxes: Record<string, ReducerRegionWorldAxes> = {};
+  for (const w of ['top', 'bottom', 'left', 'right'] as WallId[]) {
+    const prof = profiles[w];
+    const regList: FacePlanarRegionId[] = ['body'];
+    if (!prof.isFlat && prof.collarC1Mm > 0.5) regList.push('collar_c1');
+    if (!prof.isFlat && prof.collarC2Mm > 0.5) regList.push('collar_c2');
+    for (const regId of regList) {
+      const rb = getReducerWallRegionBasis(w, regId, prof);
+      regionWorldAxes[rb.hostRegionKey] = {
+        face: w,
+        regionId: regId,
+        originMm: [rb.origin.x, rb.origin.y, rb.origin.z],
+        ex: [rb.ex.x, rb.ex.y, rb.ex.z],
+        ey: [rb.ey.x, rb.ey.y, rb.ey.z],
+        ez: [rb.ez.x, rb.ez.y, rb.ez.z],
+        zLocalOffsetMm: rb.zLocalOffsetMm,
+      };
+    }
+  }
+  for (const capFace of ['cap_c1', 'cap_c2'] as const) {
+    const cb = getReducerEndCapBasis(capFace, config);
+    const dzInner = getDetachedEndCapInnerOffsetMm(
+      capFace === 'cap_c1' ? config.c1 : config.c2,
+      config.thickness
+    );
+    regionWorldAxes[cb.hostRegionKey] = {
+      face: capFace,
+      regionId: 'body',
+      originMm: [
+        cb.origin.x - cb.ey.x * dzInner,
+        cb.origin.y - cb.ey.y * dzInner,
+        cb.origin.z - cb.ey.z * dzInner,
+      ],
+      ex: [cb.ex.x, cb.ex.y, cb.ex.z],
+      ey: [cb.ey.x, cb.ey.y, cb.ey.z],
+      ez: [cb.ez.x, cb.ez.y, cb.ez.z],
+      zLocalOffsetMm: 0,
+    };
+  }
+
+  // Phase 8 selective 3D attachments (Straight Collars, Nắp thăm, Cửa thăm, Tai treo, Bent-End Tyren)
+  const allResolved = resolveAllFaceFeatures(bridgeCfg, featureHost);
+  const collars: BuiltCollarAttachment3D[] = [];
+  for (const rf of allResolved) {
+    const cat = rf.featureCategory;
+    if (cat === 'hole_collar' && rf.item.attachmentType !== 'straight_collar') {
+      continue;
+    }
+    if (cat === 'tie_rod') {
+      const sol = solveReducerTieRodGeometry(rf.item, config, transitions);
+      const prof = profiles[sol.primaryEnd.wall];
+      const rb = getReducerWallRegionBasis(sol.primaryEnd.wall, sol.primaryEnd.regionId, prof);
+      const built = buildCollarAttachment3D(rf, bridgeCfg, rb, {
+        curvedTieRodSolution: sol,
+        hostRegionKey: rb.hostRegionKey,
+      });
+      if (built) collars.push(built);
+      continue;
+    }
+    if (rf.item.face === 'cap_c1' || rf.item.face === 'cap_c2') {
+      const cb = getReducerEndCapBasis(rf.item.face, config);
+      const dzInner = getDetachedEndCapInnerOffsetMm(
+        rf.item.face === 'cap_c1' ? config.c1 : config.c2,
+        config.thickness
+      );
+      const shiftedCapBasis = {
+        ...cb,
+        origin: {
+          x: cb.origin.x - cb.ey.x * dzInner,
+          y: cb.origin.y - cb.ey.y * dzInner,
+          z: cb.origin.z - cb.ey.z * dzInner,
+        },
+      };
+      const built = buildCollarAttachment3D(rf, bridgeCfg, shiftedCapBasis, {
+        hostRegionKey: cb.hostRegionKey,
+      });
+      if (built) collars.push(built);
+      continue;
+    }
+
+    const wall: WallId = rf.item.face;
+    const prof = profiles[wall];
+    const hasC1 = !prof.isFlat && prof.collarC1Mm > 0.5;
+    const hasC2 = !prof.isFlat && prof.collarC2Mm > 0.5;
+    const activeReg: FacePlanarRegionId =
+      rf.regionId === 'collar_c1' && hasC1
+        ? 'collar_c1'
+        : rf.regionId === 'collar_c2' && hasC2
+          ? 'collar_c2'
+          : 'body';
+    const rb = getReducerWallRegionBasis(wall, activeReg, prof);
+    const rfInRegion: ResolvedFaceFeature = {
+      ...rf,
+      centerZ: rf.centerZ - rb.zLocalOffsetMm,
+    };
+    const built = buildCollarAttachment3D(rfInRegion, bridgeCfg, rb, {
+      hostRegionKey: rb.hostRegionKey,
+    });
+    if (built) collars.push(built);
+  }
 
   const weldBeads = buildReducerWeldBeads(config, transitions, seams);
 
@@ -1671,6 +2238,10 @@ export function buildUnfoldableReducerRig(
     pieces: builtPieces,
     weldBeads,
     accessories,
+    collars,
+    detachedCapHoleInteractives,
+    faceToPieceId,
+    regionWorldAxes,
     faceDescriptors,
     seams,
     maxCrossMm: Math.max(config.A, config.B, config.C, config.D),
@@ -1725,6 +2296,10 @@ export function evaluateReducerPieceRuntimePose(
 function disposeHingeTree(node: ReducerHingeNode): void {
   node.geometry?.dispose();
   node.edgesGeometry?.dispose();
+  node.holeInteractives?.forEach((hi) => {
+    hi.hitGeometry.dispose();
+    hi.highlightRimGeometry.dispose();
+  });
   for (const child of node.children) disposeHingeTree(child);
 }
 
@@ -1734,5 +2309,25 @@ export function disposeUnfoldableReducerRig(rig: UnfoldableReducerRig): void {
   for (const a of rig.accessories) {
     a.geometry.dispose();
     a.edgesGeometry?.dispose();
+  }
+  for (const grp of rig.detachedCapHoleInteractives) {
+    for (const hi of grp.interactives) {
+      hi.hitGeometry.dispose();
+      hi.highlightRimGeometry.dispose();
+    }
+  }
+  for (const c of rig.collars) {
+    c.geometry.dispose();
+    c.edgesGeometry?.dispose();
+    for (const sa of c.subAccessories) {
+      sa.geometry.dispose();
+      sa.edgesGeometry?.dispose();
+    }
+    for (const ap of c.animatedParts) {
+      for (const m of ap.meshes) {
+        m.geometry.dispose();
+        m.edgesGeometry?.dispose();
+      }
+    }
   }
 }

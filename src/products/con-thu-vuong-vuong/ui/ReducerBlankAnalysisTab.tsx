@@ -32,6 +32,8 @@ export function ReducerBlankAnalysisTab({
   const { classification, effectiveSplitMode } = resolveReducerPieces(config);
 
   const totalAreaM2 = flatPatternDoc.totalAreaM2;
+  const totalCutoutAreaM2 = pieces.reduce((acc, p) => acc + (p.cutoutAreaM2 ?? 0), 0);
+  const totalCutoutCount = pieces.reduce((acc, p) => acc + (p.cutoutCount ?? 0), 0);
   const anyExceeds = pieces.some((p) => p.limitCheck.exceedsSheetLimit);
   const anyRollFormer = pieces.some((p) => p.limitCheck.exceedsRollFormer);
   const endCapCount = pieces.filter((p) => p.isEndCap).length;
@@ -55,6 +57,11 @@ export function ReducerBlankAnalysisTab({
               ? `${pieces.length - endCapCount} thân + ${endCapCount} bịt đầu`
               : `${pieces.length} mảnh thân côn`}
           </div>
+          {totalCutoutAreaM2 > 0.0001 && (
+            <div className="mt-0.5 truncate font-mono text-[9.5px] text-amber-300/90">
+              Đã trừ {totalCutoutCount} lỗ (−{totalCutoutAreaM2.toFixed(3)} m²)
+            </div>
+          )}
         </div>
         <div className="rounded-lg border border-[#232e40] bg-[#151c27] p-2.5">
           <div className="text-[10px] font-medium text-slate-400 uppercase">Khổ tấm chuẩn</div>
@@ -155,6 +162,12 @@ export function ReducerBlankAnalysisTab({
 
                 <div className="space-y-1 text-[10.5px] text-slate-400">
                   <div className="truncate text-slate-300">{p.subtitle}</div>
+                  {p.cutoutAreaM2 && p.cutoutAreaM2 > 0.0001 ? (
+                    <div className="flex justify-between text-[10px] text-amber-300/90">
+                      <span>Trừ lỗ khoét ({p.cutoutCount ?? 0}):</span>
+                      <span className="font-mono">−{p.cutoutAreaM2.toFixed(3)} m²</span>
+                    </div>
+                  ) : null}
                   <div className="flex justify-between border-t border-[#1f2938] pt-1">
                     <span>Diện tích phôi thực:</span>
                     <span className="font-mono font-medium text-sky-300">
