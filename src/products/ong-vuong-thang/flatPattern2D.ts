@@ -947,8 +947,10 @@ function buildLinearBodyFlatPiece(
       innerContours.push(...proj.innerContours);
       holeDimensions.push(...proj.dimensions);
       for (const rf of wallFeatures) {
-        cutoutAreaM2 += rf.cutoutAreaM2;
-        cutoutCount++;
+        if (rf.cutsHole) {
+          cutoutAreaM2 += rf.cutoutAreaM2;
+          cutoutCount++;
+        }
       }
     }
   }
@@ -1260,8 +1262,9 @@ function buildDetachedEndCapFlatPiece(
   if (innerContours.length > 0) {
     ribLines = clipRibLinesAgainstHoles2D(ribLines, innerContours);
   }
-  const cutoutAreaM2 = capFeatures.reduce((sum, rf) => sum + rf.cutoutAreaM2, 0);
-  const cutoutCount = capFeatures.length;
+  const cutCapFeatures = capFeatures.filter((rf) => rf.cutsHole);
+  const cutoutAreaM2 = cutCapFeatures.reduce((sum, rf) => sum + rf.cutoutAreaM2, 0);
+  const cutoutCount = cutCapFeatures.length;
 
   const grossAreaM2 = (devW / 1000) * (blankL / 1000);
   const areaM2 = Math.max(0, grossAreaM2 - cutoutAreaM2);
@@ -1988,8 +1991,10 @@ function buildMergedTreeFlatPiece(
       innerContours.push(...proj.innerContours);
       holeDimensions.push(...proj.dimensions);
       for (const rf of faceFeatures) {
-        cutoutAreaM2 += rf.cutoutAreaM2;
-        cutoutCount++;
+        if (rf.cutsHole) {
+          cutoutAreaM2 += rf.cutoutAreaM2;
+          cutoutCount++;
+        }
       }
     }
   }
@@ -2000,7 +2005,17 @@ function buildMergedTreeFlatPiece(
   const rootPlaced = placedMap.get(comp.rootFace) ?? placedList[0];
   const centerLabelPos = shiftPt({ x: rootPlaced.cx, y: rootPlaced.cy });
 
-  const grossAreaM2 = (widthMm / 1000) * (heightMm / 1000);
+  // P1-4: Compute true sheet metal polygon area (Shoelace) for 5-6 face cross-shaped nets,
+  // while keeping rectangular bounding box (`widthMm × heightMm`) for sheet-limit & nesting checks!
+  let polyArea2 = 0;
+  for (let i = 0; i < cutPolygon.length; i++) {
+    const a = cutPolygon[i];
+    const b = cutPolygon[(i + 1) % cutPolygon.length];
+    polyArea2 += a.x * b.y - b.x * a.y;
+  }
+  const polyAreaMm2 = Math.abs(polyArea2) * 0.5;
+  const grossAreaM2 =
+    polyAreaMm2 > 1 ? polyAreaMm2 / 1_000_000 : (widthMm / 1000) * (heightMm / 1000);
   const areaM2 = Math.max(0, grossAreaM2 - cutoutAreaM2);
   const hasOverlap2D = overlapRects.length > 0;
   const overlapWarning = hasOverlap2D

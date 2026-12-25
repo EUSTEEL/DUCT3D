@@ -57,7 +57,7 @@ export function ReducerBlankAnalysisTab({
               ? `${pieces.length - endCapCount} thân + ${endCapCount} bịt đầu`
               : `${pieces.length} mảnh thân côn`}
           </div>
-          {totalCutoutAreaM2 > 0.0001 && (
+          {totalCutoutCount > 0 && (
             <div className="mt-0.5 truncate font-mono text-[9.5px] text-amber-300/90">
               Đã trừ {totalCutoutCount} lỗ (−{totalCutoutAreaM2.toFixed(3)} m²)
             </div>
@@ -162,7 +162,7 @@ export function ReducerBlankAnalysisTab({
 
                 <div className="space-y-1 text-[10.5px] text-slate-400">
                   <div className="truncate text-slate-300">{p.subtitle}</div>
-                  {p.cutoutAreaM2 && p.cutoutAreaM2 > 0.0001 ? (
+                  {(p.cutoutCount ?? 0) > 0 && p.cutoutAreaM2 !== undefined ? (
                     <div className="flex justify-between text-[10px] text-amber-300/90">
                       <span>Trừ lỗ khoét ({p.cutoutCount ?? 0}):</span>
                       <span className="font-mono">−{p.cutoutAreaM2.toFixed(3)} m²</span>

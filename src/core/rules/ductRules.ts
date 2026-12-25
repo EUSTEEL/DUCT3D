@@ -734,7 +734,7 @@ export function calculateBlankAnalysis(
       ? Math.round(flatPiece.heightMm * 10) / 10
       : config.L + capExtraH + 55;
     const grossAreaM2 = (developedWidth / 1000) * (blankLength / 1000);
-    const areaM2 = Math.max(0, grossAreaM2 - cutoutAreaM2);
+    const areaM2 = flatPiece ? flatPiece.areaM2 : Math.max(0, grossAreaM2 - cutoutAreaM2);
     const { cutOrientation, cutNote } = evaluateCutOrientation(developedWidth, blankLength, sheetW, sheetL);
 
     return {

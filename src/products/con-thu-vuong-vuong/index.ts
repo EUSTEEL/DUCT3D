@@ -32,6 +32,7 @@ export {
   createDefaultReducerConfig,
   createEmptyEndSquareTransitions,
   DEFAULT_REDUCER_CONFIG,
+  detectReducerTdcInterference,
   enforceMinReducerLength,
   getEffectiveReducerSplitMode,
   getMinValidLengthInfo,
@@ -46,7 +47,10 @@ export {
   resolveReducerSeams,
   resolveWallTransitions,
   SEAM_NOTCH_SAFETY_GAP_MM,
+  SUGGESTED_TDC_TRANSITION_COLLAR_MM,
+  TDC_INTERFERENCE_SLOPE_THRESHOLD_DEG,
   type ReducerMinLengthInfo,
+  type ReducerTdcInterferenceWarning,
 } from './rules';
 export type {
   EndSquareTransitions,

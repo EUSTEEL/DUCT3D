@@ -519,12 +519,17 @@ export function buildExportableDxfString(doc: FlatPatternDocument): string {
         dimBlock.addLine(point3d(dimX, ay1, 0), point3d(dimX, ay2, 0), { layerName: 'DIM' });
         dimBlock.addLine(point3d(dimX - holeTick, ay1 - holeTick, 0), point3d(dimX + holeTick, ay1 + holeTick, 0), { layerName: 'DIM' });
         dimBlock.addLine(point3d(dimX - holeTick, ay2 - holeTick, 0), point3d(dimX + holeTick, ay2 + holeTick, 0), { layerName: 'DIM' });
-        dimBlock.addMText(point3d(midX, midY, 0), holeTxtH, fmtDimVal(spanMm), {
-          layerName: 'DIM',
-          attachmentPoint: MTextAttachmentPoint.MiddleCenter,
-          rotation: 90,
-          width: 0,
-        });
+        dimBlock.addMText(
+          point3d(midX, midY, 0),
+          holeTxtH,
+          d.label.startsWith('Ø') ? d.label : fmtDimVal(spanMm),
+          {
+            layerName: 'DIM',
+            attachmentPoint: MTextAttachmentPoint.MiddleCenter,
+            rotation: 90,
+            width: 0,
+          }
+        );
 
         dxf.addLinearDim(point3d(anchorX, ay1, 0), point3d(anchorX, ay2, 0), {
           layerName: 'DIM',
@@ -534,7 +539,7 @@ export function buildExportableDxfString(doc: FlatPatternDocument): string {
           angle: 90,
           styleName: 'Standard',
           ActualMeasurement: spanMm,
-          text: '',
+          text: d.label.startsWith('Ø') ? '%%C<>' : '',
         });
         trackPt(midX, midY);
       }

@@ -1148,6 +1148,7 @@ export function buildCurvedTieRod3D(
   const tip2 = v3Sub(P2, v3Scale(n2, outerTipDist));
 
   const curvePts: Vec3Tuple[] = [tip1, P1];
+  const fallbackLeadInMm = Math.min(nutH + washerThk + sealantThk + 1.5, solution.clearSpanMm * 0.28);
 
   // Primary end circular bend (if sloped)
   const ARC_SEGS = 10;
@@ -1173,6 +1174,9 @@ export function buildCurvedTieRod3D(
       );
       curvePts.push(pt);
     }
+  } else if (solution.primaryEnd.slopeAngleRad > 0.005 && fallbackLeadInMm > 1) {
+    // Keep rod perpendicular through inner nut + washer before transitioning cleanly into duct interior
+    curvePts.push(v3Add(P1, v3Scale(n1, fallbackLeadInMm)));
   }
 
   // Opposite end circular bend (if sloped)
@@ -1198,6 +1202,8 @@ export function buildCurvedTieRod3D(
       );
       curvePts.push(pt);
     }
+  } else if (solution.oppositeEnd.slopeAngleRad > 0.005 && fallbackLeadInMm > 1) {
+    curvePts.push(v3Add(P2, v3Scale(n2, fallbackLeadInMm)));
   }
 
   curvePts.push(P2, tip2);

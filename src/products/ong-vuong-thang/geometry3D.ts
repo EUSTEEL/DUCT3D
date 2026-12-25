@@ -29,7 +29,11 @@ import {
   type ResolvedFoldGraph,
 } from '../../core/foldGraph/foldGraph';
 import { computeRibLayout, getWallLength } from '../../core/rules/ductRules';
-import { bichVHasTurnedLip, getEndCapEdgeSeam } from '../../core/rules/endConnectionRules';
+import {
+  bichVHasTurnedLip,
+  getEndCapEdgeSeam,
+  getSeamNotchDepthIntoBody,
+} from '../../core/rules/endConnectionRules';
 import type {
   CornerId,
   DuctConfig,
@@ -787,19 +791,11 @@ function buildAxialStripGeometry(
  * and optional subtle roll-formed Pittsburgh ridge crease (`rollerBead`).
  */
 function getEndSeamStop3DMm(conn: EndConnectionConfig): number {
-  switch (conn.type) {
-    case 'tdc_tdf':
-      return 12;
-    case 'nep_c':
-      return 12.5;
-    case 'bich_v_out':
-      return conn.bichVSpec === 'V80x30' ? 0 : 10;
-    case 'bich_v_in':
-      return 10;
-    default:
-      return 0;
-  }
+  return getSeamNotchDepthIntoBody(conn);
 }
+
+/** Exported alias for unit-test parity verification against 2D seam notch rules */
+export const getStraightEndSeamStop3DMm = getEndSeamStop3DMm;
 
 function buildSeamStripGeometry(
   lenMm: number,

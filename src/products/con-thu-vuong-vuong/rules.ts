@@ -640,12 +640,17 @@ export function getMinValidLengthInfo(
     'A' | 'B' | 'C' | 'D' | 'offsetX' | 'offsetY' | 'c1' | 'c2' | 'squareTransitions'
   >
 ): ReducerMinLengthInfo {
-  // 1. Seam notch clearance into body L
+  // 1. Seam notch clearance into body L (include small taper slope margin so slanted seam notches stay crisp)
   const notchC1 = getSeamNotchDepthIntoBody(config.c1);
   const notchC2 = getSeamNotchDepthIntoBody(config.c2);
   const notchSum = notchC1 + notchC2;
+  const maxHalfTaper = Math.max(
+    Math.abs(config.A - config.C) * 0.5 + Math.abs(config.offsetX),
+    Math.abs(config.B - config.D) * 0.5 + Math.abs(config.offsetY)
+  );
+  const slopeNotchPad = notchSum > 0 && maxHalfTaper > 1 ? Math.min(16, Math.round(maxHalfTaper * 0.06)) : 0;
   const notchMinMm =
-    notchSum > 0 ? Math.ceil(notchSum + SEAM_NOTCH_SAFETY_GAP_MM) : 0;
+    notchSum > 0 ? Math.ceil(notchSum + SEAM_NOTCH_SAFETY_GAP_MM + slopeNotchPad) : 0;
 
   // 2. Unclamped square transition collars on each sloped wall (auto Bích V/U + manual user lengths)
   const autoMinC1 = getRequiredFlangeCollarMm(config.c1);
@@ -693,7 +698,7 @@ export function getMinValidLengthInfo(
   if (minMm === transitionMinMm && transitionMinMm > MIN_BASE_REDUCER_LENGTH_MM) {
     reason = `Tổng đoạn chuyển vuông 2 đầu (${Math.round(maxTransitionSum)} mm) + tối thiểu ${MIN_SLOPED_AXIAL_MM} mm thân côn`;
   } else if (minMm === notchMinMm && notchMinMm > MIN_BASE_REDUCER_LENGTH_MM) {
-    reason = `Khấu mí 2 đầu (${notchC1} + ${notchC2} mm) + ${SEAM_NOTCH_SAFETY_GAP_MM} mm khoảng hở mí`;
+    reason = `Khấu mí 2 đầu (${notchC1} + ${notchC2} mm) + ${SEAM_NOTCH_SAFETY_GAP_MM + slopeNotchPad} mm khoảng hở mí theo độ dốc`;
   } else if (minMm === accessoryMinMm && accessoryMinMm > MIN_BASE_REDUCER_LENGTH_MM) {
     reason = `Chiều sâu khung phụ kiện 2 đầu (${in1} + ${in2} mm) + 4 mm tránh đâm nhau 3D`;
   } else {
@@ -707,6 +712,64 @@ export function getMinValidLengthInfo(
     accessoryMinMm,
     reason,
   };
+}
+
+export const TDC_INTERFERENCE_SLOPE_THRESHOLD_DEG = 18.8;
+export const SUGGESTED_TDC_TRANSITION_COLLAR_MM = 20;
+
+export interface ReducerTdcInterferenceWarning {
+  endKey: 'c1' | 'c2';
+  walls: WallId[];
+  maxSlopeDeg: number;
+  suggestedCollarMm: number;
+}
+
+/**
+ * Pure detector for 3D TDC/TDF return-box & corner-bracket interference at the narrow (outward-flaring)
+ * end when sloped walls exceed ~18.8° without `Mặt chuyển vuông`.
+ * Strictly advisory (never mutates config automatically).
+ */
+export function detectReducerTdcInterference(
+  config: ReducerConfig
+): ReducerTdcInterferenceWarning[] {
+  const transitions = resolveWallTransitions(config);
+  const warnings: ReducerTdcInterferenceWarning[] = [];
+
+  for (const endKey of ['c1', 'c2'] as const) {
+    if (config[endKey].type !== 'tdc_tdf') continue;
+    const affectedWalls: WallId[] = [];
+    let maxSlopeDeg = 0;
+
+    for (const wall of WALL_ORDER_UI) {
+      const tr = transitions[wall];
+      if (tr.isFlat) continue;
+      const collarAtEnd = endKey === 'c1' ? tr.c1Mm : tr.c2Mm;
+      if (collarAtEnd >= 0.5) continue; // User already enabled Mặt chuyển vuông at this end!
+
+      const { n1, n2 } = getWallEndInwardCoords(wall, config);
+      // Outward rise going from `endKey` into the sloped body: > 0 means the wall flares OUTWARD into the TDC return leg
+      const outwardRiseMm = endKey === 'c1' ? n1 - n2 : n2 - n1;
+      if (outwardRiseMm <= 0.5) continue;
+
+      const slopedAxialMm = Math.max(1, config.L - tr.c1Mm - tr.c2Mm);
+      const slopeDeg = (Math.atan2(outwardRiseMm, slopedAxialMm) * 180) / Math.PI;
+      if (slopeDeg > TDC_INTERFERENCE_SLOPE_THRESHOLD_DEG) {
+        affectedWalls.push(wall);
+        if (slopeDeg > maxSlopeDeg) maxSlopeDeg = slopeDeg;
+      }
+    }
+
+    if (affectedWalls.length > 0) {
+      warnings.push({
+        endKey,
+        walls: affectedWalls,
+        maxSlopeDeg: Math.round(maxSlopeDeg * 10) / 10,
+        suggestedCollarMm: SUGGESTED_TDC_TRANSITION_COLLAR_MM,
+      });
+    }
+  }
+
+  return warnings;
 }
 
 export function getMinValidLengthMm(
@@ -1242,18 +1305,7 @@ export function getEndSeamStopMm(conn: EndConnectionConfig): number {
 }
 
 export function getEndSeamStop3DMm(conn: EndConnectionConfig): number {
-  switch (conn.type) {
-    case 'tdc_tdf':
-      return 12;
-    case 'nep_c':
-      return 12.5;
-    case 'bich_v_out':
-      return conn.bichVSpec === 'V80x30' ? 0 : 10;
-    case 'bich_v_in':
-      return 10;
-    default:
-      return 0;
-  }
+  return getSeamNotchDepthIntoBody(conn);
 }
 
 export function getWallSeamAllowance(seam: ReducerCornerSeam, wall: WallId): {

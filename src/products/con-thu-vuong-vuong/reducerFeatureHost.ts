@@ -543,10 +543,44 @@ export function solveReducerTieRodGeometry(
   const vNom = LdevP - (m1A + holeD * 0.5);
   const halfL = config.L * 0.5;
   const zEdgePad = holeR + 4;
-  const shaftWorldZ = Math.max(
+  let shaftWorldZ = Math.max(
     -halfL + zEdgePad,
     Math.min(halfL - zEdgePad, unfoldedVToWorldZ(vNom, primaryProf, config.L))
   );
+
+  // Keep tie-rod holes strictly clear of any Mặt chuyển vuông fold line on BOTH opposing walls!
+  const foldClearMm = holeR + REDUCER_FOLD_LINE_CLEARANCE_MM;
+  const foldLinesZ: number[] = [];
+  for (const pr of [primaryProf, oppProf]) {
+    if (!pr.isFlat && pr.collarC1Mm > 0.25) foldLinesZ.push(pr.z1Bend);
+    if (!pr.isFlat && pr.collarC2Mm > 0.25) foldLinesZ.push(pr.z2Bend);
+  }
+  if (foldLinesZ.length > 0) {
+    const zMinValid = -halfL + zEdgePad;
+    const zMaxValid = halfL - zEdgePad;
+    for (let pass = 0; pass < 3; pass++) {
+      let shifted = false;
+      for (const zFold of foldLinesZ) {
+        const dist = shaftWorldZ - zFold;
+        if (Math.abs(dist) < foldClearMm) {
+          const candNeg = zFold - foldClearMm;
+          const candPos = zFold + foldClearMm;
+          const negOk = candNeg >= zMinValid;
+          const posOk = candPos <= zMaxValid;
+          if (negOk && posOk) {
+            shaftWorldZ = Math.abs(shaftWorldZ - candNeg) <= Math.abs(shaftWorldZ - candPos) ? candNeg : candPos;
+          } else if (negOk) {
+            shaftWorldZ = candNeg;
+          } else if (posOk) {
+            shaftWorldZ = candPos;
+          }
+          shifted = true;
+        }
+      }
+      if (!shifted) break;
+    }
+    shaftWorldZ = Math.max(zMinValid, Math.min(zMaxValid, shaftWorldZ));
+  }
 
   // Local transverse coordinate along primary wall at shaftWorldZ
   const bP = evalWallTransverseBoundsAtZ(primaryWall, shaftWorldZ, config, tr);
@@ -648,11 +682,10 @@ export function solveReducerTieRodGeometry(
       };
     }
 
-    // Workshop 50–100 mm (5–10 cm) bend zone; smoothly shrinks when clearSpanMm < 150 mm
-    // while guaranteeing a clean straight middle segment between opposite bends!
+    // Workshop 50–100 mm (5–10 cm) bend zone; strictly capped <= 45% clearSpan per side so opposite bends NEVER cross!
     const maxZoneForSpan = bothSloped
-      ? Math.max(12, (clearSpanMm - 10) * 0.48)
-      : Math.max(12, clearSpanMm - 16);
+      ? Math.max(0, Math.min((clearSpanMm - 6) * 0.48, clearSpanMm * 0.45))
+      : Math.max(0, Math.min(clearSpanMm - 10, clearSpanMm * 0.85));
     let targetZone: number;
     if (clearSpanMm >= 150 && maxZoneForSpan >= 50) {
       targetZone = Math.min(100, Math.max(50, Math.min(85, clearSpanMm * 0.28)));
@@ -661,49 +694,57 @@ export function solveReducerTieRodGeometry(
       targetZone = Math.min(maxZoneForSpan, Math.max(hwClear + 6, clearSpanMm * (bothSloped ? 0.36 : 0.52)));
     }
 
-    // Solve bend apex distance dApex so pierced point stays inside sloped body Z & U bounds
-    let dApex = targetZone * 0.68;
     const cosA = Math.cos(info.alpha);
     const nz = info.nIn.z; // = sin(prof.alphaRad)
     const zMinBody = prof.z2Bend + (prof.collarC2Mm > 0.25 ? REDUCER_FOLD_LINE_CLEARANCE_MM : 0) + holeR + 2;
     const zMaxBody = prof.z1Bend - (prof.collarC1Mm > 0.25 ? REDUCER_FOLD_LINE_CLEARANCE_MM : 0) - holeR - 2;
-
-    if (Math.abs(nz) > 1e-5) {
-      const zShiftPerMm = -cosA * nz;
-      const rawPierceZ = shaftWorldZ + dApex * zShiftPerMm;
-      if (rawPierceZ < zMinBody && zShiftPerMm < 0) {
-        dApex = Math.max(0, Math.min(dApex, (zMinBody - shaftWorldZ) / zShiftPerMm));
-      } else if (rawPierceZ > zMaxBody && zShiftPerMm > 0) {
-        dApex = Math.max(0, Math.min(dApex, (zMaxBody - shaftWorldZ) / zShiftPerMm));
-      }
-    }
-
-    // Verify transverse clearance at P_pierce.z (in case adjacent walls taper strongly)
-    const testPierceZ = shaftWorldZ - dApex * cosA * nz;
     const u0 = P0.x * prof.eU.x + P0.y * prof.eU.y + P0.z * prof.eU.z;
-    const bAtPierce = evalWallTransverseBoundsAtZ(wall, testPierceZ, config, tr);
-    if (u0 < bAtPierce.uStart + holeR + 2 || u0 > bAtPierce.uEnd - holeR - 2) {
-      // Shrink bend apex cleanly via bisection until piercing point sits inside wall width
-      let lo = 0;
-      let hi = dApex;
-      for (let it = 0; it < 10; it++) {
-        const mid = (lo + hi) * 0.5;
-        const mz = shaftWorldZ - mid * cosA * nz;
-        const mb = evalWallTransverseBoundsAtZ(wall, mz, config, tr);
-        if (u0 >= mb.uStart + holeR + 2 && u0 <= mb.uEnd - holeR - 2) lo = mid;
-        else hi = mid;
+
+    const clampDApexToBounds = (rawD: number): number => {
+      let d = Math.max(0, Math.min(rawD, maxZoneForSpan));
+      if (Math.abs(nz) > 1e-5) {
+        const zShiftPerMm = -cosA * nz;
+        const rawPierceZ = shaftWorldZ + d * zShiftPerMm;
+        if (rawPierceZ < zMinBody && zShiftPerMm < 0) {
+          d = Math.max(0, Math.min(d, (zMinBody - shaftWorldZ) / zShiftPerMm));
+        } else if (rawPierceZ > zMaxBody && zShiftPerMm > 0) {
+          d = Math.max(0, Math.min(d, (zMaxBody - shaftWorldZ) / zShiftPerMm));
+        }
       }
-      dApex = lo;
+      const testPierceZ = shaftWorldZ - d * cosA * nz;
+      const bAtPierce = evalWallTransverseBoundsAtZ(wall, testPierceZ, config, tr);
+      if (u0 < bAtPierce.uStart + holeR + 2 || u0 > bAtPierce.uEnd - holeR - 2) {
+        let lo = 0;
+        let hi = d;
+        for (let it = 0; it < 10; it++) {
+          const mid = (lo + hi) * 0.5;
+          const mz = shaftWorldZ - mid * cosA * nz;
+          const mb = evalWallTransverseBoundsAtZ(wall, mz, config, tr);
+          if (u0 >= mb.uStart + holeR + 2 && u0 <= mb.uEnd - holeR - 2) lo = mid;
+          else hi = mid;
+        }
+        d = lo;
+      }
+      return d;
+    };
+
+    // Solve bend apex distance dApex so pierced point stays inside sloped body Z & U bounds
+    let dApex = clampDApexToBounds(targetZone * 0.68);
+    // If initial dApex leaves too little clearance past inner nut/washer, try stretching up to maxZoneForSpan
+    if (dApex * cosA - hwClear < 2.0 && maxZoneForSpan > dApex + 0.5) {
+      const neededD = (hwClear + 3.0) / Math.max(0.2, cosA);
+      const stretched = clampDApexToBounds(Math.min(maxZoneForSpan, neededD));
+      if (stretched > dApex) dApex = stretched;
     }
 
     const hPerp = dApex * cosA;
-    const maxTangent = Math.max(0, Math.min(targetZone * 0.32, hPerp - hwClear));
+    // Strictly guarantee bend curve starts strictly AFTER inner hex nut + washer + sealant (hPerp - bendTangentMm >= hwClear)!
+    const availForTangent = hPerp - hwClear;
     const bendTangentMm =
-      dApex < 4
-        ? 0
-        : maxTangent >= 3
-          ? maxTangent
-          : Math.max(0, Math.min(targetZone * 0.28, hPerp * 0.35));
+      dApex >= 4 && availForTangent >= 1.5
+        ? Math.min(targetZone * 0.32, availForTangent)
+        : 0;
+    const canSmoothBend = dApex >= 4 && bendTangentMm >= 1.5;
 
     // Exact piercing point on wall plane: P_pierce = P0 + dApex*inwardShaftDir - hPerp*nIn
     const pierceWorldMm: Vec3 = {
@@ -722,7 +763,7 @@ export function solveReducerTieRodGeometry(
       inwardNormal: info.nIn,
       holeLocalX: round1(uPierce),
       holeLocalZ: round1(vPierce - Ldev * 0.5),
-      isSloped: dApex >= 4 && bendTangentMm >= 1.5,
+      isSloped: canSmoothBend,
       slopeAngleRad: info.alpha,
       bendApexDistMm: round1(dApex),
       bendTangentMm: round1(bendTangentMm),

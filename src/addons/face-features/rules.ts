@@ -1295,19 +1295,44 @@ export function getLugBaseAngleRadForRules(face: FaceId): number {
  * - If the U-spine/opening direction runs ALONG `mirroredLocalAxis`, flips 180° to mirror cleanly.
  * - If it runs PERPENDICULAR to `mirroredLocalAxis`, keeps the angle unchanged.
  */
+/** Resolves auto seam-edge perpendicular angle (rad) matching resolveFaceFeature L1905–1934 */
+function evalLugAutoSeamPerpRadForMirror(
+  frame: FaceMetrics,
+  lugW: number,
+  lugBase: number,
+  estM1A: number,
+  estM2A: number,
+  isCenteredAxis2: boolean
+): number {
+  if (!frame.evalSideEdgePerpAnglesRad) return 0;
+  const edges = frame.evalSideEdgePerpAnglesRad(estM1A, estM1A + lugW);
+  const b2Est = frame.evalAxis2BoundsForAxis1Interval
+    ? frame.evalAxis2BoundsForAxis1Interval(estM1A, estM1A + lugW)
+    : { spanMm: frame.axis2.spanMm };
+  if (isCenteredAxis2) {
+    return Math.abs(edges.uStartPerpRad - edges.uEndPerpRad) <= 1e-4 ? edges.uStartPerpRad : 0;
+  }
+  const m2BEst = b2Est.spanMm - lugBase - estM2A;
+  const distUStart = frame.axis2.refASign === -1 ? estM2A : m2BEst;
+  const distUEnd = frame.axis2.refASign === 1 ? estM2A : m2BEst;
+  return distUStart <= distUEnd ? edges.uStartPerpRad : edges.uEndPerpRad;
+}
+
 function mirrorULugRotationAcrossLocalAxis(
   face: FaceId,
   rot: HangingLugRotationDeg,
   mirroredLocalAxis: 'x' | 'z',
-  freeRotate = false
+  freeRotate = false,
+  srcAutoSeamRad = 0,
+  dstAutoSeamRad = 0
 ): HangingLugRotationDeg {
   const baseRad = getLugBaseAngleRadForRules(face);
-  const totalRad = baseRad + (rot * Math.PI) / 180;
+  const totalRad = baseRad + srcAutoSeamRad + (rot * Math.PI) / 180;
   const dx = Math.cos(totalRad);
   const dz = Math.sin(totalRad);
   const rx = mirroredLocalAxis === 'x' ? -dx : dx;
   const rz = mirroredLocalAxis === 'z' ? -dz : dz;
-  const relDeg = ((Math.atan2(rz, rx) - baseRad) * 180) / Math.PI;
+  const relDeg = ((Math.atan2(rz, rx) - baseRad - dstAutoSeamRad) * 180) / Math.PI;
   if (freeRotate) {
     return normalizeAngleDeg360(relDeg);
   }
@@ -1357,8 +1382,8 @@ function pickNearestEdgeAnchor(
  * - For `Tai treo V`: mirrors the selected V-lug keeping transverse distance & rotation unchanged.
  * - For `Tai treo U`: mirrors ALL enabled U-lugs on the current face (so `Đối xứng ngang` -> `Đối xứng dọc`
  *   yields all 4 corners in either tap order!) and reflects U-spine orientation 180° if spine runs along length.
- * - Always respects `FaceMirrorCapability.canMirrorAlongLength`, clamps via `clampToFaceBounds`,
- *   anchors copies to their nearest edges, and skips near-duplicate positions.
+ * - Always respects `FaceMirrorCapability.canMirrorAlongLength`, clamps via `clampToFaceBounds`
+ *   with all 4 rotated corners, anchors copies to their nearest edges, and skips near-duplicate positions.
  */
 export function buildMirrorLugAlongLength(
   source: FaceFeatureItem,
@@ -1386,23 +1411,61 @@ export function buildMirrorLugAlongLength(
   const created: FaceFeatureItem[] = [];
   for (const lug of lugsToMirror) {
     const res = resolveFaceFeature(lug, config, [], host);
+    const lugBase = res.unrotatedSpanX ?? res.holeSpanX;
+    const lugW = res.unrotatedSpanZ ?? res.holeSpanZ;
+    const rot = lug.lugRotationDeg ?? 0;
+
+    const srcAutoSeamRad = evalLugAutoSeamPerpRadForMirror(
+      frame,
+      lugW,
+      lugBase,
+      res.marginAxis1A,
+      res.marginAxis2A,
+      Boolean(lug.axis2Centered)
+    );
+    const dstAutoSeamRad = evalLugAutoSeamPerpRadForMirror(
+      frame,
+      lugW,
+      lugBase,
+      res.marginAxis1B,
+      res.marginAxis2A,
+      Boolean(lug.axis2Centered)
+    );
+    const nextRot = isU
+      ? mirrorULugRotationAcrossLocalAxis(
+          lug.face,
+          rot,
+          frame.axis1.localAxis,
+          Boolean(lug.lugFreeRotate),
+          srcAutoSeamRad,
+          dstAutoSeamRad
+        )
+      : rot;
+
+    const nextTotalRad =
+      getLugBaseAngleRadForRules(lug.face) + dstAutoSeamRad + (nextRot * Math.PI) / 180;
+    const nextGeom = computeRotatedRectCornersLocal(lugBase, lugW, nextTotalRad);
+    const nextSpan1 = frame.axis1.localAxis === 'x' ? nextGeom.aabbX : nextGeom.aabbZ;
+    const nextSpan2 = frame.axis2.localAxis === 'x' ? nextGeom.aabbX : nextGeom.aabbZ;
+
     const targetM1A = res.marginAxis1B;
     // Preserve nearest Axis-2 edge distance on tapered trapezoids (refB keeps m2B; centered stays centered)
     const targetSpan2 = frame.evalAxis2BoundsForAxis1Interval
-      ? frame.evalAxis2BoundsForAxis1Interval(targetM1A, targetM1A + res.holeSpanAxis1).spanMm
+      ? frame.evalAxis2BoundsForAxis1Interval(targetM1A, targetM1A + nextSpan1).spanMm
       : frame.axis2.spanMm;
     const targetM2A = lug.axis2Centered
-      ? Math.max(0, (targetSpan2 - res.holeSpanAxis2) * 0.5)
+      ? Math.max(0, (targetSpan2 - nextSpan2) * 0.5)
       : lug.axis2Ref === 'refB' || res.marginAxis2B < res.marginAxis2A - 0.25
-        ? Math.max(0, targetSpan2 - res.holeSpanAxis2 - res.marginAxis2B)
+        ? Math.max(0, targetSpan2 - nextSpan2 - res.marginAxis2B)
         : res.marginAxis2A;
 
     const clamped = clampToFaceBounds(
       frame,
       targetM1A,
       targetM2A,
-      res.holeSpanAxis1,
-      res.holeSpanAxis2
+      nextSpan1,
+      nextSpan2,
+      Math.abs(nextTotalRad) > 1e-4 ? nextGeom.corners : undefined
     );
 
     const anchor1 = pickNearestEdgeAnchor(
@@ -1413,16 +1476,6 @@ export function buildMirrorLugAlongLength(
     const anchor2 = lug.axis2Centered
       ? null
       : pickNearestEdgeAnchor(clamped.marginAxis2A, clamped.marginAxis2B, lug.axis2Ref);
-
-    const rot = lug.lugRotationDeg ?? 0;
-    const nextRot = isU
-      ? mirrorULugRotationAcrossLocalAxis(
-          lug.face,
-          rot,
-          frame.axis1.localAxis,
-          Boolean(lug.lugFreeRotate)
-        )
-      : rot;
 
     const candidate: FaceFeatureItem = {
       ...lug,
@@ -1460,7 +1513,7 @@ export const buildMirrorLugSameFace = buildMirrorLugAlongLength;
  * e.g. `Trái <-> Phải` on `Trên`) on the SAME face — specifically designed for `Tai treo U` 4-corner placement
  * without EVER pushing lugs down to the opposite `Dưới` face!
  * - Reflects U-spine orientation 180° if spine runs across width, keeps unchanged if along length.
- * - Anchors copies to their nearest edges via `clampToFaceBounds` and deduplicates within 18 mm.
+ * - Anchors copies to their nearest edges via `clampToFaceBounds` with all 4 rotated corners and deduplicates within 18 mm.
  */
 export function buildMirrorLugAcrossWidth(
   source: FaceFeatureItem,
@@ -1489,13 +1542,51 @@ export function buildMirrorLugAcrossWidth(
   const created: FaceFeatureItem[] = [];
   for (const lug of lugsToMirror) {
     const res = resolveFaceFeature(lug, config, [], host);
-    // Mirror across Axis 2 center while preserving Axis 1 position, clamped via centralized clampToFaceBounds
+    const lugBase = res.unrotatedSpanX ?? res.holeSpanX;
+    const lugW = res.unrotatedSpanZ ?? res.holeSpanZ;
+    const rot = lug.lugRotationDeg ?? 0;
+
+    const srcAutoSeamRad = evalLugAutoSeamPerpRadForMirror(
+      frame,
+      lugW,
+      lugBase,
+      res.marginAxis1A,
+      res.marginAxis2A,
+      Boolean(lug.axis2Centered)
+    );
+    const dstAutoSeamRad = evalLugAutoSeamPerpRadForMirror(
+      frame,
+      lugW,
+      lugBase,
+      res.marginAxis1A,
+      res.marginAxis2B,
+      false
+    );
+    const nextRot = isU
+      ? mirrorULugRotationAcrossLocalAxis(
+          lug.face,
+          rot,
+          frame.axis2.localAxis,
+          Boolean(lug.lugFreeRotate),
+          srcAutoSeamRad,
+          dstAutoSeamRad
+        )
+      : rot;
+
+    const nextTotalRad =
+      getLugBaseAngleRadForRules(lug.face) + dstAutoSeamRad + (nextRot * Math.PI) / 180;
+    const nextGeom = computeRotatedRectCornersLocal(lugBase, lugW, nextTotalRad);
+    const nextSpan1 = frame.axis1.localAxis === 'x' ? nextGeom.aabbX : nextGeom.aabbZ;
+    const nextSpan2 = frame.axis2.localAxis === 'x' ? nextGeom.aabbX : nextGeom.aabbZ;
+
+    // Mirror across Axis 2 center while preserving Axis 1 position, clamped via 4-corner clampToFaceBounds
     const clamped = clampToFaceBounds(
       frame,
       res.marginAxis1A,
       res.marginAxis2B,
-      res.holeSpanAxis1,
-      res.holeSpanAxis2
+      nextSpan1,
+      nextSpan2,
+      Math.abs(nextTotalRad) > 1e-4 ? nextGeom.corners : undefined
     );
 
     const anchor1 = lug.axis1Centered
@@ -1506,16 +1597,6 @@ export function buildMirrorLugAcrossWidth(
       clamped.marginAxis2B,
       lug.axis2Ref === 'refA' ? 'refB' : 'refA'
     );
-
-    const rot = lug.lugRotationDeg ?? 0;
-    const nextRot = isU
-      ? mirrorULugRotationAcrossLocalAxis(
-          lug.face,
-          rot,
-          frame.axis2.localAxis,
-          Boolean(lug.lugFreeRotate)
-        )
-      : rot;
 
     const candidate: FaceFeatureItem = {
       ...lug,
@@ -1547,7 +1628,7 @@ export function buildMirrorLugAcrossWidth(
 
 /**
  * Mirrors ALL hanging lugs of the same style on `source.face` onto `mirrorCapability.oppositeFaceId`
- * (Trái <-> Phải, Trên <-> Dưới, Bịt 1 <-> Bịt 2) with edge-anchored clamping & flipped orientation,
+ * (Trái <-> Phải, Trên <-> Dưới, Bịt 1 <-> Bịt 2) with edge-anchored 4-corner clamping & flipped orientation,
  * skipping any target position that already has a lug nearby.
  */
 export function buildMirrorLugsToOppositeFace(
@@ -1581,27 +1662,56 @@ export function buildMirrorLugsToOppositeFace(
   const created: FaceFeatureItem[] = [];
   for (const lug of sourceFaceLugs) {
     const res = resolveFaceFeature(lug, config, [], host);
+    const lugBase = res.unrotatedSpanX ?? res.holeSpanX;
+    const lugW = res.unrotatedSpanZ ?? res.holeSpanZ;
     const rot = lug.lugRotationDeg ?? 0;
+    const nextRot = mirrorLugRotationToOppositeFace(lug.face, rot);
 
-    // Preserve nearest-edge distance cleanly on opposite face and clamp via centralized clampToFaceBounds
-    const targetM1A =
+    const estM1A =
       lug.axis1Ref === 'refB'
         ? oppFrame.axis1.spanMm - res.holeSpanAxis1 - res.marginAxis1B
         : res.marginAxis1A;
+    const estOppSpan2 = oppFrame.evalAxis2BoundsForAxis1Interval
+      ? oppFrame.evalAxis2BoundsForAxis1Interval(estM1A, estM1A + res.holeSpanAxis1).spanMm
+      : oppFrame.axis2.spanMm;
+    const estM2A =
+      lug.axis2Ref === 'refB'
+        ? estOppSpan2 - res.holeSpanAxis2 - res.marginAxis2B
+        : res.marginAxis2A;
+    const dstAutoSeamRad = evalLugAutoSeamPerpRadForMirror(
+      oppFrame,
+      lugW,
+      lugBase,
+      estM1A,
+      estM2A,
+      Boolean(lug.axis2Centered)
+    );
+    const nextTotalRad =
+      getLugBaseAngleRadForRules(oppFace) + dstAutoSeamRad + (nextRot * Math.PI) / 180;
+    const nextGeom = computeRotatedRectCornersLocal(lugBase, lugW, nextTotalRad);
+    const nextSpan1 = oppFrame.axis1.localAxis === 'x' ? nextGeom.aabbX : nextGeom.aabbZ;
+    const nextSpan2 = oppFrame.axis2.localAxis === 'x' ? nextGeom.aabbX : nextGeom.aabbZ;
+
+    // Preserve nearest-edge distance cleanly on opposite face and clamp via 4-corner clampToFaceBounds
+    const targetM1A =
+      lug.axis1Ref === 'refB'
+        ? oppFrame.axis1.spanMm - nextSpan1 - res.marginAxis1B
+        : res.marginAxis1A;
     const oppSpan2 = oppFrame.evalAxis2BoundsForAxis1Interval
-      ? oppFrame.evalAxis2BoundsForAxis1Interval(targetM1A, targetM1A + res.holeSpanAxis1).spanMm
+      ? oppFrame.evalAxis2BoundsForAxis1Interval(targetM1A, targetM1A + nextSpan1).spanMm
       : oppFrame.axis2.spanMm;
     const targetM2A =
       lug.axis2Ref === 'refB'
-        ? oppSpan2 - res.holeSpanAxis2 - res.marginAxis2B
+        ? oppSpan2 - nextSpan2 - res.marginAxis2B
         : res.marginAxis2A;
 
     const clamped = clampToFaceBounds(
       oppFrame,
       targetM1A,
       targetM2A,
-      res.holeSpanAxis1,
-      res.holeSpanAxis2
+      nextSpan1,
+      nextSpan2,
+      Math.abs(nextTotalRad) > 1e-4 ? nextGeom.corners : undefined
     );
 
     const anchor1 = lug.axis1Centered
@@ -1629,7 +1739,7 @@ export function buildMirrorLugsToOppositeFace(
             axis2OffsetMm: anchor2.offsetMm,
           }
         : {}),
-      lugRotationDeg: mirrorLugRotationToOppositeFace(lug.face, rot),
+      lugRotationDeg: nextRot,
     };
     const candRes = resolveFaceFeature(candidate, config, [], host);
     const isDup = existingOppCoords.some(
@@ -1903,8 +2013,8 @@ export function resolveFaceFeature(
         rBCollar = item.ovalDirectBMm;
         rBHole = rBCollar + COLLAR_DIAMETER_GAP_MM;
       }
-      const effB = Math.max(20, rBHole);
-      const effBC = Math.max(14, rBCollar);
+      const effB = Math.min(dHole, Math.max(20, rBHole));
+      const effBC = Math.min(dCollar, Math.max(14, rBCollar));
       const s = effB < dHole ? (Math.PI * (dHole - effB)) / 2 : 0;
       return { rBHole, effB, effBC, s: Math.max(0, s), aHole: effB + Math.max(0, s) };
     };
@@ -2057,13 +2167,19 @@ export function resolveFaceFeature(
   const holeSpanX = frame.axis1.localAxis === 'x' ? holeSpanAxis1 : holeSpanAxis2;
   const holeSpanZ = frame.axis1.localAxis === 'z' ? holeSpanAxis1 : holeSpanAxis2;
 
-  // Sync primary-face hole center with bent-end tie rod 3D solution on non-rectangular hosts (0.000 mm error!)
+  // Sync hole center with bent-end tie rod 3D solution on non-rectangular hosts (both primary & opposite faces!)
   if (featureCategory === 'tie_rod' && host?.solveTieRod) {
     const tieSol = host.solveTieRod(item);
-    if (tieSol && tieSol.primaryEnd.wall === item.face) {
-      centerX = round1(tieSol.primaryEnd.holeLocalX);
-      centerZ = round1(tieSol.primaryEnd.holeLocalZ);
-      activeRegionId = tieSol.primaryEnd.regionId;
+    const ownEnd =
+      tieSol && tieSol.primaryEnd.wall === item.face
+        ? tieSol.primaryEnd
+        : tieSol && tieSol.oppositeEnd.wall === item.face
+          ? tieSol.oppositeEnd
+          : null;
+    if (ownEnd) {
+      centerX = round1(ownEnd.holeLocalX);
+      centerZ = round1(ownEnd.holeLocalZ);
+      activeRegionId = ownEnd.regionId;
       const span1 = frame.axis1.spanMm;
       const m1A = span1 * 0.5 - frame.axis1.refASign * centerZ - holeSpanAxis1 * 0.5;
       const b2Exact = frame.evalAxis2BoundsForAxis1Interval
@@ -2346,14 +2462,22 @@ export function resolveFeaturesForFace(
         const axis = item.tieRodAxis ?? getTieRodAxisFromFace(item.face, config.W, config.H);
         const primaryFace = getTieRodPrimaryFace(axis);
         const oppFace = getTieRodOppositeFace(axis);
-        // Primary face item already added above; synthesize exact opposite-wall cutout
-        if (item.face === primaryFace && face === oppFace) {
-          const primaryRes = resolveFaceFeature(item, config, [], host);
+        // Own face item already added above; synthesize exact opposite-wall cutout in EITHER direction
+        const isForward = item.face === primaryFace && face === oppFace;
+        const isReverse = item.face === oppFace && face === primaryFace;
+        if (isForward || isReverse) {
+          const ownRes = resolveFaceFeature(item, config, [], host);
           const tieSol = host?.solveTieRod?.(item);
-          if (tieSol && tieSol.oppositeEnd.wall === face) {
-            const oppX = round1(tieSol.oppositeEnd.holeLocalX);
-            const oppZ = round1(tieSol.oppositeEnd.holeLocalZ);
-            const holeD = primaryRes.holeSpanAxis1;
+          const targetEnd =
+            tieSol && tieSol.oppositeEnd.wall === face
+              ? tieSol.oppositeEnd
+              : tieSol && tieSol.primaryEnd.wall === face
+                ? tieSol.primaryEnd
+                : null;
+          if (targetEnd) {
+            const oppX = round1(targetEnd.holeLocalX);
+            const oppZ = round1(targetEnd.holeLocalZ);
+            const holeD = ownRes.holeSpanAxis1;
             const span1 = oppFrame.axis1.spanMm;
             const m1A = round1(span1 * 0.5 - oppFrame.axis1.refASign * oppZ - holeD * 0.5);
             const m1B = round1(span1 - holeD - m1A);
@@ -2370,10 +2494,10 @@ export function resolveFeaturesForFace(
             );
             const m2B = round1(b2.spanMm - holeD - m2A);
             out.push({
-              ...primaryRes,
+              ...ownRes,
               virtualId: `${item.id}-opp`,
               isOppositeProjection: true,
-              regionId: tieSol.oppositeEnd.regionId,
+              regionId: targetEnd.regionId,
               localAxis2SpanMm: round1(b2.spanMm),
               frame: oppFrame,
               centerX: oppX,
@@ -2385,12 +2509,12 @@ export function resolveFeaturesForFace(
             });
           } else {
             out.push({
-              ...primaryRes,
+              ...ownRes,
               virtualId: `${item.id}-opp`,
               isOppositeProjection: true,
               frame: oppFrame,
-              centerX: round1(-primaryRes.centerX),
-              centerZ: primaryRes.centerZ,
+              centerX: round1(-ownRes.centerX),
+              centerZ: ownRes.centerZ,
             });
           }
         }

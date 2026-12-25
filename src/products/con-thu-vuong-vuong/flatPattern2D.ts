@@ -461,35 +461,91 @@ function buildSlantedSideSeamPoints(params: {
     segNormals.push({ x: dy / len, y: -dx / len }); // exact outward normal in SVG Y-down!
   }
 
+  const yMinBody = Math.min(edgePts[0].y, edgePts[edgePts.length - 1].y);
+  const yMaxBody = Math.max(edgePts[0].y, edgePts[edgePts.length - 1].y);
+
   const offPts: Point2D[] = [];
   for (let i = 0; i < subPts.length; i++) {
     const base = subPts[i];
     if (i === 0) {
       const n0 = segNormals[0];
       const t0 = segTangents[0];
-      offPts.push({
-        x: base.x + n0.x * allowance + t0.x * bevelInset,
-        y: base.y + n0.y * allowance + t0.y * bevelInset,
-      });
+      let ox = base.x + n0.x * allowance + t0.x * bevelInset;
+      let oy = base.y + n0.y * allowance + t0.y * bevelInset;
+      // Clip start offset against horizontal end-flange boundary so slanted seam NEVER crosses into end flange
+      if (oy < yMinBody && Math.abs(t0.y) > 1e-4) {
+        const u = (yMinBody - oy) / t0.y;
+        ox += t0.x * u;
+        oy = yMinBody;
+      } else if (oy > yMaxBody && Math.abs(t0.y) > 1e-4) {
+        const u = (yMaxBody - oy) / t0.y;
+        ox += t0.x * u;
+        oy = yMaxBody;
+      }
+      offPts.push({ x: ox, y: oy });
     } else if (i === subPts.length - 1) {
       const nL = segNormals[segNormals.length - 1];
       const tL = segTangents[segTangents.length - 1];
-      offPts.push({
-        x: base.x + nL.x * allowance - tL.x * bevelInset,
-        y: base.y + nL.y * allowance - tL.y * bevelInset,
-      });
+      let ox = base.x + nL.x * allowance - tL.x * bevelInset;
+      let oy = base.y + nL.y * allowance - tL.y * bevelInset;
+      // Clip end offset against horizontal end-flange boundary so slanted seam NEVER crosses into end flange
+      if (oy < yMinBody && Math.abs(tL.y) > 1e-4) {
+        const u = (yMinBody - oy) / tL.y;
+        ox += tL.x * u;
+        oy = yMinBody;
+      } else if (oy > yMaxBody && Math.abs(tL.y) > 1e-4) {
+        const u = (yMaxBody - oy) / tL.y;
+        ox += tL.x * u;
+        oy = yMaxBody;
+      }
+      offPts.push({ x: ox, y: oy });
     } else {
       const nP = segNormals[i - 1];
       const nX = segNormals[i];
       const bx = nP.x + nX.x;
       const by = nP.y + nX.y;
       const denom = bx * nP.x + by * nP.y;
-      const scale = Math.abs(denom) > 0.25 ? Math.min(allowance * 1.6, allowance / denom) : allowance;
-      offPts.push({
-        x: base.x + bx * scale,
-        y: base.y + by * scale,
-      });
+      const scale = Math.abs(denom) > 0.25 ? Math.min(allowance * 1.45, allowance / denom) : allowance;
+      const ox = base.x + bx * scale;
+      const oy = Math.max(yMinBody, Math.min(yMaxBody, base.y + by * scale));
+      offPts.push({ x: ox, y: oy });
     }
+  }
+
+  // Guard against inverted segments (e.g. steep taper near L_min or concave knee on short transition collar):
+  // Ensure offset polyline progresses strictly monotonically along travel Y direction!
+  const yTravelSign = edgePts[edgePts.length - 1].y >= edgePts[0].y ? 1 : -1;
+  const cleanedOffPts: Point2D[] = [];
+  for (let i = 0; i < offPts.length; i++) {
+    const pt = offPts[i];
+    if (cleanedOffPts.length === 0) {
+      cleanedOffPts.push(pt);
+    } else {
+      const prev = cleanedOffPts[cleanedOffPts.length - 1];
+      const dyProg = (pt.y - prev.y) * yTravelSign;
+      if (dyProg > 0.2) {
+        cleanedOffPts.push(pt);
+      } else if (i === offPts.length - 1 && cleanedOffPts.length >= 2) {
+        // Trim any interior concave knee overshoot that went past the clipped end
+        while (
+          cleanedOffPts.length >= 2 &&
+          (pt.y - cleanedOffPts[cleanedOffPts.length - 1].y) * yTravelSign <= 0.2
+        ) {
+          cleanedOffPts.pop();
+        }
+        if ((pt.y - cleanedOffPts[cleanedOffPts.length - 1].y) * yTravelSign > 0.2) {
+          cleanedOffPts.push(pt);
+        }
+      }
+    }
+  }
+
+  // If clipping/inversion collapsed the entire seam strip, omit the seam cleanly instead of self-intersecting!
+  if (
+    cleanedOffPts.length < 2 ||
+    (cleanedOffPts[cleanedOffPts.length - 1].y - cleanedOffPts[0].y) * yTravelSign <= 0.5
+  ) {
+    return edgePts.map((p) => ({ x: p.x, y: p.y, tag: 'body_corner', segFeature: 'cut' }));
   }
 
   // Record zone fill & fold line along seam root
@@ -501,7 +557,7 @@ function buildSlantedSideSeamPoints(params: {
       : 'weld_seam';
   zoneFills.push({
     kind: zoneKind,
-    points: [...subPts, ...[...offPts].reverse()],
+    points: [...subPts, ...[...cleanedOffPts].reverse()],
   });
   for (let i = 0; i < subPts.length - 1; i++) {
     foldLines.push({
@@ -513,7 +569,7 @@ function buildSlantedSideSeamPoints(params: {
   }
 
   // Assemble clockwise side cut path:
-  // Start edgePts up to sStart -> offPts (start -> end) -> remaining edgePts from (totalLen - sEnd) -> end
+  // Start edgePts up to sStart -> cleanedOffPts (start -> end) -> remaining edgePts from (totalLen - sEnd) -> end
   const out: TaggedPoint2D[] = [];
   out.push({ x: edgePts[0].x, y: edgePts[0].y, tag: 'body_corner', segFeature: 'cut' });
   if (sStart > 0.2) {
@@ -526,10 +582,10 @@ function buildSlantedSideSeamPoints(params: {
     }
     out.push({ x: pA.pt.x, y: pA.pt.y, tag: 'tdc_notch', segFeature: isMalePitts ? 'male_bevel' : 'seam_edge' });
   }
-  for (let i = 0; i < offPts.length; i++) {
+  for (let i = 0; i < cleanedOffPts.length; i++) {
     out.push({
-      x: offPts[i].x,
-      y: offPts[i].y,
+      x: cleanedOffPts[i].x,
+      y: cleanedOffPts[i].y,
       tag: isMalePitts ? 'male_bevel' : 'seam_corner',
       segFeature: 'seam_edge',
     });
@@ -1303,6 +1359,7 @@ export function buildReducerFlatPattern(
   }
 
   const totalAreaM2 = builtPieces.reduce((s, p) => s + p.areaM2, 0);
+  const totalCutoutAreaM2 = builtPieces.reduce((s, p) => s + (p.cutoutAreaM2 ?? 0), 0);
   const c1Short = END_CONNECTION_SHORT_LABELS[config.c1.type];
   const c2Short = END_CONNECTION_SHORT_LABELS[config.c2.type];
   const endSummary =
@@ -1310,7 +1367,9 @@ export function buildReducerFlatPattern(
 
   return {
     title: `Bản vẽ trải phẳng — Côn thu vuông - vuông ${config.A}×${config.B} → ${config.C}×${config.D} • L${config.L}`,
-    specSummary: `${classification.shortLabel} • ${REDUCER_SPLIT_LABELS[effectiveSplitMode]} • ${endSummary}`,
+    specSummary: `${classification.shortLabel} • ${REDUCER_SPLIT_LABELS[effectiveSplitMode]} • ${endSummary}${
+      totalCutoutAreaM2 > 0 ? ` • Đã trừ lỗ −${totalCutoutAreaM2.toFixed(3)} m²` : ''
+    }`,
     materialLabel: SHEET_MATERIAL_LABELS[config.sheetMaterial],
     thicknessMm: config.thickness,
     sheetWidthMm: sheetW,
@@ -1318,6 +1377,7 @@ export function buildReducerFlatPattern(
     rollFormerLimitMm: workshopSettings.rollFormerLimitMm,
     ribPitchMm: workshopSettings.ribPitchMm,
     totalAreaM2,
+    totalCutoutAreaM2: totalCutoutAreaM2 > 0 ? totalCutoutAreaM2 : undefined,
     pieces: builtPieces,
     bounds: {
       minX: -140,

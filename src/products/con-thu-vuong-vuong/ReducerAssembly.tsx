@@ -1641,7 +1641,7 @@ export function ReducerAssembly({
             <mesh
               geometry={acc.geometry}
               material={getAccessoryMaterial(acc.kind, isSelected)}
-              castShadow={acc.kind !== 'lcct_mesh'}
+              castShadow={acc.kind !== 'lcct_mesh' && config.unfoldProgress < 5}
               receiveShadow={acc.kind !== 'lcct_mesh'}
               onPointerDown={
                 isDragEnd && acc.endKey

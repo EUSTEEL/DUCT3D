@@ -52,10 +52,7 @@ export function BlankAnalysisTab({
   const totalCutoutCount = pieces.reduce((sum, p) => sum + (p.cutoutCount ?? 0), 0);
   const anyExceeds = pieces.some((p) => p.cutOrientation === 'can_noi_c');
   const anyOverlap2D = pieces.some((p) => p.hasOverlap2D);
-  const anyRollFormer =
-    config.stiffenerRibs &&
-    config.L >= 220 &&
-    pieces.some((p) => !p.isEndCap && p.blankLength > workshopSettings.rollFormerLimitMm);
+  const anyRollFormer = flatPatternDoc.pieces.some((p) => p.limitCheck.exceedsRollFormer);
   const endCapCount = pieces.filter((p) => p.isEndCap).length;
   const mergedCount = pieces.filter((p) => p.isMergedTree).length;
 
@@ -338,7 +335,7 @@ export function BlankAnalysisTab({
                     </div>
                   )}
                   <div className="flex justify-between border-t border-[#1f2938] pt-1">
-                    <span>Diện tích:</span>
+                    <span>{p.isMergedTree ? 'Diện tích tôn thực:' : 'Diện tích:'}</span>
                     <span className="font-mono font-medium text-sky-300">
                       {p.areaM2.toFixed(2)} m²
                     </span>

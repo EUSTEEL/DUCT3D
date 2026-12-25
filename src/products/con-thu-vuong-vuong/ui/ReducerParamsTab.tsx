@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeftRight,
   ChevronDown,
   ChevronRight,
@@ -14,6 +15,7 @@ import { FaceFeatureAccordion, type CreationFeatureKind } from '../../../addons/
 import {
   computeRibLayout,
   CORNER_SHORT_LABELS,
+  END_LABELS,
   getAllowedThicknesses,
   SHEET_MATERIAL_LABELS,
   WALL_LABELS,
@@ -38,6 +40,7 @@ import {
 } from '../reducerFeatureHost';
 import {
   buildFormPresetPatch,
+  detectReducerTdcInterference,
   getMinValidLengthInfo,
   getWallSeamAllowance,
   REDUCER_FORM_LABELS,
@@ -786,6 +789,44 @@ export function ReducerParamsTab({
             </span>
           </div>
         )}
+
+        {detectReducerTdcInterference(config).map((warn) => (
+          <div
+            key={warn.endKey}
+            id={`warn-tdc-interference-${warn.endKey}`}
+            className="space-y-1.5 rounded-md border border-amber-500/45 bg-amber-500/12 px-2 py-1.5 text-[10px] leading-snug text-amber-100"
+          >
+            <div className="flex items-start gap-1.5">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span>
+                <strong>{END_LABELS[warn.endKey]}</strong> (TDC/TDF) có vách chéo dốc{' '}
+                <strong className="font-mono">{warn.maxSlopeDeg}°</strong> (&gt; 18.8°:{' '}
+                {warn.walls.map((w) => WALL_LABELS[w]).join(', ')}) — gờ hồi bích &amp; ke góc có thể
+                chạm lưng thành côn.
+              </span>
+            </div>
+            <button
+              id={`btn-enable-tdc-transition-${warn.endKey}`}
+              type="button"
+              onClick={() => {
+                const nextEnd = { ...config.squareTransitions[warn.endKey] };
+                for (const w of warn.walls) {
+                  nextEnd[w] = { enabled: true, lengthMm: warn.suggestedCollarMm };
+                }
+                setTransitionEndTab(warn.endKey);
+                onChange({
+                  squareTransitions: {
+                    ...config.squareTransitions,
+                    [warn.endKey]: nextEnd,
+                  },
+                });
+              }}
+              className="w-full rounded border border-amber-400/60 bg-amber-500/20 px-2 py-1 text-center text-[10px] font-semibold text-amber-100 transition-colors hover:bg-amber-500/32 hover:text-white"
+            >
+              Bật Mặt chuyển vuông {END_LABELS[warn.endKey]} (+{warn.suggestedCollarMm} mm)
+            </button>
+          </div>
+        ))}
 
         <div className="space-y-1.5 rounded-lg border border-[#222f42] bg-[#111824] p-2">
           {WALL_ORDER_UI.map((wall) => {

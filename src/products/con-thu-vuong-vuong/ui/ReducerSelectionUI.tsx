@@ -578,7 +578,7 @@ export function ReducerSelectionUI({
                           {Math.round(p.widthMm)} × {Math.round(p.heightMm)} mm
                         </span>
                       </div>
-                      {p.cutoutAreaM2 && p.cutoutAreaM2 > 0.0001 ? (
+                      {(p.cutoutCount ?? 0) > 0 && p.cutoutAreaM2 !== undefined ? (
                         <div className="flex justify-between text-amber-300/90">
                           <span>Trừ lỗ khoét ({p.cutoutCount ?? 0}):</span>
                           <span className="font-mono">−{p.cutoutAreaM2.toFixed(3)} m²</span>

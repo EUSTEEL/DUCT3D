@@ -187,6 +187,8 @@ export function projectFaceHolesToPiece2D(
         axisXDirX = round3(axVecX / axLen);
         axisXDirY = round3(axVecY / axLen);
       }
+      const dispW = hasRot ? round3(unrotW) : w2d;
+      const dispH = hasRot ? round3(unrotH) : h2d;
       const vSpecLbl = (feat.stiffenerVSpec ?? 'V30x30').replace('x', '×');
       const rectLabel = isRefOnly
         ? cat === 'inner_v_stiffener'
@@ -195,10 +197,10 @@ export function projectFaceHolesToPiece2D(
             ? `Khung ${vSpecLbl}`
             : `Tai ${feat.lugStyle === 'u_bracket' ? 'U' : 'V'}`
         : cat === 'inspection_hatch'
-          ? `Nắp ${fmtMm(w2d)}×${fmtMm(h2d)}`
+          ? `Nắp ${fmtMm(dispW)}×${fmtMm(dispH)}`
           : cat === 'access_door'
             ? `Cửa ${feat.accessDoorVariant === 'ei_fire' ? 'EI' : 'Tôn'}`
-            : `${fmtMm(w2d)}×${fmtMm(h2d)}`;
+            : `${fmtMm(dispW)}×${fmtMm(dispH)}`;
       contour = {
         id: cid,
         closed: true,
@@ -346,7 +348,15 @@ export function projectFaceHolesToPiece2D(
     const wSpan = bboxMaxX - bboxMinX;
     const hSpan = bboxMaxY - bboxMinY;
     const localXBounds = evalXBoundsAtY
-      ? evalXBoundsAtY(c.y)
+      ? (() => {
+          const bTop = evalXBoundsAtY(bboxMinY);
+          const bMid = evalXBoundsAtY(c.y);
+          const bBot = evalXBoundsAtY(bboxMaxY);
+          return {
+            minX: Math.max(bTop.minX, bMid.minX, bBot.minX),
+            maxX: Math.min(bTop.maxX, bMid.maxX, bBot.maxX),
+          };
+        })()
       : { minX: faceBoundsPiece2D.minX, maxX: faceBoundsPiece2D.maxX };
     const localFaceW2D = localXBounds.maxX - localXBounds.minX;
     const roomAbove = bboxMinY - faceBoundsPiece2D.minY;
@@ -354,33 +364,47 @@ export function projectFaceHolesToPiece2D(
     const roomLeft = bboxMinX - localXBounds.minX;
     const roomRight = localXBounds.maxX - bboxMaxX;
 
+    // For rotated rectangular cutouts (e.g. Cửa thăm xoay 45°), emit TRUE unrotated W × H so
+    // neither 2D canvas nor DXF ActualMeasurement inflates to the diagonal AABB (~√2×)!
+    const prim = contour.cutoutPrimitive;
+    const hasRotatedRect =
+      prim?.kind === 'rect' &&
+      prim.unrotatedWidthMm !== undefined &&
+      prim.unrotatedHeightMm !== undefined;
+    const dimW = hasRotatedRect ? prim.unrotatedWidthMm! : wSpan;
+    const dimH = hasRotatedRect ? prim.unrotatedHeightMm! : hSpan;
+    const hStart = hasRotatedRect ? c.x - dimW * 0.5 : bboxMinX;
+    const hEnd = hasRotatedRect ? c.x + dimW * 0.5 : bboxMaxX;
+    const vStart = hasRotatedRect ? c.y - dimH * 0.5 : bboxMinY;
+    const vEnd = hasRotatedRect ? c.y + dimH * 0.5 : bboxMaxY;
+
     // 1. Hole width / diameter dimension (include Ø12 M10 & Ø14 M12 tie-rod holes cleanly!)
     const hDimOffset = roomAbove >= 36 ? -24 : roomBelow >= 36 ? 24 : -18;
     const hDimAnchor = hDimOffset < 0 ? bboxMinY : bboxMaxY;
-    if (wSpan >= 10) {
+    if (dimW >= 10) {
       dimensions.push({
         axis: 'horizontal',
-        start: round3(bboxMinX),
-        end: round3(bboxMaxX),
+        start: round3(hStart),
+        end: round3(hEnd),
         anchor: round3(hDimAnchor),
         offset: hDimOffset,
-        label: isRoundShape ? `Ø${fmtMm(wSpan)}` : `${fmtMm(wSpan)}`,
+        label: isRoundShape ? `Ø${fmtMm(dimW)}` : `${fmtMm(dimW)}`,
         tier: 'hole',
         accent: hasWarning ? 'amber' : 'sky',
       });
     }
 
     // 2. Hole height dimension (for rect & oval where height differs from width)
-    if (!isRoundShape && hSpan >= 14) {
+    if (!isRoundShape && dimH >= 14) {
       const vDimOffset = roomRight >= 38 ? 24 : roomLeft >= 38 ? -24 : 20;
       const vDimAnchor = vDimOffset > 0 ? bboxMaxX : bboxMinX;
       dimensions.push({
         axis: 'vertical',
-        start: round3(bboxMinY),
-        end: round3(bboxMaxY),
+        start: round3(vStart),
+        end: round3(vEnd),
         anchor: round3(vDimAnchor),
         offset: vDimOffset,
-        label: `${fmtMm(hSpan)}`,
+        label: `${fmtMm(dimH)}`,
         tier: 'hole',
         accent: hasWarning ? 'amber' : 'sky',
       });

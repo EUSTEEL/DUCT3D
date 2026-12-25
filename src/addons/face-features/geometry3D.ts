@@ -608,6 +608,90 @@ export function computeBlocked1DIntervalsOnRib(
 }
 
 /**
+ * Exact 2D convex-polygon Separating Axis Theorem (SAT) overlap test with a small
+ * clearance margin (`clearanceMm`). Prevents false rejection when two rotated cutouts
+ * overlap in AABB only while staying physically separated.
+ */
+export function doConvexLoopsOverlap(
+  loopA: readonly THREE.Vector2[],
+  loopB: readonly THREE.Vector2[],
+  clearanceMm = 0.4
+): boolean {
+  if (loopA.length < 3 || loopB.length < 3) return false;
+
+  // Quick AABB reject
+  let minAx = Infinity;
+  let maxAx = -Infinity;
+  let minAy = Infinity;
+  let maxAy = -Infinity;
+  for (const p of loopA) {
+    if (p.x < minAx) minAx = p.x;
+    if (p.x > maxAx) maxAx = p.x;
+    if (p.y < minAy) minAy = p.y;
+    if (p.y > maxAy) maxAy = p.y;
+  }
+  let minBx = Infinity;
+  let maxBx = -Infinity;
+  let minBy = Infinity;
+  let maxBy = -Infinity;
+  for (const p of loopB) {
+    if (p.x < minBx) minBx = p.x;
+    if (p.x > maxBx) maxBx = p.x;
+    if (p.y < minBy) minBy = p.y;
+    if (p.y > maxBy) maxBy = p.y;
+  }
+  if (
+    maxAx + clearanceMm <= minBx ||
+    maxBx + clearanceMm <= minAx ||
+    maxAy + clearanceMm <= minBy ||
+    maxBy + clearanceMm <= minAy
+  ) {
+    return false;
+  }
+
+  const hasSeparatingAxis = (
+    polyEdges: readonly THREE.Vector2[],
+    polyA: readonly THREE.Vector2[],
+    polyB: readonly THREE.Vector2[]
+  ): boolean => {
+    const n = polyEdges.length;
+    for (let i = 0; i < n; i++) {
+      const p1 = polyEdges[i];
+      const p2 = polyEdges[(i + 1) % n];
+      const ex = p2.x - p1.x;
+      const ey = p2.y - p1.y;
+      const len = Math.hypot(ex, ey);
+      if (len < 1e-6) continue;
+      const nx = -ey / len;
+      const ny = ex / len;
+
+      let aMin = Infinity;
+      let aMax = -Infinity;
+      for (const p of polyA) {
+        const proj = p.x * nx + p.y * ny;
+        if (proj < aMin) aMin = proj;
+        if (proj > aMax) aMax = proj;
+      }
+      let bMin = Infinity;
+      let bMax = -Infinity;
+      for (const p of polyB) {
+        const proj = p.x * nx + p.y * ny;
+        if (proj < bMin) bMin = proj;
+        if (proj > bMax) bMax = proj;
+      }
+      if (aMax + clearanceMm <= bMin || bMax + clearanceMm <= aMin) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  if (hasSeparatingAxis(loopA, loopA, loopB)) return false;
+  if (hasSeparatingAxis(loopB, loopA, loopB)) return false;
+  return true;
+}
+
+/**
  * Builds a watertight 3D thick rectangular panel (`y ∈ [-t, 0]`, inner face `+Y` at `y = 0`)
  * with REAL punched through-holes (rect, round, oval) AND automatically interrupted
  * 3D embossed straight stiffener ribs!
@@ -640,27 +724,15 @@ export function buildCutoutRectPanelGeometry(
     new THREE.Vector2(-halfX, halfZ),
   ];
 
-  // Filter non-overlapping valid hole loops (prevents earcut triangulation issues if user overlaps 2 holes)
+  // Filter non-overlapping valid hole loops (exact convex SAT prevents false AABB rejection on rotated doors!)
   const validHoles: THREE.Vector2[][] = [];
-  const acceptedBboxes: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
   for (const rf of features) {
     const loop = sampleHoleLoopCW(rf, halfX, halfZ);
     if (!loop) continue;
-    let loX = Infinity;
-    let hiX = -Infinity;
-    let loZ = Infinity;
-    let hiZ = -Infinity;
-    for (const p of loop) {
-      if (p.x < loX) loX = p.x;
-      if (p.x > hiX) hiX = p.x;
-      if (p.y < loZ) loZ = p.y;
-      if (p.y > hiZ) hiZ = p.y;
-    }
-    const overlapsExisting = acceptedBboxes.some(
-      (b) => loX < b.maxX + 0.4 && hiX > b.minX - 0.4 && loZ < b.maxZ + 0.4 && hiZ > b.minZ - 0.4
+    const overlapsExisting = validHoles.some((existing) =>
+      doConvexLoopsOverlap(loop, existing, 0.4)
     );
     if (overlapsExisting) continue;
-    acceptedBboxes.push({ minX: loX, maxX: hiX, minZ: loZ, maxZ: hiZ });
     validHoles.push(loop);
   }
 

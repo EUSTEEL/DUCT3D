@@ -17,6 +17,7 @@ import {
   buildFaceHoleInteractive3D,
   buildFaceHoleInteractive3DFromLoop,
   computeBlocked1DIntervalsOnRib,
+  doConvexLoopsOverlap,
   findSafeFaceLabelXZ,
   sampleHoleLoopCWInPolygon,
   type BuiltCollarAttachment3D,
@@ -492,31 +493,17 @@ function buildTrapezoidPanelWithCutouts(
     return { minX: b.uStart, maxX: b.uEnd };
   };
 
-  // Sample valid non-overlapping CW hole loops inside the trapezoid polygon
+  // Sample valid non-overlapping CW hole loops inside the trapezoid polygon (exact convex SAT!)
   const validHoles: THREE.Vector2[][] = [];
-  const acceptedBboxes: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
   const holeInteractives: BuiltFaceHoleInteractive3D[] = [];
 
   for (const rf of cutFeatures) {
     const loop = sampleHoleLoopCWInPolygon(rf, zMin, zMax, evalXBoundsAtZ, 0.7);
     if (!loop) continue;
-    let loX = Infinity,
-      hiX = -Infinity,
-      loZ = Infinity,
-      hiZ = -Infinity;
-    for (const p of loop) {
-      if (p.x < loX) loX = p.x;
-      if (p.x > hiX) hiX = p.x;
-      if (p.y < loZ) loZ = p.y;
-      if (p.y > hiZ) hiZ = p.y;
-    }
-    const overlaps = acceptedBboxes.some(
-      (b) => loX < b.maxX + 0.4 && hiX > b.minX - 0.4 && loZ < b.maxZ + 0.4 && hiZ > b.minZ - 0.4
-    );
+    const overlaps = validHoles.some((existing) => doConvexLoopsOverlap(loop, existing, 0.4));
     const inter = buildFaceHoleInteractive3DFromLoop(rf.item.id, wall, loop, t);
     if (inter) holeInteractives.push(inter);
     if (overlaps) continue;
-    acceptedBboxes.push({ minX: loX, maxX: hiX, minZ: loZ, maxZ: hiZ });
     validHoles.push(loop);
   }
 
@@ -1058,7 +1045,7 @@ function buildReducerEndFlangeHinge(params: {
       `${prefix}-nc1`,
       [0, -0.5 * t, zAttachLocalMm],
       'x',
-      endSign * stepRad - parentAlphaRad,
+      -parentAlphaRad,
       buildAxialStripGeometry(x0, x1, arcSeg, t, endSign, 5),
       [child],
       tag
@@ -1459,7 +1446,10 @@ function buildWallSubtree(params: {
 
   const children: ReducerHingeNode[] = [];
 
-  // Body side seams
+  // Body side seams (carry over residual notch depth when end notch > Mặt chuyển vuông collar length)
+  const bodyStopC1 = hasCollar1 ? Math.max(0, stopC1 - prof.collarC1Mm) : stopC1;
+  const bodyStopC2 = hasCollar2 ? Math.max(0, stopC2 - prof.collarC2Mm) : stopC2;
+
   if (!startIsBend && startSeam) {
     children.push(
       ...buildSlantedEdgeSeamHinges({
@@ -1472,10 +1462,10 @@ function buildWallSubtree(params: {
         zLocalToWorldZ: bodyLocalZToWorldZ,
         adjProf: profiles[startWall],
         t,
-        isAtC2End: !hasCollar2,
-        isAtC1End: !hasCollar1,
-        stopC2Mm: stopC2,
-        stopC1Mm: stopC1,
+        isAtC2End: !hasCollar2 || bodyStopC2 > 0,
+        isAtC1End: !hasCollar1 || bodyStopC1 > 0,
+        stopC2Mm: bodyStopC2,
+        stopC1Mm: bodyStopC1,
       })
     );
   }
@@ -1491,10 +1481,10 @@ function buildWallSubtree(params: {
         zLocalToWorldZ: bodyLocalZToWorldZ,
         adjProf: profiles[endWall],
         t,
-        isAtC2End: !hasCollar2,
-        isAtC1End: !hasCollar1,
-        stopC2Mm: stopC2,
-        stopC1Mm: stopC1,
+        isAtC2End: !hasCollar2 || bodyStopC2 > 0,
+        isAtC1End: !hasCollar1 || bodyStopC1 > 0,
+        stopC2Mm: bodyStopC2,
+        stopC1Mm: bodyStopC1,
       })
     );
   }
