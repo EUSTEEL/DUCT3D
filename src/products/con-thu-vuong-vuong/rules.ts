@@ -11,6 +11,15 @@ import {
   getBichVDimensions,
   getSeamNotchDepthIntoBody,
 } from '../../core/rules/endConnectionRules';
+import {
+  clampFiniteNum,
+  isPlainRecord,
+  parsePlainJsonObject,
+  sanitizeEndConnectionJson,
+  sanitizeFaceFeaturesJson,
+  sanitizeSeamOverridesJson,
+  type JsonSanitizeResult,
+} from '../../core/rules/jsonSanitizer';
 import type {
   CornerId,
   EndConnectionConfig,
@@ -19,6 +28,7 @@ import type {
   SheetThickness,
   WallId,
 } from '../../core/types/duct';
+import type { FaceFeatureCategory } from '../../core/types/faceFeature';
 import type {
   EndSquareTransitions,
   ReducerConfig,
@@ -1213,8 +1223,11 @@ export function parseReducerLsx(
     notes.push('Vật liệu: Tôn Mạ Kẽm');
   }
 
+  // Strip angle-steel codes (V30x30, V40x40, V50x50, V80x30...) before matching A×B / C×D pairs
+  const dimScanText = text.replace(/\bV\d{2,3}\s*[xX×*]\s*\d{2,3}\b/gi, ' ');
+
   // Match two cross-sections like "600x400 - 400x250" or "600×400 -> 400×250"
-  const pairMatches = [...text.matchAll(/(\d{2,4})\s*[x×*]\s*(\d{2,4})/gi)];
+  const pairMatches = [...dimScanText.matchAll(/(\d{2,4})\s*[x×*]\s*(\d{2,4})/gi)];
   if (pairMatches.length >= 2) {
     res.A = Math.max(80, Math.min(3000, Number(pairMatches[0][1])));
     res.B = Math.max(80, Math.min(3000, Number(pairMatches[0][2])));
@@ -1223,13 +1236,15 @@ export function parseReducerLsx(
     notes.push(`Tiết diện: ${res.A}×${res.B} → ${res.C}×${res.D} mm`);
   }
 
-  const lMatch = text.match(/(?:\bL|\bH)\s*[=:]?\s*(\d{2,4})/i);
+  const lMatch = dimScanText.match(/(?:\bL|\bH)\s*[=:]?\s*(\d{2,4})/i);
   if (lMatch) {
     res.L = Math.max(MIN_BASE_REDUCER_LENGTH_MM, Math.min(3000, Number(lMatch[1])));
     notes.push(`Chiều dài L = ${res.L} mm`);
   }
 
-  const thMatch = text.match(/(?:dày|t\s*=|ton|tôn|inox)\s*(\d(?:[.,]\d{1,2})?)/i);
+  const thMatch = text.match(
+    /(?:tôn\s*mạ\s*kẽm|tôn\s*kẽm|dày|t\s*=|ton|tôn|inox)\s*[:=]?\s*(\d(?:[.,]\d{1,2})?)/i
+  );
   if (thMatch) {
     const val = Number(thMatch[1].replace(',', '.'));
     if (val >= 0.4 && val <= 2.0) {
@@ -1298,6 +1313,158 @@ export function parseReducerLsx(
   }
 
   return res;
+}
+
+const REDUCER_ALLOWED_JSON_FEATURE_CATEGORIES: readonly FaceFeatureCategory[] = [
+  'hole_collar',
+  'inspection_hatch',
+  'access_door',
+  'threaded_nipple',
+  'hanging_lug',
+  'tie_rod',
+] as const;
+
+const VALID_REDUCER_SPLIT_MODES = new Set<ReducerSplitMode>(['4_piece', '3_piece_L', '2_piece_UI']);
+
+function sanitizeEndSquareTransitions(
+  raw: unknown,
+  fallback: EndSquareTransitions
+): EndSquareTransitions {
+  const out: EndSquareTransitions = {
+    top: { ...fallback.top },
+    bottom: { ...fallback.bottom },
+    left: { ...fallback.left },
+    right: { ...fallback.right },
+  };
+  if (!isPlainRecord(raw)) return out;
+  for (const w of WALL_ORDER_UI) {
+    const cell = raw[w];
+    if (!isPlainRecord(cell)) continue;
+    const enabled = typeof cell.enabled === 'boolean' ? cell.enabled : out[w].enabled;
+    const lengthMm =
+      cell.lengthMm === null
+        ? null
+        : clampFiniteNum(cell.lengthMm, 0, 1500) ?? out[w].lengthMm;
+    out[w] = { enabled, lengthMm };
+  }
+  return out;
+}
+
+/**
+ * Pure validator & sanitizer for Square-to-Square Reducer JSON imports (P0-6).
+ * Rejects non-objects/null/arrays, clamps finite numbers, heals `squareTransitions`,
+ * normalizes `c1`/`c2`, and strips disallowed categories (`inner_v_stiffener`, `outer_v_frame`).
+ */
+export function sanitizeReducerJson(
+  rawText: string,
+  fallbackConfig: ReducerConfig
+): JsonSanitizeResult<ReducerConfig> {
+  const parsedRes = parsePlainJsonObject(rawText);
+  if (!parsedRes.ok) return parsedRes;
+  const obj = parsedRes.obj;
+  const warnings: string[] = [];
+  const patch: Partial<ReducerConfig> = {};
+
+  const A = clampFiniteNum(obj.A, 80, 3000);
+  if (A !== undefined) patch.A = Math.round(A);
+  const B = clampFiniteNum(obj.B, 80, 3000);
+  if (B !== undefined) patch.B = Math.round(B);
+  const C = clampFiniteNum(obj.C, 80, 3000);
+  if (C !== undefined) patch.C = Math.round(C);
+  const D = clampFiniteNum(obj.D, 80, 3000);
+  if (D !== undefined) patch.D = Math.round(D);
+  const L = clampFiniteNum(obj.L, MIN_BASE_REDUCER_LENGTH_MM, 3000);
+  if (L !== undefined) patch.L = Math.round(L);
+  const ox = clampFiniteNum(obj.offsetX, -1500, 1500);
+  if (ox !== undefined) patch.offsetX = Math.round(ox * 10) / 10;
+  const oy = clampFiniteNum(obj.offsetY, -1500, 1500);
+  if (oy !== undefined) patch.offsetY = Math.round(oy * 10) / 10;
+
+  const targetMat: SheetMaterialType =
+    obj.sheetMaterial === 'inox' || obj.sheetMaterial === 'galvanized'
+      ? obj.sheetMaterial
+      : fallbackConfig.sheetMaterial;
+  patch.sheetMaterial = targetMat;
+  const rawThk = clampFiniteNum(obj.thickness, 0.4, 2.0);
+  patch.thickness = normalizeThicknessForMaterial(
+    (rawThk ?? fallbackConfig.thickness) as SheetThickness,
+    targetMat
+  );
+
+  if (typeof obj.autoSplit === 'boolean') patch.autoSplit = obj.autoSplit;
+  if (typeof obj.splitMode === 'string' && VALID_REDUCER_SPLIT_MODES.has(obj.splitMode as ReducerSplitMode)) {
+    patch.splitMode = obj.splitMode as ReducerSplitMode;
+  } else if (obj.splitMode !== undefined) {
+    warnings.push('Đã bỏ qua kiểu chia mảnh Côn thu không hợp lệ.');
+  }
+
+  if (
+    obj.globalSeamType === 'pittsburgh' ||
+    obj.globalSeamType === 'weld_overlap' ||
+    obj.globalSeamType === 'weld_butt'
+  ) {
+    patch.globalSeamType = obj.globalSeamType;
+  }
+  const wow = clampFiniteNum(obj.weldOverlapWidth, 7, 25);
+  if (wow !== undefined) patch.weldOverlapWidth = wow;
+  if (typeof obj.swapSeamRoles === 'boolean') patch.swapSeamRoles = obj.swapSeamRoles;
+  if (obj.seamOverrides !== undefined) {
+    patch.seamOverrides = sanitizeSeamOverridesJson(obj.seamOverrides);
+  }
+
+  if (obj.c1 !== undefined) {
+    const cleanC1 = sanitizeEndConnectionJson(obj.c1);
+    if (cleanC1) patch.c1 = cleanC1;
+    else warnings.push('Đã bỏ qua cấu hình Kết nối 1 không hợp lệ.');
+  }
+  if (obj.c2 !== undefined) {
+    const cleanC2 = sanitizeEndConnectionJson(obj.c2);
+    if (cleanC2) patch.c2 = cleanC2;
+    else warnings.push('Đã bỏ qua cấu hình Kết nối 2 không hợp lệ.');
+  }
+
+  if (obj.squareTransitions !== undefined) {
+    if (isPlainRecord(obj.squareTransitions)) {
+      patch.squareTransitions = {
+        c1: sanitizeEndSquareTransitions(
+          obj.squareTransitions.c1,
+          createEmptyEndSquareTransitions()
+        ),
+        c2: sanitizeEndSquareTransitions(
+          obj.squareTransitions.c2,
+          createEmptyEndSquareTransitions()
+        ),
+      };
+    } else {
+      patch.squareTransitions = {
+        c1: createEmptyEndSquareTransitions(),
+        c2: createEmptyEndSquareTransitions(),
+      };
+      warnings.push('Đã đặt lại Mặt chuyển vuông về trạng thái trống do dữ liệu không hợp lệ.');
+    }
+  }
+
+  if (obj.seamState === 'seamed' || obj.seamState === 'unseamed') patch.seamState = obj.seamState;
+  const explode = clampFiniteNum(obj.explode, 0, 100);
+  if (explode !== undefined) patch.explode = explode;
+  const unfold = clampFiniteNum(obj.unfoldProgress, 0, 100);
+  if (unfold !== undefined) patch.unfoldProgress = unfold;
+  if (typeof obj.stiffenerRibs === 'boolean') patch.stiffenerRibs = obj.stiffenerRibs;
+  if (typeof obj.showFaceLabels === 'boolean') patch.showFaceLabels = obj.showFaceLabels;
+  if (obj.materialMode === 'realistic' || obj.materialMode === 'technical') {
+    patch.materialMode = obj.materialMode;
+  }
+
+  if (obj.faceFeatures !== undefined) {
+    const ffRes = sanitizeFaceFeaturesJson(obj.faceFeatures, {
+      allowedCategories: REDUCER_ALLOWED_JSON_FEATURE_CATEGORIES,
+      productLabel: 'Côn thu vuông - vuông',
+    });
+    patch.faceFeatures = ffRes.items;
+    warnings.push(...ffRes.warnings);
+  }
+
+  return { ok: true, patch, warnings };
 }
 
 export function getEndSeamStopMm(conn: EndConnectionConfig): number {

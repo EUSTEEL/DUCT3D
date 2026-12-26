@@ -805,14 +805,17 @@ export function parseStraightDuctLsx(
     notes.push('Vật liệu: Tôn Mạ Kẽm (khổ chuẩn 1200 mm)');
   }
 
-  const whMatch = text.match(/(?:KT[:\s]*)?(\d{2,4})\s*[xX×*]\s*(\d{2,4})/i);
+  // Strip angle-steel codes (V30x30, V40x40, V50x50, V80x30...) before matching W×H dimensions
+  const dimScanText = text.replace(/\bV\d{2,3}\s*[xX×*]\s*\d{2,3}\b/gi, ' ');
+
+  const whMatch = dimScanText.match(/(?:KT[:\s]*)?(\d{2,4})\s*[xX×*]\s*(\d{2,4})/i);
   if (whMatch) {
     result.W = Math.min(3000, Math.max(100, Number(whMatch[1])));
     result.H = Math.min(3000, Math.max(100, Number(whMatch[2])));
     notes.push(`Kích thước tiết diện: W=${result.W} mm, H=${result.H} mm`);
   }
 
-  const lMatch = text.match(/(?:\bL\s*[:=]?\s*|dài\s*[:=]?\s*)(\d{2,4})/i);
+  const lMatch = dimScanText.match(/(?:\bL\s*[:=]?\s*|dài\s*[:=]?\s*)(\d{2,4})/i);
   if (lMatch) {
     result.L = Math.min(3000, Math.max(40, Number(lMatch[1])));
     notes.push(`Chiều dài ống: L=${result.L} mm`);
@@ -822,9 +825,9 @@ export function parseStraightDuctLsx(
     }
   }
 
-  const tMatch = text.match(/(?:tôn|inox|dày|\bt)\s*[:=]?\s*(0\.\d+|1\.\d+)/i);
+  const tMatch = text.match(/(?:tôn\s*mạ\s*kẽm|tôn\s*kẽm|tôn|inox|dày|\bt)\s*[:=]?\s*(\d[.,]\d{1,2})/i);
   if (tMatch) {
-    const parsedT = Number(tMatch[1]);
+    const parsedT = Number(tMatch[1].replace(',', '.'));
     const allowed = getAllowedThicknesses(targetMat);
     let nearest: SheetThickness = allowed[0];
     let bestDiff = Infinity;

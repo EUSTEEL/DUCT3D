@@ -46,6 +46,7 @@ export {
   resolveReducerPieces,
   resolveReducerSeams,
   resolveWallTransitions,
+  sanitizeReducerJson,
   SEAM_NOTCH_SAFETY_GAP_MM,
   SUGGESTED_TDC_TRANSITION_COLLAR_MM,
   TDC_INTERFERENCE_SLOPE_THRESHOLD_DEG,

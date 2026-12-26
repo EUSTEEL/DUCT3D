@@ -546,6 +546,21 @@ export function FlatPattern2DViewer({
     }
   };
 
+  const handlePointerCancel = () => {
+    const dr = dragRef.current;
+    if (!dr.active) return;
+    const wasFeatureMode = dr.mode === 'feature';
+    const draggedFeatureId = dr.featureId;
+    dr.active = false;
+    dr.mode = 'pan';
+    dr.didDrag = false;
+    dr.downTarget = null;
+    if (wasFeatureMode) {
+      onDragFeature2D?.(draggedFeatureId, 0, 0, 'end');
+      setDragTooltip(null);
+    }
+  };
+
   const handleSvgDoubleClick = (e: React.MouseEvent<SVGSVGElement>) => {
     const target = resolveHitTarget(e.target as Element | null) ?? lastDownTargetRef.current;
     if (target) {
@@ -745,6 +760,7 @@ export function FlatPattern2DViewer({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
           onDoubleClick={handleSvgDoubleClick}
           onContextMenu={handleSvgContextMenu}
         >
@@ -1019,46 +1035,72 @@ export function FlatPattern2DViewer({
                       vectorEffect="non-scaling-stroke"
                       className="cursor-pointer"
                     />
-                    {/* Left Seam Edge Hit Zone */}
-                    {piece.leftCornerId && (
-                      <rect
-                        data-corner-id={piece.leftCornerId}
-                        x={0}
-                        y={endBandH(piece.bodyTopY ?? 26)}
-                        width={Math.min(seamBandW, piece.widthMm * 0.14)}
-                        height={Math.max(
-                          20,
-                          piece.heightMm -
-                            endBandH(piece.bodyTopY ?? 26) -
-                            endBandH(piece.heightMm - (piece.bodyBottomY ?? piece.heightMm))
-                        )}
-                        fill={leftSeamSelected ? 'rgba(52, 211, 153, 0.24)' : 'transparent'}
-                        stroke={leftSeamSelected ? '#34d399' : 'none'}
-                        strokeWidth={1.8}
-                        vectorEffect="non-scaling-stroke"
-                        className="cursor-pointer"
-                      />
-                    )}
-                    {/* Right Seam Edge Hit Zone */}
-                    {piece.rightCornerId && (
-                      <rect
-                        data-corner-id={piece.rightCornerId}
-                        x={piece.widthMm - Math.min(seamBandW, piece.widthMm * 0.14)}
-                        y={endBandH(piece.bodyTopY ?? 26)}
-                        width={Math.min(seamBandW, piece.widthMm * 0.14)}
-                        height={Math.max(
-                          20,
-                          piece.heightMm -
-                            endBandH(piece.bodyTopY ?? 26) -
-                            endBandH(piece.heightMm - (piece.bodyBottomY ?? piece.heightMm))
-                        )}
-                        fill={rightSeamSelected ? 'rgba(52, 211, 153, 0.24)' : 'transparent'}
-                        stroke={rightSeamSelected ? '#34d399' : 'none'}
-                        strokeWidth={1.8}
-                        vectorEffect="non-scaling-stroke"
-                        className="cursor-pointer"
-                      />
-                    )}
+                    {/* Left Seam Edge Hit Zone (exact slanted polygon on reducers, rect fallback on straight ducts) */}
+                    {piece.leftCornerId &&
+                      (piece.leftSeamHitPolygon && piece.leftSeamHitPolygon.length >= 3 ? (
+                        <polygon
+                          data-corner-id={piece.leftCornerId}
+                          points={piece.leftSeamHitPolygon
+                            .map((pt) => `${pt.x},${pt.y}`)
+                            .join(' ')}
+                          fill={leftSeamSelected ? 'rgba(52, 211, 153, 0.24)' : 'transparent'}
+                          stroke={leftSeamSelected ? '#34d399' : 'none'}
+                          strokeWidth={1.8}
+                          vectorEffect="non-scaling-stroke"
+                          className="cursor-pointer"
+                        />
+                      ) : (
+                        <rect
+                          data-corner-id={piece.leftCornerId}
+                          x={0}
+                          y={endBandH(piece.bodyTopY ?? 26)}
+                          width={Math.min(seamBandW, piece.widthMm * 0.14)}
+                          height={Math.max(
+                            20,
+                            piece.heightMm -
+                              endBandH(piece.bodyTopY ?? 26) -
+                              endBandH(piece.heightMm - (piece.bodyBottomY ?? piece.heightMm))
+                          )}
+                          fill={leftSeamSelected ? 'rgba(52, 211, 153, 0.24)' : 'transparent'}
+                          stroke={leftSeamSelected ? '#34d399' : 'none'}
+                          strokeWidth={1.8}
+                          vectorEffect="non-scaling-stroke"
+                          className="cursor-pointer"
+                        />
+                      ))}
+                    {/* Right Seam Edge Hit Zone (exact slanted polygon on reducers, rect fallback on straight ducts) */}
+                    {piece.rightCornerId &&
+                      (piece.rightSeamHitPolygon && piece.rightSeamHitPolygon.length >= 3 ? (
+                        <polygon
+                          data-corner-id={piece.rightCornerId}
+                          points={piece.rightSeamHitPolygon
+                            .map((pt) => `${pt.x},${pt.y}`)
+                            .join(' ')}
+                          fill={rightSeamSelected ? 'rgba(52, 211, 153, 0.24)' : 'transparent'}
+                          stroke={rightSeamSelected ? '#34d399' : 'none'}
+                          strokeWidth={1.8}
+                          vectorEffect="non-scaling-stroke"
+                          className="cursor-pointer"
+                        />
+                      ) : (
+                        <rect
+                          data-corner-id={piece.rightCornerId}
+                          x={piece.widthMm - Math.min(seamBandW, piece.widthMm * 0.14)}
+                          y={endBandH(piece.bodyTopY ?? 26)}
+                          width={Math.min(seamBandW, piece.widthMm * 0.14)}
+                          height={Math.max(
+                            20,
+                            piece.heightMm -
+                              endBandH(piece.bodyTopY ?? 26) -
+                              endBandH(piece.heightMm - (piece.bodyBottomY ?? piece.heightMm))
+                          )}
+                          fill={rightSeamSelected ? 'rgba(52, 211, 153, 0.24)' : 'transparent'}
+                          stroke={rightSeamSelected ? '#34d399' : 'none'}
+                          strokeWidth={1.8}
+                          vectorEffect="non-scaling-stroke"
+                          className="cursor-pointer"
+                        />
+                      ))}
                   </>
                 )}
 

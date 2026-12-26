@@ -450,7 +450,7 @@ export function DuctScene({
         />
 
         <ContactShadows
-          key={`${config.W}-${config.H}-${config.L}-${config.splitMode}-${config.freeMergeMode ? 'fm' : 'std'}-${config.c1.type}-${config.c2.type}-${Math.round(config.explode / 5)}`}
+          key={`${config.W}-${config.H}-${config.L}-${config.splitMode}-${config.freeMergeMode ? 'fm' : 'std'}-${config.c1.type}-${config.c2.type}`}
           position={[0, floorY + 0.002, 0]}
           opacity={0.42}
           scale={shadowExtent * 2.2}

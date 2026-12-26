@@ -5,7 +5,7 @@ import {
   normalizeThicknessForMaterial,
   parseStraightDuctLsx,
 } from '../../../core/rules/ductRules';
-import { createDefaultEndConnection } from '../../../core/rules/endConnectionRules';
+import { sanitizeStraightDuctJson } from '../../../core/rules/jsonSanitizer';
 import type {
   DuctConfig,
   SheetMaterialType,
@@ -119,59 +119,17 @@ export function LsxTab({ config, workshopSettings, onApplyConfig }: LsxTabProps)
   };
 
   const handleImportJson = () => {
-    try {
-      const obj = JSON.parse(jsonInput);
-      const patch: Partial<DuctConfig> = {};
-      if (typeof obj.W === 'number') patch.W = Math.max(100, Math.min(3000, obj.W));
-      if (typeof obj.H === 'number') patch.H = Math.max(100, Math.min(3000, obj.H));
-      if (typeof obj.L === 'number') patch.L = Math.max(40, Math.min(3000, obj.L));
-      const targetMat: SheetMaterialType =
-        obj.sheetMaterial === 'inox' || obj.sheetMaterial === 'galvanized'
-          ? obj.sheetMaterial
-          : config.sheetMaterial;
-      patch.sheetMaterial = targetMat;
-      if (typeof obj.thickness === 'number') {
-        patch.thickness = normalizeThicknessForMaterial(obj.thickness as SheetThickness, targetMat);
-      } else {
-        patch.thickness = normalizeThicknessForMaterial(config.thickness, targetMat);
-      }
-      if (typeof obj.splitMode === 'string') {
-        patch.splitMode = obj.splitMode;
-        patch.autoSplit = false;
-      }
-      if (typeof obj.freeMergeMode === 'boolean') {
-        patch.freeMergeMode = obj.freeMergeMode;
-        if (obj.freeMergeMode) patch.autoSplit = false;
-      } else {
-        patch.freeMergeMode = false;
-      }
-      if (obj.customEdgeStates && typeof obj.customEdgeStates === 'object') {
-        patch.customEdgeStates = obj.customEdgeStates;
-      } else {
-        patch.customEdgeStates = {};
-      }
-      if (typeof obj.globalSeamType === 'string') patch.globalSeamType = obj.globalSeamType;
-      if (typeof obj.weldOverlapWidth === 'number') {
-        patch.weldOverlapWidth = Math.max(7, Math.min(25, obj.weldOverlapWidth));
-      }
-      if (typeof obj.swapSeamRoles === 'boolean') patch.swapSeamRoles = obj.swapSeamRoles;
-      if (typeof obj.stiffenerRibs === 'boolean') patch.stiffenerRibs = obj.stiffenerRibs;
-      if (typeof obj.showFaceLabels === 'boolean') patch.showFaceLabels = obj.showFaceLabels;
-      if (obj.c1 && typeof obj.c1 === 'object' && typeof obj.c1.type === 'string') {
-        patch.c1 = createDefaultEndConnection(obj.c1.type, obj.c1);
-      }
-      if (obj.c2 && typeof obj.c2 === 'object' && typeof obj.c2.type === 'string') {
-        patch.c2 = createDefaultEndConnection(obj.c2.type, obj.c2);
-      }
-      if (Array.isArray(obj.faceFeatures)) {
-        patch.faceFeatures = obj.faceFeatures;
-      }
-
-      onApplyConfig(patch);
-      setJsonStatus('Đã nạp thông số JSON vào mô hình 3D.');
-    } catch {
-      setJsonStatus('Lỗi cú pháp JSON — vui lòng kiểm tra lại.');
+    const res = sanitizeStraightDuctJson(jsonInput, config);
+    if (!res.ok) {
+      setJsonStatus(res.error);
+      return;
     }
+    onApplyConfig(res.patch);
+    setJsonStatus(
+      res.warnings.length > 0
+        ? `Đã nạp JSON (${res.warnings.join(' ')})`
+        : 'Đã nạp thông số JSON vào mô hình 3D.'
+    );
   };
 
   return (

@@ -764,6 +764,7 @@ export interface ReducerAssemblyProps {
   dragSnapStep: FeatureDragSnapStep;
   onDragEndOffset: (offsetX: number, offsetY: number) => void;
   onUpdateFaceFeature?: (featureId: string, patch: Partial<FaceFeatureItem>) => void;
+  onFeatureDragLockedByFlange?: () => void;
   onSelectTarget: (target: SelectionTarget) => void;
   onOpenInspector: (target: NonNullable<SelectionTarget>) => void;
 }
@@ -776,6 +777,7 @@ export function ReducerAssembly({
   dragSnapStep,
   onDragEndOffset,
   onUpdateFaceFeature,
+  onFeatureDragLockedByFlange,
   onSelectTarget,
   onOpenInspector,
 }: ReducerAssemblyProps) {
@@ -793,7 +795,9 @@ export function ReducerAssembly({
   const flangeDragEnabledRef = useRef(flangeDragEnabled);
   const dragSnapStepRef = useRef<FeatureDragSnapStep>(dragSnapStep);
   const onUpdateFaceFeatureRef = useRef(onUpdateFaceFeature);
+  const onFeatureDragLockedRef = useRef(onFeatureDragLockedByFlange);
   const activeFeatureDragCleanupRef = useRef<(() => void) | null>(null);
+  const activeEndDragCleanupRef = useRef<(() => void) | null>(null);
   const suppressClickUntilRef = useRef<number>(0);
 
   useEffect(() => {
@@ -802,7 +806,21 @@ export function ReducerAssembly({
     flangeDragEnabledRef.current = flangeDragEnabled;
     dragSnapStepRef.current = dragSnapStep;
     onUpdateFaceFeatureRef.current = onUpdateFaceFeature;
-  }, [config, selection, flangeDragEnabled, dragSnapStep, onUpdateFaceFeature]);
+    onFeatureDragLockedRef.current = onFeatureDragLockedByFlange;
+  }, [config, selection, flangeDragEnabled, dragSnapStep, onUpdateFaceFeature, onFeatureDragLockedByFlange]);
+
+  // Clean up any active end-flange drag immediately when toggle is turned off or component unmounts (P1-8)
+  useEffect(() => {
+    if (!flangeDragEnabled) {
+      activeEndDragCleanupRef.current?.();
+    }
+  }, [flangeDragEnabled]);
+
+  useEffect(() => {
+    return () => {
+      activeEndDragCleanupRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     const canvasEl = gl.domElement;
@@ -952,30 +970,68 @@ export function ReducerAssembly({
   useEffect(() => {
     return () => {
       pieceSelectedMaterials.forEach((m) => m.dispose());
+    };
+  }, [pieceSelectedMaterials]);
+
+  useEffect(() => {
+    return () => {
       detailSelectedMaterials.forEach((m) => m.dispose());
+    };
+  }, [detailSelectedMaterials]);
+
+  useEffect(() => {
+    return () => {
       endCapMaterials.forEach((m) => m.dispose());
+    };
+  }, [endCapMaterials]);
+
+  useEffect(() => {
+    return () => {
       endCapSelectedMaterials.forEach((m) => m.dispose());
+    };
+  }, [endCapSelectedMaterials]);
+
+  useEffect(() => {
+    return () => {
       collarMaterials.forEach((m) => m.dispose());
+    };
+  }, [collarMaterials]);
+
+  useEffect(() => {
+    return () => {
       collarSelectedMaterials.forEach((m) => m.dispose());
+    };
+  }, [collarSelectedMaterials]);
+
+  useEffect(() => {
+    return () => {
       bracketSelectedMat.dispose();
+    };
+  }, [bracketSelectedMat]);
+
+  useEffect(() => {
+    return () => {
       flangeSelectedMat.dispose();
+    };
+  }, [flangeSelectedMat]);
+
+  useEffect(() => {
+    return () => {
       lcctSelectedMat.dispose();
+    };
+  }, [lcctSelectedMat]);
+
+  useEffect(() => {
+    return () => {
       Object.values(featureHardwareMats).forEach((m) => m.dispose());
+    };
+  }, [featureHardwareMats]);
+
+  useEffect(() => {
+    return () => {
       Object.values(selectedFeatureHardwareMats).forEach((m) => m.dispose());
     };
-  }, [
-    pieceSelectedMaterials,
-    detailSelectedMaterials,
-    endCapMaterials,
-    endCapSelectedMaterials,
-    collarMaterials,
-    collarSelectedMaterials,
-    bracketSelectedMat,
-    flangeSelectedMat,
-    lcctSelectedMat,
-    featureHardwareMats,
-    selectedFeatureHardwareMats,
-  ]);
+  }, [selectedFeatureHardwareMats]);
 
   const baseEdgeOpacity = isTech ? 0.65 : 0.42;
   const baseEdgeMaterial = useMemo(
@@ -1251,11 +1307,14 @@ export function ReducerAssembly({
 
   const handleSelectedFeaturePointerDown = useCallback(
     (e: ThreeEvent<PointerEvent>, featureId: string) => {
-      // Mutual exclusion: when `Kéo thả mặt bích` is ON, flange drag takes strict priority!
-      if (flangeDragEnabledRef.current) return;
       if (e.nativeEvent.button !== 0) return;
       const sel = selectionRef.current;
       if (sel?.kind !== 'feature' || sel.featureId !== featureId) return;
+      // Mutual exclusion: when `Kéo thả mặt bích` is ON, flange drag takes strict priority — show brief notice!
+      if (flangeDragEnabledRef.current) {
+        onFeatureDragLockedRef.current?.();
+        return;
+      }
       const cfg = configRef.current;
       if (cfg.unfoldProgress >= 2 || cfg.explode >= 2) return;
       if (!onUpdateFaceFeatureRef.current) return;
@@ -1282,7 +1341,20 @@ export function ReducerAssembly({
       const ey = new THREE.Vector3(axes.ey[0], axes.ey[1], axes.ey[2]);
       const ez = new THREE.Vector3(axes.ez[0], axes.ez[1], axes.ez[2]);
       const startHitWorld = e.point.clone();
-      const dragPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(ey, startHitWorld);
+
+      // P1-9: Use camera-facing plane containing `ez` for axis-1-only features AND grazing-angle tie_rod views
+      let planeNormal = ey;
+      const camDir = new THREE.Vector3();
+      camera.getWorldDirection(camDir);
+      const isGrazingTieRod =
+        startRes.featureCategory === 'tie_rod' && Math.abs(ey.dot(camDir)) < 0.25;
+      if (startRes.isDragAxis1Only || isGrazingTieRod) {
+        const perp = camDir.clone().addScaledVector(ez, -camDir.dot(ez));
+        if (perp.lengthSq() > 1e-4) {
+          planeNormal = perp.normalize();
+        }
+      }
+      const dragPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(planeNormal, startHitWorld);
 
       const startClientX = e.nativeEvent.clientX;
       const startClientY = e.nativeEvent.clientY;
@@ -1324,7 +1396,7 @@ export function ReducerAssembly({
         if (!raycaster.ray.intersectPlane(dragPlane, hitPt)) return;
 
         deltaW.subVectors(hitPt, startHitWorld);
-        const dLocalX = deltaW.dot(ex) / MM_TO_M;
+        const dLocalX = isGrazingTieRod ? 0 : deltaW.dot(ex) / MM_TO_M;
         const dLocalZ = deltaW.dot(ez) / MM_TO_M;
         const step = dragSnapStepRef.current;
         const liveCfg = configRef.current;
@@ -1401,11 +1473,15 @@ export function ReducerAssembly({
       if (cur.explode > 2 || cur.unfoldProgress > 2) return;
       e.stopPropagation();
 
+      // Always clean up any previous drag session before starting a new one (P1-8)
+      activeEndDragCleanupRef.current?.();
+
       const endZM = (endKey === 'c1' ? cur.L * 0.5 : -cur.L * 0.5) * MM_TO_M;
       dragPlaneRef.current.set(new THREE.Vector3(0, 0, 1), -endZM);
 
       const getPlaneIntersection = (clientX: number, clientY: number): THREE.Vector3 | null => {
         const rect = gl.domElement.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
         ndcRef.current.set(
           ((clientX - rect.left) / rect.width) * 2 - 1,
           -((clientY - rect.top) / rect.height) * 2 + 1
@@ -1425,8 +1501,22 @@ export function ReducerAssembly({
       let moved = false;
       let lastOX = startOX;
       let lastOY = startOY;
+      let rafId: number | null = null;
+      let pendingOffset: { ox: number; oy: number } | null = null;
 
       setOrbitLocked(true);
+
+      const flushPendingOffset = () => {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (pendingOffset) {
+          const { ox, oy } = pendingOffset;
+          pendingOffset = null;
+          onDragEndOffset(ox, oy);
+        }
+      };
 
       const onMove = (ev: PointerEvent) => {
         if (!moved && Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY) < 4) {
@@ -1451,11 +1541,22 @@ export function ReducerAssembly({
         if (Math.abs(snap.offsetX - lastOX) > 0.05 || Math.abs(snap.offsetY - lastOY) > 0.05) {
           lastOX = snap.offsetX;
           lastOY = snap.offsetY;
-          onDragEndOffset(snap.offsetX, snap.offsetY);
+          pendingOffset = { ox: snap.offsetX, oy: snap.offsetY };
+          if (rafId === null) {
+            rafId = requestAnimationFrame(() => {
+              rafId = null;
+              if (pendingOffset) {
+                const { ox, oy } = pendingOffset;
+                pendingOffset = null;
+                onDragEndOffset(ox, oy);
+              }
+            });
+          }
         }
       };
 
-      const onUp = () => {
+      const cleanup = () => {
+        flushPendingOffset();
         window.removeEventListener('pointermove', onMove, true);
         window.removeEventListener('pointerup', onUp, true);
         window.removeEventListener('pointercancel', onUp, true);
@@ -1463,11 +1564,17 @@ export function ReducerAssembly({
         setDragTooltip(null);
         setIsDraggingEnd(false);
         setLiveSnap(null);
+        activeEndDragCleanupRef.current = null;
+      };
+
+      const onUp = () => {
         if (moved) {
           suppressClickUntilRef.current = performance.now() + 180;
         }
+        cleanup();
       };
 
+      activeEndDragCleanupRef.current = cleanup;
       window.addEventListener('pointermove', onMove, true);
       window.addEventListener('pointerup', onUp, true);
       window.addEventListener('pointercancel', onUp, true);

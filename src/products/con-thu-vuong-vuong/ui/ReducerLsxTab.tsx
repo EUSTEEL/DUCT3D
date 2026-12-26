@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Check, ClipboardCopy, FileCode2, Play, Upload } from 'lucide-react';
-import { parseReducerLsx } from '../rules';
+import { parseReducerLsx, sanitizeReducerJson } from '../rules';
 import type { ReducerConfig } from '../types';
 
 interface ReducerLsxTabProps {
@@ -20,6 +20,7 @@ export function ReducerLsxTab({ config, onApplyConfig }: ReducerLsxTabProps) {
   const [copied, setCopied] = useState(false);
   const [jsonText, setJsonText] = useState('');
   const [jsonError, setJsonError] = useState<string | null>(null);
+  const [jsonNotice, setJsonNotice] = useState<string | null>(null);
 
   const handleParse = () => {
     const parsed = parseReducerLsx(rawText, config.sheetMaterial);
@@ -52,15 +53,20 @@ export function ReducerLsxTab({ config, onApplyConfig }: ReducerLsxTabProps) {
   };
 
   const handleImportJson = () => {
-    try {
-      const parsed = JSON.parse(jsonText) as Partial<ReducerConfig>;
-      if (typeof parsed !== 'object' || !parsed) throw new Error('JSON không hợp lệ');
-      setJsonError(null);
-      onApplyConfig(parsed);
-      setJsonText('');
-    } catch {
-      setJsonError('Không đọc được cấu hình JSON — kiểm tra lại cú pháp.');
+    const res = sanitizeReducerJson(jsonText, config);
+    if (!res.ok) {
+      setJsonError(res.error);
+      setJsonNotice(null);
+      return;
     }
+    setJsonError(null);
+    onApplyConfig(res.patch);
+    setJsonNotice(
+      res.warnings.length > 0
+        ? `Đã nạp cấu hình JSON (${res.warnings.join(' ')})`
+        : 'Đã nạp cấu hình JSON vào mô hình 3D.'
+    );
+    setJsonText('');
   };
 
   return (
@@ -137,6 +143,7 @@ export function ReducerLsxTab({ config, onApplyConfig }: ReducerLsxTabProps) {
           className="w-full rounded-lg border border-[#243145] bg-[#0d131d] p-2 font-mono text-[10.5px] text-slate-200 outline-none focus:border-sky-500/60"
         />
         {jsonError && <p className="text-[10.5px] text-red-300">{jsonError}</p>}
+        {jsonNotice && <p className="text-[10.5px] text-emerald-300">{jsonNotice}</p>}
         <button
           type="button"
           disabled={!jsonText.trim()}

@@ -83,7 +83,12 @@ import {
   LsxTab,
   ParamsTab,
 } from './products/ong-vuong-thang';
-import { DEFAULT_PRODUCT_ID, getProductById } from './products/registry';
+import {
+  DEFAULT_PRODUCT_ID,
+  getProductById,
+  PRODUCT_GROUPS,
+  PRODUCT_REGISTRY,
+} from './products/registry';
 
 function createFreshStraightDuctConfig(): DuctConfig {
   return {
@@ -114,6 +119,8 @@ export function App() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [freeMergeNotice, setFreeMergeNotice] = useState<FreeMergeNotice | null>(null);
   const [flangeDragEnabled, setFlangeDragEnabled] = useState<boolean>(false);
+  const [flangeDragLockNotice, setFlangeDragLockNotice] = useState<boolean>(false);
+  const flangeDragLockTimerRef = useRef<number | null>(null);
   const [dragSnapStep, setDragSnapStep] = useState<FeatureDragSnapStep>(10);
   const [focusPartRequest, setFocusPartRequest] = useState<{ partCode: string; seq: number } | null>(
     null
@@ -144,11 +151,31 @@ export function App() {
   const activeProduct = useMemo(() => getProductById(activeProductId), [activeProductId]);
   const isReducer = activeProduct.id === CON_THU_VUONG_VUONG_PRODUCT.id;
 
+  const triggerFlangeDragLockNotice = useCallback(() => {
+    setFlangeDragLockNotice(true);
+    if (flangeDragLockTimerRef.current !== null) {
+      window.clearTimeout(flangeDragLockTimerRef.current);
+    }
+    flangeDragLockTimerRef.current = window.setTimeout(() => {
+      setFlangeDragLockNotice(false);
+      flangeDragLockTimerRef.current = null;
+    }, 3600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (flangeDragLockTimerRef.current !== null) {
+        window.clearTimeout(flangeDragLockTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleSelectProduct = useCallback((productId: string) => {
     const nextProduct = getProductById(productId);
     if (nextProduct.status !== 'active') return;
     setActiveProductId(nextProduct.id);
     setFlangeDragEnabled(false);
+    setFlangeDragLockNotice(false);
     setSelection(null);
     setInspectorOpen(false);
     setContextMenu(null);
@@ -174,6 +201,7 @@ export function App() {
       setConfig(createFreshStraightDuctConfig());
     }
     setFlangeDragEnabled(false);
+    setFlangeDragLockNotice(false);
     setSelection(null);
     setInspectorOpen(false);
     setContextMenu(null);
@@ -186,17 +214,109 @@ export function App() {
     saveWorkshopSettings(workshopSettings);
   }, [workshopSettings]);
 
-  const straightFlatPatternDoc = useMemo(
-    () => buildStraightDuctFlatPattern(config, workshopSettings),
-    [config, workshopSettings]
+  // P1-7: Build 2D FlatPatternDocument ONLY for the active product AND ONLY when structural fields change
+  // (ZERO 2D rebuilds while sliding 3D explode / unfoldProgress or toggling seamState / materialMode / showFaceLabels!)
+  const straightStructural2D = useMemo<DuctConfig>(
+    () => ({
+      ...DEFAULT_DUCT_CONFIG,
+      W: config.W,
+      H: config.H,
+      L: config.L,
+      sheetMaterial: config.sheetMaterial,
+      thickness: config.thickness,
+      autoSplit: config.autoSplit,
+      splitMode: config.splitMode,
+      freeMergeMode: config.freeMergeMode,
+      customEdgeStates: config.customEdgeStates,
+      globalSeamType: config.globalSeamType,
+      weldOverlapWidth: config.weldOverlapWidth,
+      swapSeamRoles: config.swapSeamRoles,
+      seamOverrides: config.seamOverrides,
+      c1: config.c1,
+      c2: config.c2,
+      stiffenerRibs: config.stiffenerRibs,
+      faceFeatures: config.faceFeatures,
+    }),
+    [
+      config.W,
+      config.H,
+      config.L,
+      config.sheetMaterial,
+      config.thickness,
+      config.autoSplit,
+      config.splitMode,
+      config.freeMergeMode,
+      config.customEdgeStates,
+      config.globalSeamType,
+      config.weldOverlapWidth,
+      config.swapSeamRoles,
+      config.seamOverrides,
+      config.c1,
+      config.c2,
+      config.stiffenerRibs,
+      config.faceFeatures,
+    ]
   );
 
-  const reducerFlatPatternDoc = useMemo(
-    () => buildReducerFlatPattern(reducerConfig, workshopSettings),
-    [reducerConfig, workshopSettings]
+  const reducerStructural2D = useMemo<ReducerConfig>(
+    () => ({
+      A: reducerConfig.A,
+      B: reducerConfig.B,
+      C: reducerConfig.C,
+      D: reducerConfig.D,
+      L: reducerConfig.L,
+      offsetX: reducerConfig.offsetX,
+      offsetY: reducerConfig.offsetY,
+      sheetMaterial: reducerConfig.sheetMaterial,
+      thickness: reducerConfig.thickness,
+      autoSplit: reducerConfig.autoSplit,
+      splitMode: reducerConfig.splitMode,
+      globalSeamType: reducerConfig.globalSeamType,
+      weldOverlapWidth: reducerConfig.weldOverlapWidth,
+      swapSeamRoles: reducerConfig.swapSeamRoles,
+      seamOverrides: reducerConfig.seamOverrides,
+      c1: reducerConfig.c1,
+      c2: reducerConfig.c2,
+      squareTransitions: reducerConfig.squareTransitions,
+      stiffenerRibs: reducerConfig.stiffenerRibs,
+      faceFeatures: reducerConfig.faceFeatures,
+      explode: 0,
+      unfoldProgress: 0,
+      seamState: 'seamed',
+      materialMode: 'realistic',
+      showFaceLabels: true,
+    }),
+    [
+      reducerConfig.A,
+      reducerConfig.B,
+      reducerConfig.C,
+      reducerConfig.D,
+      reducerConfig.L,
+      reducerConfig.offsetX,
+      reducerConfig.offsetY,
+      reducerConfig.sheetMaterial,
+      reducerConfig.thickness,
+      reducerConfig.autoSplit,
+      reducerConfig.splitMode,
+      reducerConfig.globalSeamType,
+      reducerConfig.weldOverlapWidth,
+      reducerConfig.swapSeamRoles,
+      reducerConfig.seamOverrides,
+      reducerConfig.c1,
+      reducerConfig.c2,
+      reducerConfig.squareTransitions,
+      reducerConfig.stiffenerRibs,
+      reducerConfig.faceFeatures,
+    ]
   );
 
-  const flatPatternDoc = isReducer ? reducerFlatPatternDoc : straightFlatPatternDoc;
+  const flatPatternDoc = useMemo(
+    () =>
+      isReducer
+        ? buildReducerFlatPattern(reducerStructural2D, workshopSettings)
+        : buildStraightDuctFlatPattern(straightStructural2D, workshopSettings),
+    [isReducer, reducerStructural2D, straightStructural2D, workshopSettings]
+  );
 
   // Reducer-specific state callbacks (100% isolated from straight duct state; auto-enforces dynamic L_min)
   const handlePatchReducerConfig = useCallback((patch: Partial<ReducerConfig>) => {
@@ -1123,6 +1243,8 @@ export function App() {
       {sidebarOpen && (
         <LeftSidebar
           activeProduct={activeProduct}
+          productGroups={PRODUCT_GROUPS}
+          products={PRODUCT_REGISTRY}
           onSelectProduct={handleSelectProduct}
           activeTab={activeTab}
           onSelectTab={setActiveTab}
@@ -1230,6 +1352,39 @@ export function App() {
             isSplit ? 'grid grid-cols-1 lg:grid-cols-2' : 'flex'
           }`}
         >
+          {/* Brief notice when hole/feature dragging is locked by active Kéo thả mặt bích mode (P1-9) */}
+          {isReducer && flangeDragEnabled && flangeDragLockNotice && (
+            <div
+              id="flange-drag-lock-toast"
+              role="status"
+              className="absolute top-2.5 left-1/2 z-50 flex max-w-[94%] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-amber-500/50 bg-[#1a150b]/96 px-3.5 py-2 text-xs text-amber-100 shadow-2xl backdrop-blur-md"
+            >
+              <Move className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span className="font-medium">
+                Đang bật Kéo thả mặt bích — tắt để kéo lỗ / phụ kiện trên 3D.
+              </span>
+              <button
+                id="btn-toast-disable-flange-drag"
+                type="button"
+                onClick={() => {
+                  setFlangeDragEnabled(false);
+                  setFlangeDragLockNotice(false);
+                }}
+                className="rounded-md bg-amber-500/25 px-2 py-0.5 text-[11px] font-semibold text-amber-100 ring-1 ring-amber-400/55 transition-colors hover:bg-amber-500/40"
+              >
+                Tắt kéo mặt bích
+              </button>
+              <button
+                type="button"
+                onClick={() => setFlangeDragLockNotice(false)}
+                aria-label="Đóng thông báo"
+                className="rounded p-0.5 text-amber-300 hover:bg-amber-500/20 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Smart Auto-Resolve Info Toast for Face–Edge Free-Merge Mode */}
           {!isReducer && freeMergeNotice && (
             <div
@@ -1297,6 +1452,7 @@ export function App() {
                   dragSnapStep={dragSnapStep}
                   onDragEndOffset={handleDragReducerEndOffset}
                   onUpdateFaceFeature={handleUpdateReducerFaceFeature}
+                  onFeatureDragLockedByFlange={triggerFlangeDragLockNotice}
                   onSelectTarget={handleSelectTarget}
                   onOpenInspector={handleOpenInspector}
                 />

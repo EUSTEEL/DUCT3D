@@ -1226,6 +1226,31 @@ export function buildReducerFlatPattern(
             return { minX: b.uStart + sh + shiftX, maxX: b.uEnd + sh + shiftX };
           }
         );
+        // P1-9: Scale opposite-face tie_rod 2D drag along Z by primary/current L_dev ratio
+        // so dragging on a sloped or flat opposite wall tracks the cursor 1:1 with zero drift!
+        for (let ci = 0; ci < proj.innerContours.length; ci++) {
+          const ic = proj.innerContours[ci];
+          const rf = wallFeatures[ci];
+          if (
+            rf &&
+            rf.featureCategory === 'tie_rod' &&
+            rf.isOppositeProjection &&
+            ic.faceUnitZ &&
+            (rf.item.face === 'top' ||
+              rf.item.face === 'bottom' ||
+              rf.item.face === 'left' ||
+              rf.item.face === 'right')
+          ) {
+            const ownerProf = computeWallProfileBreakdown(rf.item.face, config, transitions);
+            const zScale = ownerProf.totalDevelopedLengthMm / Math.max(1, p.totalDevelopedLengthMm);
+            if (Math.abs(zScale - 1) > 1e-4) {
+              ic.faceUnitZ = {
+                x: Math.round(ic.faceUnitZ.x * zScale * 1000) / 1000,
+                y: Math.round(ic.faceUnitZ.y * zScale * 1000) / 1000,
+              };
+            }
+          }
+        }
         innerContours.push(...proj.innerContours);
         dimensions.push(...proj.dimensions);
         for (const rf of wallFeatures) {
@@ -1245,6 +1270,32 @@ export function buildReducerFlatPattern(
     const leftAllowInfo = getWallSeamAllowance(leftSeam, leftWall);
     const rightAllowInfo = getWallSeamAllowance(rightSeam, rightWall);
     const subtitle = `${walls.map((w) => WALL_LABELS[w]).join(' + ')} • ${leftAllowInfo.label} / ${rightAllowInfo.label}`;
+
+    // P1-9: Exact slanted seam hit polygons following tapered/stepped reducer side edges
+    const buildSeamHitPoly = (
+      edgePolyline: readonly Point2D[],
+      inwardSignX: 1 | -1,
+      seamAllowMm: number
+    ): Point2D[] => {
+      if (edgePolyline.length < 2) return [];
+      const outBand = Math.max(18, seamAllowMm + 4);
+      const inBand = 16;
+      const outerSide = edgePolyline.map((pt) => ({
+        x: Math.round((pt.x + shiftX - inwardSignX * outBand) * 100) / 100,
+        y: Math.round((pt.y + shiftY) * 100) / 100,
+      }));
+      const innerSide = [...edgePolyline].reverse().map((pt) => ({
+        x: Math.round((pt.x + shiftX + inwardSignX * inBand) * 100) / 100,
+        y: Math.round((pt.y + shiftY) * 100) / 100,
+      }));
+      return [...outerSide, ...innerSide];
+    };
+    const leftSeamHitPolygon = buildSeamHitPoly(
+      [...leftEdgePolyBottomUp].reverse(),
+      1,
+      leftAllowInfo.allowance
+    );
+    const rightSeamHitPolygon = buildSeamHitPoly(rightEdgePoly, -1, rightAllowInfo.allowance);
 
     const grossAreaM2 = computePolygonAreaMm2(polygon) / 1_000_000;
     const areaM2 = Math.max(0, grossAreaM2 - cutoutAreaM2);
@@ -1272,6 +1323,8 @@ export function buildReducerFlatPattern(
       isEndCap: false,
       leftCornerId: topo.startCorner,
       rightCornerId: topo.endCorner,
+      leftSeamHitPolygon,
+      rightSeamHitPolygon,
       bodyTopY,
       bodyBottomY: bodyBotY,
       widthMm,

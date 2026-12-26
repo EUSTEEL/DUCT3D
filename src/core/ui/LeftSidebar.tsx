@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react';
 import { FileSpreadsheet, FileText, PanelLeftClose, SlidersHorizontal } from 'lucide-react';
 import type { SidebarTab } from '../types/duct';
-import type { ProductDefinition } from '../types/product';
+import type { ProductDefinition, ProductGroupMeta } from '../types/product';
 import { ProductSelector } from './ProductSelector';
 
 interface LeftSidebarProps {
   activeProduct: ProductDefinition;
+  productGroups: readonly ProductGroupMeta[];
+  products: readonly ProductDefinition[];
   onSelectProduct: (productId: string) => void;
   activeTab: SidebarTab;
   onSelectTab: (tab: SidebarTab) => void;
@@ -17,6 +19,8 @@ interface LeftSidebarProps {
 
 export function LeftSidebar({
   activeProduct,
+  productGroups,
+  products,
   onSelectProduct,
   activeTab,
   onSelectTab,
@@ -63,9 +67,11 @@ export function LeftSidebar({
         </div>
       </div>
 
-      {/* Compact Branching Product Selector (driven automatically by products/registry.ts) */}
+      {/* Compact Branching Product Selector (injected from App / products/registry.ts) */}
       <ProductSelector
         activeProductId={activeProduct.id}
+        groups={productGroups}
+        products={products}
         onSelectProduct={onSelectProduct}
       />
 

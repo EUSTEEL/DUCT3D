@@ -206,6 +206,9 @@ export interface FlatPatternPiece {
   /** Active longitudinal seam corner IDs at Left (x=0) and Right (x=widthMm) edges of linear body pieces */
   leftCornerId?: 'TL' | 'TR' | 'BR' | 'BL';
   rightCornerId?: 'TL' | 'TR' | 'BR' | 'BL';
+  /** Optional slanted seam hit polygons (piece-local mm) for tapered/stepped reducer pieces */
+  leftSeamHitPolygon?: Point2D[];
+  rightSeamHitPolygon?: Point2D[];
   /** Body Y boundaries inside piece-local coordinates (for 2D end C2/C1 interactive hit zones) */
   bodyTopY?: number;
   bodyBottomY?: number;

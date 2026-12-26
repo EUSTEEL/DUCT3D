@@ -1,24 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, FolderTree, Lock } from 'lucide-react';
-import {
-  PRODUCT_GROUPS,
-  PRODUCT_REGISTRY,
-  getProductById,
-} from '../../products/registry';
-import type { ProductDefinition, ProductGroupId } from '../types/product';
+import type {
+  ProductDefinition,
+  ProductGroupId,
+  ProductGroupMeta,
+} from '../types/product';
 
 interface ProductSelectorProps {
   activeProductId: string;
+  groups: readonly ProductGroupMeta[];
+  products: readonly ProductDefinition[];
   onSelectProduct: (productId: string) => void;
 }
 
 /**
  * Compact branching product-tree selector embedded cleanly in `LeftSidebar`.
- * Automatically reads the 7 product groups, items, status badges, and capabilities
- * directly from `src/products/registry.ts`.
+ * Receives `groups` and `products` via props so `src/core/` stays 100% decoupled from `src/products/`.
  */
 export function ProductSelector({
   activeProductId,
+  groups,
+  products,
   onSelectProduct,
 }: ProductSelectorProps) {
   const [open, setOpen] = useState(false);
@@ -33,23 +35,26 @@ export function ProductSelector({
   });
   const rootRef = useRef<HTMLDivElement | null>(null);
 
-  const activeProduct = useMemo(() => getProductById(activeProductId), [activeProductId]);
+  const activeProduct = useMemo(
+    () => products.find((p) => p.id === activeProductId) ?? products[0],
+    [activeProductId, products]
+  );
 
   const groupedProducts = useMemo(() => {
     const map = new Map<ProductGroupId, ProductDefinition[]>();
-    for (const g of PRODUCT_GROUPS) map.set(g.id, []);
-    for (const prod of PRODUCT_REGISTRY) {
+    for (const g of groups) map.set(g.id, []);
+    for (const prod of products) {
       const list = map.get(prod.group);
       if (list) list.push(prod);
     }
-    return [...PRODUCT_GROUPS]
+    return [...groups]
       .sort((a, b) => a.order - b.order)
       .map((g) => ({
         group: g,
         items: map.get(g.id) ?? [],
       }))
       .filter((entry) => entry.items.length > 0);
-  }, []);
+  }, [groups, products]);
 
   useEffect(() => {
     if (!open) return;
@@ -92,7 +97,7 @@ export function ProductSelector({
           <FolderTree className="h-3.5 w-3.5 shrink-0 text-sky-400" />
           <div className="min-w-0">
             <div className="truncate text-xs font-semibold text-slate-100">
-              {activeProduct.name}
+              {activeProduct?.name ?? ''}
             </div>
           </div>
         </div>
@@ -112,9 +117,9 @@ export function ProductSelector({
           className="cad-scroll absolute right-3 left-3 z-40 mt-1.5 max-h-[420px] overflow-y-auto rounded-xl border border-[#2b3c56] bg-[#0d141f]/98 p-1.5 shadow-2xl backdrop-blur-md"
         >
           <div className="mb-1 flex items-center justify-between px-2 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-            <span>Danh mục sản phẩm ({PRODUCT_GROUPS.length} nhóm)</span>
+            <span>Danh mục sản phẩm ({groups.length} nhóm)</span>
             <span className="font-mono text-[9.5px] text-emerald-300">
-              {PRODUCT_REGISTRY.filter((p) => p.status === 'active').length} sẵn sàng
+              {products.filter((p) => p.status === 'active').length} sẵn sàng
             </span>
           </div>
 

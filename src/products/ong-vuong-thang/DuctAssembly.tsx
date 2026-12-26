@@ -767,7 +767,7 @@ export function DuctAssembly({
       explode: 0,
       unfoldProgress: 0,
       stiffenerRibs,
-      showFaceLabels,
+      showFaceLabels: true,
       materialMode: 'realistic',
       faceFeatures,
     };
@@ -787,7 +787,6 @@ export function DuctAssembly({
     c1,
     c2,
     stiffenerRibs,
-    showFaceLabels,
     faceFeatures,
     ribPitchMm,
   ]);

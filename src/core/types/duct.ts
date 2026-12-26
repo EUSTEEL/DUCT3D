@@ -1,4 +1,4 @@
-import type { FaceFeatureItem } from '../../addons/face-features/types';
+import type { FaceFeatureItem } from './faceFeature';
 
 export type SheetMaterialType = 'galvanized' | 'inox';
 
