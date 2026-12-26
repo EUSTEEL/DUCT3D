@@ -41,7 +41,10 @@
   - `src/addons/face-features/rules.ts` — Quy tắc Phân hệ 8 (Gắn mặt & Gia cường) dùng chung cho nhiều sản phẩm.
 - **Rào chắn nghiệp vụ bất biến:**
   - Xem chi tiết tại `docs/ARCHITECTURE.md`, `docs/01_SPEC_CORE.md` và `REF_NOTES.md`.
-  - Giữ kiến trúc 3 lớp cắm–rút (`src/core/` độc lập, import một chiều; `src/products/` và `src/addons/` cắm–rút).
+  - Giữ kiến trúc 3 lớp cắm–rút tuyệt đối (**0 import ngược** từ `src/core/` sang `src/addons/` hoặc `src/products/`; kiểm chứng bằng `rg`).
+  - Cảnh báo va chạm bích `TDC/TDF` Côn thu dốc (`α > 18.8°`): **chỉ tư vấn + nút 1-click bật `Mặt chuyển vuông`**, tuyệt đối không tự ép thay đổi cấu hình.
+  - Tính `S Phôi` mảnh gộp 5–6 mặt theo **diện tích đa giác tôn thực (Shoelace)**, vẫn giữ kiểm tra khổ tấm theo khung bao chữ nhật.
+  - Mọi dữ liệu JSON nhập vào phải qua sanitizer thuần (`sanitizeStraightDuctJson` / `sanitizeReducerJson`); trong Three.js luôn tách riêng từng `useEffect` `dispose()` theo từng `useMemo` vật liệu.
   - Dùng đúng nhãn tiếng Việt chuẩn trên giao diện: `Kết nối 1`, `Kết nối 2`, `Trên – Trái`, `Trên – Phải`, `Dưới – Trái`, `Dưới – Phải`.
   - Tuyệt đối không dùng các từ khóa bị cấm trên UI: `SVG`, `kg`, `cửa gió`, `van gió`, `Hàn chồng`, `xước mịn`, `xước mờ`.
 - **Quy trình Preview & Phát hành bắt buộc (GitHub Pages — áp dụng riêng cho repo này):**
@@ -58,6 +61,7 @@
        - Build cập nhật trang công khai chính `https://eusteel.github.io/DUCT3D/`.
        - Xóa sạch thư mục `preview/` trên nhánh `gh-pages` (về 404).
 - **Lệnh kiểm chứng chuẩn:**
+  - `npm test` (`vitest run`, bắt buộc pass 100%)
   - `npm run lint` (`oxlint`)
   - `npm run build` (`tsc -b && vite build`, bắt buộc **0 lỗi**)
   - `npx vite build --base=/DUCT3D/preview/` (build bản xem thử GitHub Pages)
