@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { ContactShadows, Environment, Grid, Lightformer, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { MM_TO_M } from '../constants';
 import type { CameraPreset, DuctConfig, SelectionTarget } from '../types/duct';
 import {
@@ -11,6 +18,8 @@ import {
   SceneOrbitLockContext,
   type SceneDragTooltipState,
 } from './sceneContext';
+
+type OrbitControlsHandle = ComponentRef<typeof OrbitControls>;
 
 export interface CameraCommand {
   preset: CameraPreset;
@@ -30,7 +39,7 @@ interface DuctSceneProps {
 interface CameraControllerProps {
   config: DuctConfig;
   cameraCommand: CameraCommand;
-  orbitControlsRef: MutableRefObject<OrbitControlsImpl | null>;
+  orbitControlsRef: RefObject<OrbitControlsHandle | null>;
 }
 
 function computePresetPose(
@@ -185,7 +194,8 @@ function CameraRig({ config, cameraCommand, orbitControlsRef }: CameraController
 
   useFrame((_, delta) => {
     if (!animRef.current.active || !controlsRef.current) return;
-    const alpha = Math.min(1, delta * 10.5);
+    const dt = Math.min(0.05, delta);
+    const alpha = Math.min(1, dt * 10.5);
     camera.position.lerp(animRef.current.targetPos, alpha);
     controlsRef.current.target.lerp(animRef.current.targetLook, alpha);
     controlsRef.current.update();
@@ -226,7 +236,7 @@ export function DuctScene({
   onOpenContextMenu,
   children,
 }: DuctSceneProps) {
-  const orbitControlsRef = useRef<OrbitControlsImpl | null>(null);
+  const orbitControlsRef = useRef<OrbitControlsHandle | null>(null);
   const [dragTooltip, setDragTooltip] = useState<SceneDragTooltipState | null>(null);
 
   const handleSetOrbitLocked = useCallback((locked: boolean) => {
@@ -250,6 +260,16 @@ export function DuctScene({
     Math.max(config.W, config.H, config.L) * MM_TO_M * 2.2,
     (config.unfoldProgress / 100) * unfoldedSpanM * 1.4
   );
+
+  // Debounce ContactShadows key so continuous W/H/L edits don't tear down & reallocate WebGLRenderTargets every tick
+  const rawContactShadowKey = `${config.W}-${config.H}-${config.L}-${config.splitMode}-${config.freeMergeMode ? 'fm' : 'std'}-${config.c1.type}-${config.c2.type}`;
+  const [contactShadowKey, setContactShadowKey] = useState(rawContactShadowKey);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setContactShadowKey(rawContactShadowKey);
+    }, 140);
+    return () => window.clearTimeout(timer);
+  }, [rawContactShadowKey]);
 
   // Track right-button pointer movement so OrbitControls right-drag Pan still works 100%,
   // while a crisp stationary right-click (< 4px move) opens the CAD Context Menu cleanly
@@ -321,7 +341,7 @@ export function DuctScene({
     >
       <Canvas
         frameloop={active ? 'always' : 'never'}
-        shadows
+        shadows="percentage"
         dpr={[1, 2]}
         camera={{ fov: 36, near: 0.005, far: 80, position: [1.0, 0.65, 1.3] }}
         onPointerMissed={(e) => {
@@ -450,7 +470,7 @@ export function DuctScene({
         />
 
         <ContactShadows
-          key={`${config.W}-${config.H}-${config.L}-${config.splitMode}-${config.freeMergeMode ? 'fm' : 'std'}-${config.c1.type}-${config.c2.type}`}
+          key={contactShadowKey}
           position={[0, floorY + 0.002, 0]}
           opacity={0.42}
           scale={shadowExtent * 2.2}

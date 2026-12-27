@@ -487,7 +487,7 @@ export function createDuctMaterialSet(): DuctMaterialSet {
     color: new THREE.Color('#d3dde8'),
     roughnessMap: inoxTex.roughnessMap,
     metalness: 0.84,
-    roughness: 0.32,
+    roughness: 1.0,
     envMapIntensity: 1.35,
     ...commonOffset,
   });
@@ -507,7 +507,7 @@ export function createDuctMaterialSet(): DuctMaterialSet {
     bumpMap: galvTex.bumpMap,
     bumpScale: 0.0005,
     metalness: 0.80,
-    roughness: 0.44,
+    roughness: 1.0,
     envMapIntensity: 1.18,
     ...commonOffset,
   });

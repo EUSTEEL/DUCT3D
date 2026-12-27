@@ -385,6 +385,7 @@ function ReducerHingeBranch({
             <mesh
               geometry={node.geometry}
               material={meshMaterials}
+              dispose={null}
               castShadow
               receiveShadow
               onPointerDown={
@@ -398,7 +399,7 @@ function ReducerHingeBranch({
             />
           )}
           {node.edgesGeometry && (
-            <lineSegments geometry={node.edgesGeometry} material={baseEdgeMaterial} />
+            <lineSegments geometry={node.edgesGeometry} material={baseEdgeMaterial} dispose={null} />
           )}
           {showFaceLabels && node.faceLabel && (
             <InnerFaceDecal
@@ -1064,10 +1065,20 @@ export function ReducerAssembly({
   useEffect(() => {
     return () => {
       baseEdgeMaterial.dispose();
+    };
+  }, [baseEdgeMaterial]);
+
+  useEffect(() => {
+    return () => {
       accessoryEdgeMaterial.dispose();
+    };
+  }, [accessoryEdgeMaterial]);
+
+  useEffect(() => {
+    return () => {
       collarEdgeMaterial.dispose();
     };
-  }, [baseEdgeMaterial, accessoryEdgeMaterial, collarEdgeMaterial]);
+  }, [collarEdgeMaterial]);
 
   // Build static 3D rig ONLY when structural parameters or faceFeatures change
   // (ZERO rebuilds during explode / unfold / seamState!)
@@ -1748,6 +1759,7 @@ export function ReducerAssembly({
             <mesh
               geometry={acc.geometry}
               material={getAccessoryMaterial(acc.kind, isSelected)}
+              dispose={null}
               castShadow={acc.kind !== 'lcct_mesh' && config.unfoldProgress < 5}
               receiveShadow={acc.kind !== 'lcct_mesh'}
               onPointerDown={
@@ -1760,7 +1772,7 @@ export function ReducerAssembly({
               onPointerUp={(e) => handleContextTarget(e, target)}
             />
             {acc.edgesGeometry && (
-              <lineSegments geometry={acc.edgesGeometry} material={accessoryEdgeMaterial} />
+              <lineSegments geometry={acc.edgesGeometry} material={accessoryEdgeMaterial} dispose={null} />
             )}
             {config.showFaceLabels &&
               acc.faceLabels?.map((lbl) => (
@@ -1854,6 +1866,7 @@ export function ReducerAssembly({
             <mesh
               geometry={collar.geometry}
               material={isCollarSelected ? collarSelectedMaterials : collarMaterials}
+              dispose={null}
               castShadow={config.unfoldProgress < 5}
               receiveShadow
               onPointerDown={(e) => handleSelectedFeaturePointerDown(e, collar.featureId)}
@@ -1871,13 +1884,14 @@ export function ReducerAssembly({
               onPointerUp={(e) => handleContextTarget(e, featTarget)}
             />
             {collar.edgesGeometry && (
-              <lineSegments geometry={collar.edgesGeometry} material={collarEdgeMaterial} />
+              <lineSegments geometry={collar.edgesGeometry} material={collarEdgeMaterial} dispose={null} />
             )}
             {collar.subAccessories.map((sa) => (
               <group key={sa.id} name={sa.id}>
                 <mesh
                   geometry={sa.geometry}
                   material={getFeatureSubmeshMaterial(sa.materialKind, isCollarSelected)}
+                  dispose={null}
                   castShadow={sa.materialKind !== 'lcct_mesh' && config.unfoldProgress < 5}
                   receiveShadow
                   onPointerDown={(e) => handleSelectedFeaturePointerDown(e, collar.featureId)}
@@ -1895,7 +1909,7 @@ export function ReducerAssembly({
                   onPointerUp={(e) => handleContextTarget(e, featTarget)}
                 />
                 {sa.edgesGeometry && (
-                  <lineSegments geometry={sa.edgesGeometry} material={collarEdgeMaterial} />
+                  <lineSegments geometry={sa.edgesGeometry} material={collarEdgeMaterial} dispose={null} />
                 )}
               </group>
             ))}
@@ -1914,6 +1928,7 @@ export function ReducerAssembly({
                     <mesh
                       geometry={am.geometry}
                       material={getFeatureSubmeshMaterial(am.materialKind, isCollarSelected)}
+                      dispose={null}
                       castShadow={config.unfoldProgress < 5}
                       receiveShadow
                       onPointerDown={(e) => handleSelectedFeaturePointerDown(e, collar.featureId)}
@@ -1931,7 +1946,7 @@ export function ReducerAssembly({
                       onPointerUp={(e) => handleContextTarget(e, featTarget)}
                     />
                     {am.edgesGeometry && (
-                      <lineSegments geometry={am.edgesGeometry} material={collarEdgeMaterial} />
+                      <lineSegments geometry={am.edgesGeometry} material={collarEdgeMaterial} dispose={null} />
                     )}
                   </group>
                 ))}
@@ -1948,6 +1963,7 @@ export function ReducerAssembly({
             key={wb.id}
             geometry={wb.geometry}
             material={weldMat}
+            dispose={null}
             onClick={(e) => handleClickTarget(e, { kind: 'seam', cornerId: wb.cornerId })}
             onDoubleClick={(e) =>
               handleDoubleClickTarget(e, { kind: 'seam', cornerId: wb.cornerId })

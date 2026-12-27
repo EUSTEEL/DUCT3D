@@ -391,6 +391,7 @@ function HingeBranch({
       <mesh
         geometry={node.geometry}
         material={meshMaterials}
+        dispose={null}
         castShadow
         receiveShadow
         onClick={(e) => onClickTarget(e, target)}
@@ -398,7 +399,7 @@ function HingeBranch({
         onPointerUp={(e) => onContextTarget(e, target)}
       />
       {node.edgesGeometry && (
-        <lineSegments geometry={node.edgesGeometry} material={baseEdgeMaterial} />
+        <lineSegments geometry={node.edgesGeometry} material={baseEdgeMaterial} dispose={null} />
       )}
       {node.children.map((child) => (
         <HingeBranch
@@ -486,13 +487,14 @@ function WallBranch({
       <mesh
         geometry={node.geometry}
         material={wallMaterials}
+        dispose={null}
         castShadow
         receiveShadow
         onClick={(e) => onClickTarget(e, pieceTarget)}
         onDoubleClick={(e) => onDoubleClickTarget(e, pieceTarget)}
         onPointerUp={(e) => onContextTarget(e, pieceTarget)}
       />
-      <lineSegments geometry={node.edgesGeometry} material={edgeMaterial} />
+      <lineSegments geometry={node.edgesGeometry} material={edgeMaterial} dispose={null} />
 
       {showFaceLabels && (
         <InnerFaceDecal
@@ -1097,10 +1099,20 @@ export function DuctAssembly({
   useEffect(() => {
     return () => {
       edgeMaterial.dispose();
+    };
+  }, [edgeMaterial]);
+
+  useEffect(() => {
+    return () => {
       accessoryEdgeMaterial.dispose();
+    };
+  }, [accessoryEdgeMaterial]);
+
+  useEffect(() => {
+    return () => {
       collarEdgeMaterial.dispose();
     };
-  }, [edgeMaterial, accessoryEdgeMaterial, collarEdgeMaterial]);
+  }, [collarEdgeMaterial]);
 
   const getAccessoryMaterial = (kind: AccessoryKind, highlighted: boolean) => {
     switch (kind) {
@@ -1612,6 +1624,7 @@ export function DuctAssembly({
               name={bead.id}
               geometry={bead.geometry}
               material={isBeadSelected ? selectedWeldBeadMat : weldBeadMat}
+              dispose={null}
               castShadow
               onClick={(e) => handleClickTarget(e, seamTarget)}
               onDoubleClick={(e) => handleDoubleClickTarget(e, seamTarget)}
@@ -1656,6 +1669,7 @@ export function DuctAssembly({
             <mesh
               geometry={acc.geometry}
               material={getAccessoryMaterial(acc.kind, isAccHighlighted)}
+              dispose={null}
               castShadow={acc.kind !== 'lcct_mesh' && config.unfoldProgress < 5}
               receiveShadow
               onClick={accTarget ? (e) => handleClickTarget(e, accTarget) : undefined}
@@ -1663,7 +1677,7 @@ export function DuctAssembly({
               onPointerUp={accTarget ? (e) => onContextMenuTarget(e, accTarget) : undefined}
             />
             {acc.edgesGeometry && (
-              <lineSegments geometry={acc.edgesGeometry} material={accessoryEdgeMaterial} />
+              <lineSegments geometry={acc.edgesGeometry} material={accessoryEdgeMaterial} dispose={null} />
             )}
             {showFaceLabels &&
               acc.faceLabels &&
@@ -1758,6 +1772,7 @@ export function DuctAssembly({
             <mesh
               geometry={collar.geometry}
               material={isCollarSelected ? collarSelectedMaterials : collarMaterials}
+              dispose={null}
               castShadow={config.unfoldProgress < 5}
               receiveShadow
               onPointerDown={(e) => handleSelectedFeaturePointerDown(e, collar.featureId)}
@@ -1775,13 +1790,14 @@ export function DuctAssembly({
               onPointerUp={(e) => onContextMenuTarget(e, featTarget)}
             />
             {collar.edgesGeometry && (
-              <lineSegments geometry={collar.edgesGeometry} material={collarEdgeMaterial} />
+              <lineSegments geometry={collar.edgesGeometry} material={collarEdgeMaterial} dispose={null} />
             )}
             {collar.subAccessories.map((sa) => (
               <group key={sa.id} name={sa.id}>
                 <mesh
                   geometry={sa.geometry}
                   material={getFeatureSubmeshMaterial(sa.materialKind, isCollarSelected)}
+                  dispose={null}
                   castShadow={sa.materialKind !== 'lcct_mesh' && config.unfoldProgress < 5}
                   receiveShadow
                   onPointerDown={(e) => handleSelectedFeaturePointerDown(e, collar.featureId)}
@@ -1799,7 +1815,7 @@ export function DuctAssembly({
                   onPointerUp={(e) => onContextMenuTarget(e, featTarget)}
                 />
                 {sa.edgesGeometry && (
-                  <lineSegments geometry={sa.edgesGeometry} material={collarEdgeMaterial} />
+                  <lineSegments geometry={sa.edgesGeometry} material={collarEdgeMaterial} dispose={null} />
                 )}
               </group>
             ))}
@@ -1818,6 +1834,7 @@ export function DuctAssembly({
                     <mesh
                       geometry={am.geometry}
                       material={getFeatureSubmeshMaterial(am.materialKind, isCollarSelected)}
+                      dispose={null}
                       castShadow={config.unfoldProgress < 5}
                       receiveShadow
                       onPointerDown={(e) => handleSelectedFeaturePointerDown(e, collar.featureId)}
@@ -1835,7 +1852,7 @@ export function DuctAssembly({
                       onPointerUp={(e) => onContextMenuTarget(e, featTarget)}
                     />
                     {am.edgesGeometry && (
-                      <lineSegments geometry={am.edgesGeometry} material={collarEdgeMaterial} />
+                      <lineSegments geometry={am.edgesGeometry} material={collarEdgeMaterial} dispose={null} />
                     )}
                   </group>
                 ))}
