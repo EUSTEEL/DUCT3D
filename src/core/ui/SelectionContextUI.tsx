@@ -212,6 +212,8 @@ export interface SelectionContextUIProps {
   /** Optional capability allowlist — when omitted, all 9 straight-duct feature kinds are shown */
   allowedFeatureKinds?: readonly AddFaceFeatureKind[];
   renderFeatureInspector?: (featureId: string) => ReactNode;
+  /** 'both' (legacy floating card) | 'context-menu-only' (fixed menu + Esc) | 'inspector-dock-body' (embedded in RightInspectorDock) */
+  renderMode?: 'both' | 'context-menu-only' | 'inspector-dock-body';
 }
 
 export function SelectionContextUI(props: SelectionContextUIProps) {
@@ -222,10 +224,12 @@ export function SelectionContextUI(props: SelectionContextUIProps) {
     onCloseContextMenu,
     onSelectTarget,
     onCloseInspector,
+    renderMode = 'both',
   } = props;
 
-  // Close ContextMenu -> Floating Inspector -> Selection cleanly on Esc key
+  // Close ContextMenu -> Right Inspector Dock -> Selection cleanly on Esc key (once, from context-menu / both layer)
   useEffect(() => {
+    if (renderMode === 'inspector-dock-body') return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (contextMenu) {
@@ -238,14 +242,20 @@ export function SelectionContextUI(props: SelectionContextUIProps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [contextMenu, inspectorOpen, selection, onCloseContextMenu, onCloseInspector, onSelectTarget]);
+  }, [renderMode, contextMenu, inspectorOpen, selection, onCloseContextMenu, onCloseInspector, onSelectTarget]);
 
-  // Skip heavy fold-graph / seam / blank calculations while neither overlay is open
-  if (!contextMenu && !(inspectorOpen && selection)) {
-    return null;
+  // Skip heavy fold-graph / seam / blank calculations while nothing in this mode needs rendering
+  if (renderMode === 'context-menu-only') {
+    if (!contextMenu) return null;
+  } else if (renderMode === 'inspector-dock-body') {
+    if (!selection) return null;
+  } else {
+    if (!contextMenu && !(inspectorOpen && selection)) {
+      return null;
+    }
   }
 
-  return <SelectionContextUIBody {...props} />;
+  return <SelectionContextUIBody {...props} renderMode={renderMode} />;
 }
 
 function SelectionContextUIBody({
@@ -271,13 +281,14 @@ function SelectionContextUIBody({
   onDeleteFaceFeature,
   allowedFeatureKinds,
   renderFeatureInspector,
+  renderMode = 'both',
 }: SelectionContextUIProps) {
   const isFeatureAllowed = (k: AddFaceFeatureKind): boolean =>
     !allowedFeatureKinds || allowedFeatureKinds.includes(k);
 
   // Dismiss ContextMenu on any outside pointerdown
   useEffect(() => {
-    if (!contextMenu) return;
+    if (renderMode === 'inspector-dock-body' || !contextMenu) return;
     const onDown = (e: PointerEvent) => {
       const el = e.target as Element | null;
       if (el?.closest?.('#cad-context-menu')) return;
@@ -285,7 +296,7 @@ function SelectionContextUIBody({
     };
     window.addEventListener('pointerdown', onDown, true);
     return () => window.removeEventListener('pointerdown', onDown, true);
-  }, [contextMenu, onCloseContextMenu]);
+  }, [renderMode, contextMenu, onCloseContextMenu]);
 
   const foldGraph = resolveFoldGraph(config);
   const activeSeams = resolveActiveSeams(config);
@@ -311,7 +322,7 @@ function SelectionContextUIBody({
   return (
     <>
       {/* 1. Right-Click Context Menu */}
-      {contextMenu && (
+      {renderMode !== 'inspector-dock-body' && contextMenu && (
         <div
           id="cad-context-menu"
           role="menu"
@@ -1019,85 +1030,99 @@ function SelectionContextUIBody({
         </div>
       )}
 
-      {/* 2. Compact Floating Inspector Card (appears ONLY on double-click / Context Menu / sidebar C1-C2 card) */}
-      {selection && inspectorOpen && (
+      {/* 2. Inspector Content (Docked inside RightInspectorDock when renderMode='inspector-dock-body', or legacy floating card) */}
+      {renderMode !== 'context-menu-only' &&
+        (renderMode === 'inspector-dock-body' ? Boolean(selection) : inspectorOpen && Boolean(selection)) &&
+        selection && (
         <div
-          id="floating-inspector"
-          className="fixed top-14 right-3 z-40 flex max-h-[calc(100vh-5.5rem)] w-[328px] flex-col overflow-hidden rounded-xl border border-[#2d405c] bg-[#0f1622]/96 text-xs text-slate-100 shadow-2xl backdrop-blur-md"
+          id={renderMode === 'inspector-dock-body' ? 'dock-inspector-content' : 'floating-inspector'}
+          className={
+            renderMode === 'inspector-dock-body'
+              ? 'flex flex-col text-xs text-slate-100'
+              : 'fixed top-14 right-3 z-40 flex max-h-[calc(100vh-5.5rem)] w-[328px] flex-col overflow-hidden rounded-xl border border-[#2d405c] bg-[#0f1622]/96 text-xs text-slate-100 shadow-2xl backdrop-blur-md'
+          }
         >
-          {/* Header */}
-          <div className="flex items-center justify-between border-b border-[#202d40] bg-[#141e2e] px-3 py-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              {selection.kind === 'piece' && (
-                <>
-                  <span className="rounded bg-sky-500/25 px-1.5 py-0.5 font-mono text-[11px] font-bold text-sky-200">
-                    {selection.partCode}
-                  </span>
-                  <span className="truncate font-semibold text-slate-100">
-                    {blankPieces.find((p) => p.partCode === selection.partCode)?.name ??
-                      `Mảnh ${selection.partCode}`}
-                  </span>
-                </>
-              )}
-              {selection.kind === 'end' && (
-                <>
-                  <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[11px] font-bold text-amber-200">
-                    {END_LABELS[selection.endKey]}
-                  </span>
-                  <span className="truncate font-semibold text-slate-100">
-                    {selection.endKey === 'c1' ? 'Đầu trước' : 'Đầu sau'}
-                  </span>
-                </>
-              )}
-              {selection.kind === 'seam' && (
-                <>
-                  <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[11px] font-bold text-emerald-200">
-                    {CORNER_SHORT_LABELS[selection.cornerId]}
-                  </span>
-                  <span className="truncate font-semibold text-slate-100">
-                    Mí ghép dọc
-                  </span>
-                </>
-              )}
-              {selection.kind === 'edge' && (
-                <>
-                  <span className="rounded bg-sky-500/25 px-1.5 py-0.5 text-[11px] font-bold text-sky-200">
-                    {FOLD_EDGE_DEFS[selection.edgeId].shortLabel}
-                  </span>
-                  <span className="truncate font-semibold text-slate-100">
-                    {FOLD_EDGE_DEFS[selection.edgeId].label}
-                  </span>
-                </>
-              )}
-              {selection.kind === 'feature' && (() => {
-                const feat = config.faceFeatures?.find((f) => f.id === selection.featureId);
-                const sum = formatFeatureSummary(feat);
-                return (
+          {/* Legacy Floating Header (omitted in Dock mode because RightInspectorDock owns the unified header) */}
+          {renderMode !== 'inspector-dock-body' && (
+            <div className="flex items-center justify-between border-b border-[#202d40] bg-[#141e2e] px-3 py-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                {selection.kind === 'piece' && (
                   <>
-                    <span className="shrink-0 rounded bg-sky-500/25 px-1.5 py-0.5 text-[10.5px] font-bold text-sky-200">
-                      {sum.badge}
+                    <span className="rounded bg-sky-500/25 px-1.5 py-0.5 font-mono text-[11px] font-bold text-sky-200">
+                      {selection.partCode}
                     </span>
                     <span className="truncate font-semibold text-slate-100">
-                      {sum.title} {sum.subtitle ? `• ${sum.subtitle}` : ''}
+                      {blankPieces.find((p) => p.partCode === selection.partCode)?.name ??
+                        `Mảnh ${selection.partCode}`}
                     </span>
                   </>
-                );
-              })()}
+                )}
+                {selection.kind === 'end' && (
+                  <>
+                    <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[11px] font-bold text-amber-200">
+                      {END_LABELS[selection.endKey]}
+                    </span>
+                    <span className="truncate font-semibold text-slate-100">
+                      {selection.endKey === 'c1' ? 'Đầu trước' : 'Đầu sau'}
+                    </span>
+                  </>
+                )}
+                {selection.kind === 'seam' && (
+                  <>
+                    <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[11px] font-bold text-emerald-200">
+                      {CORNER_SHORT_LABELS[selection.cornerId]}
+                    </span>
+                    <span className="truncate font-semibold text-slate-100">
+                      Mí ghép dọc
+                    </span>
+                  </>
+                )}
+                {selection.kind === 'edge' && (
+                  <>
+                    <span className="rounded bg-sky-500/25 px-1.5 py-0.5 text-[11px] font-bold text-sky-200">
+                      {FOLD_EDGE_DEFS[selection.edgeId].shortLabel}
+                    </span>
+                    <span className="truncate font-semibold text-slate-100">
+                      {FOLD_EDGE_DEFS[selection.edgeId].label}
+                    </span>
+                  </>
+                )}
+                {selection.kind === 'feature' && (() => {
+                  const feat = config.faceFeatures?.find((f) => f.id === selection.featureId);
+                  const sum = formatFeatureSummary(feat);
+                  return (
+                    <>
+                      <span className="shrink-0 rounded bg-sky-500/25 px-1.5 py-0.5 text-[10.5px] font-bold text-sky-200">
+                        {sum.badge}
+                      </span>
+                      <span className="truncate font-semibold text-slate-100">
+                        {sum.title} {sum.subtitle ? `• ${sum.subtitle}` : ''}
+                      </span>
+                    </>
+                  );
+                })()}
+              </div>
+              <button
+                id="btn-close-inspector"
+                type="button"
+                onClick={onCloseInspector}
+                aria-label="Đóng bảng tùy chỉnh nhanh"
+                title="Đóng (Esc)"
+                className="rounded p-1 text-slate-400 transition-colors hover:bg-[#223047] hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
-            <button
-              id="btn-close-inspector"
-              type="button"
-              onClick={onCloseInspector}
-              aria-label="Đóng bảng tùy chỉnh nhanh"
-              title="Đóng (Esc)"
-              className="rounded p-1 text-slate-400 transition-colors hover:bg-[#223047] hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          )}
 
           {/* Scrollable Content */}
-          <div className="cad-scroll space-y-3 overflow-y-auto p-3 text-[11px]">
+          <div
+            className={
+              renderMode === 'inspector-dock-body'
+                ? 'space-y-3 text-[11px]'
+                : 'cad-scroll space-y-3 overflow-y-auto p-3 text-[11px]'
+            }
+          >
             {/* PIECE INSPECTOR */}
             {selection.kind === 'piece' && (() => {
               const piece = blankPieces.find((p) => p.partCode === selection.partCode);

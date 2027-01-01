@@ -724,10 +724,11 @@ function FlatPattern2DViewerInner({
               type="button"
               onClick={handleFit}
               title="Căn vừa khung nhìn"
-              className="ml-0.5 inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:bg-[#1b2638] hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+              aria-label="Căn vừa khung nhìn"
+              className="ml-0.5 inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium whitespace-nowrap text-slate-200 transition-colors hover:bg-[#1b2638] hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
             >
               <Maximize2 className="h-3.5 w-3.5 text-sky-400" />
-              <span>Vừa màn hình</span>
+              {!compact && <span>Vừa màn hình</span>}
             </button>
           </div>
 
@@ -738,7 +739,7 @@ function FlatPattern2DViewerInner({
             onClick={() => {
               void handleDownloadDxf();
             }}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
               dxfSupported
                 ? 'border-sky-500/45 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25 hover:text-white'
                 : 'cursor-not-allowed border-[#222d3d] bg-[#101622] text-slate-600'
@@ -750,18 +751,18 @@ function FlatPattern2DViewerInner({
             }
           >
             <Download className="h-3.5 w-3.5 shrink-0" />
-            <span>Tải file DXF</span>
+            <span>{compact ? 'DXF' : 'Tải file DXF'}</span>
           </button>
 
           <button
             id="btn-2d-print-pdf"
             type="button"
             onClick={handlePrintPdf}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#28364d] bg-[#161f2d] px-2.5 py-1 text-[11.5px] font-medium text-slate-200 transition-colors hover:border-sky-500/50 hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#28364d] bg-[#161f2d] px-2 py-1 text-[11px] font-medium whitespace-nowrap text-slate-200 transition-colors hover:border-sky-500/50 hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
             title={`In trực tiếp hoặc Lưu PDF bản cắt Laser 2D kèm đường chấn, gân ${doc.ribPitchMm} mm và nhãn mảnh`}
           >
             <Printer className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-            <span>In và Lưu PDF</span>
+            <span>{compact ? 'PDF' : 'In và Lưu PDF'}</span>
           </button>
         </div>
       </div>

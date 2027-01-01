@@ -26,6 +26,8 @@ export interface FaceFeatureAccordionProps {
   allowedKinds?: readonly CreationFeatureKind[];
   /** Optional host geometry adapter (e.g. Côn thu vuông - vuông) */
   host?: FaceHostAdapter;
+  /** When true, renders expanded flat inside RightInspectorDock tab without nested accordion box */
+  embedded?: boolean;
   onAddFeature: (face: FaceId, kind: CreationFeatureKind) => void;
   onSelectFeature: (featureId: string) => void;
   onOpenFeatureInspector: (featureId: string) => void;
@@ -34,9 +36,8 @@ export interface FaceFeatureAccordionProps {
 }
 
 /**
- * Slim collapsible accordion for Left Sidebar ParamsTab (`Lỗ & Phụ kiện mặt (N)`).
- * Defaults CLOSED when N === 0 so the 320 px sidebar remains uncluttered.
- * Organized into 3 compact groups filtered automatically by `allowedKinds`:
+ * Collapsible accordion (or flat embedded panel for RightInspectorDock) managing
+ * `Lỗ & Phụ kiện mặt (N)` across 3 compact groups filtered automatically by `allowedKinds`:
  * - Lỗ & Cổ trích: + Vuông | + Tròn (Cách A: Bóp Elip lives inside Tròn)
  * - Phụ kiện gắn mặt: Nắp thăm | Cửa thăm | (Ống ren chờ) | Tai treo
  * - Gia cường: Tyren | (Thanh V trong | Khung V ngoài)
@@ -46,6 +47,7 @@ export function FaceFeatureAccordion({
   selection,
   allowedKinds,
   host,
+  embedded = false,
   onAddFeature,
   onSelectFeature,
   onOpenFeatureInspector,
@@ -55,7 +57,7 @@ export function FaceFeatureAccordion({
   const resolvedList = resolveAllFaceFeatures(config, host);
   const count = resolvedList.length;
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
-  const isOpen = userOpen ?? count > 0;
+  const isOpen = embedded || (userOpen ?? count > 0);
 
   const isAllowed = (k: CreationFeatureKind): boolean =>
     !allowedKinds || allowedKinds.includes(k);
@@ -79,44 +81,71 @@ export function FaceFeatureAccordion({
   };
 
   return (
-    <section className="rounded-lg border border-[#212c3d] bg-[#121823]">
-      <div className="flex items-center justify-between gap-1 px-2.5 py-2">
-        <button
-          id="btn-toggle-face-features"
-          type="button"
-          onClick={() => setUserOpen(!isOpen)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[10.5px] font-semibold tracking-wide text-slate-300 uppercase transition-colors hover:text-white"
-        >
-          <CircleDot className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-          <span className="truncate">Lỗ &amp; Phụ kiện mặt ({count})</span>
-        </button>
-        {count > 0 && onClearAllFeatures && (
+    <section
+      className={
+        embedded
+          ? 'space-y-2.5'
+          : 'rounded-lg border border-[#212c3d] bg-[#121823]'
+      }
+    >
+      {embedded ? (
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 text-[10.5px] font-semibold tracking-wider text-slate-300 uppercase">
+            <CircleDot className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <span className="truncate">Lỗ &amp; Phụ kiện mặt ({count})</span>
+          </div>
+          {count > 0 && onClearAllFeatures && (
+            <button
+              id="btn-clear-all-face-features"
+              type="button"
+              onClick={onClearAllFeatures}
+              title="Xóa toàn bộ lỗ trổ, phụ kiện gắn mặt và gia cường"
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-red-500/35 bg-red-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-red-200 transition-colors hover:border-red-400/60 hover:bg-red-500/24 hover:text-white"
+            >
+              <Trash2 className="h-2.5 w-2.5" />
+              <span>Xóa hết</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-1 px-2.5 py-2">
           <button
-            id="btn-clear-all-face-features"
+            id="btn-toggle-face-features"
             type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClearAllFeatures();
-            }}
-            title="Xóa toàn bộ lỗ trổ, phụ kiện gắn mặt và gia cường"
-            className="inline-flex shrink-0 items-center gap-1 rounded border border-red-500/35 bg-red-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-red-200 transition-colors hover:border-red-400/60 hover:bg-red-500/24 hover:text-white"
+            onClick={() => setUserOpen(!isOpen)}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[10.5px] font-semibold tracking-wide text-slate-300 uppercase transition-colors hover:text-white"
           >
-            <Trash2 className="h-2.5 w-2.5" />
-            <span>Xóa hết</span>
+            <CircleDot className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <span className="truncate">Lỗ &amp; Phụ kiện mặt ({count})</span>
           </button>
-        )}
-        <button
-          type="button"
-          onClick={() => setUserOpen(!isOpen)}
-          aria-label={isOpen ? 'Thu gọn mục Lỗ & Phụ kiện mặt' : 'Mở rộng mục Lỗ & Phụ kiện mặt'}
-          className="shrink-0 rounded p-0.5 text-slate-400 transition-colors hover:text-white"
-        >
-          {isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-        </button>
-      </div>
+          {count > 0 && onClearAllFeatures && (
+            <button
+              id="btn-clear-all-face-features"
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClearAllFeatures();
+              }}
+              title="Xóa toàn bộ lỗ trổ, phụ kiện gắn mặt và gia cường"
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-red-500/35 bg-red-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-red-200 transition-colors hover:border-red-400/60 hover:bg-red-500/24 hover:text-white"
+            >
+              <Trash2 className="h-2.5 w-2.5" />
+              <span>Xóa hết</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setUserOpen(!isOpen)}
+            aria-label={isOpen ? 'Thu gọn mục Lỗ & Phụ kiện mặt' : 'Mở rộng mục Lỗ & Phụ kiện mặt'}
+            className="shrink-0 rounded p-0.5 text-slate-400 transition-colors hover:text-white"
+          >
+            {isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          </button>
+        </div>
+      )}
 
       {isOpen && (
-        <div className="space-y-2 border-t border-[#1e2838] p-2">
+        <div className={embedded ? 'space-y-2.5' : 'space-y-2 border-t border-[#1e2838] p-2'}>
           {/* Group 1: Lỗ & Cổ trích (Cách A) */}
           {(allowRect || allowRound) && (
             <div className="space-y-1">

@@ -1,5 +1,17 @@
 import { memo } from 'react';
-import { Box, Crosshair, Eye, Move, PanelLeftOpen, RotateCcw, Sliders, Square, X } from 'lucide-react';
+import {
+  Box,
+  Crosshair,
+  Expand,
+  Eye,
+  Move,
+  PanelLeftOpen,
+  RotateCcw,
+  Sliders,
+  Square,
+  UnfoldHorizontal,
+  X,
+} from 'lucide-react';
 import {
   CORNER_SHORT_LABELS,
   END_LABELS,
@@ -26,10 +38,14 @@ interface ViewportOverlaysProps {
   dragSnapBarTitle?: string;
   statusDimsText?: string;
   splitModeLabelOverride?: string;
+  /** Pluggable flag: true when product supports 3D sheet unfolding (`Mở phôi 3D`) */
+  canUnfold?: boolean;
+  onChangeExplode?: (value: number) => void;
+  onChangeUnfold?: (value: number) => void;
   onResetProduct?: () => void;
   onClearSelection: () => void;
   onOpenInspector: (target: NonNullable<SelectionTarget>) => void;
-  onExpandSidebar: () => void;
+  onExpandSidebar?: () => void;
   onCameraPreset: (preset: CameraPreset) => void;
   compact?: boolean;
 }
@@ -48,6 +64,9 @@ function ViewportOverlaysInner({
   dragSnapBarTitle,
   statusDimsText,
   splitModeLabelOverride,
+  canUnfold = true,
+  onChangeExplode,
+  onChangeUnfold,
   onResetProduct,
   onClearSelection,
   onOpenInspector,
@@ -148,19 +167,141 @@ function ViewportOverlaysInner({
       (flangeDragSupported && flangeDragEnabled) ||
       alwaysShowDragSnapBar);
 
+  const show3dSliders = Boolean(onChangeExplode || (canUnfold && onChangeUnfold));
+  // When 3D pane is narrow (Split 3D+2D OR both side panels open simultaneously), drop top-left
+  // pills cleanly to row 2 (`top-14`) so they NEVER collide with the centered 3D sliders bar.
+  const stackTopLeftBelowSliders = show3dSliders && (compact || (sidebarOpen && inspectorOpen));
+  const sliderWidthClass = compact ? 'w-14' : sidebarOpen && inspectorOpen ? 'w-16' : 'w-20';
+
   return (
     <>
-      {/* Top-Left Floating Expand Button, Selected Target Pill, Flange Drag Switch & Snap Bar */}
-      <div className="absolute top-3 left-3 z-20 flex max-w-[calc(100%-9.5rem)] flex-wrap items-center gap-2">
-        {!sidebarOpen && (
+      {/* Top-Center Floating 3D Direct Sliders Bar: Tách mảnh & Mở phôi 3D */}
+      {show3dSliders && (
+        <div
+          id="viewport-3d-sliders-bar"
+          role="region"
+          aria-label="Điều khiển Tách mảnh và Mở phôi 3D"
+          className="absolute top-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-xl border border-[#28374e] bg-[#0e141e]/92 px-2.5 py-1.5 shadow-xl backdrop-blur-md"
+        >
+          {onChangeExplode && (
+            <div className="flex items-center gap-1.5">
+              <button
+                id="btn-explode-quick"
+                type="button"
+                onClick={() => onChangeExplode(config.explode > 0 ? 0 : 65)}
+                title={config.explode > 0 ? 'Ghép kín ống (0%)' : 'Tách mảnh nhanh (65%)'}
+                className={`inline-flex items-center gap-1 text-[11.5px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+                  config.explode > 0
+                    ? 'text-sky-200 hover:text-white'
+                    : 'text-slate-300 hover:text-sky-300'
+                }`}
+              >
+                <Expand className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                <span>{compact ? 'Tách' : 'Tách mảnh'}</span>
+              </button>
+              <input
+                id="slider-explode"
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={config.explode}
+                onChange={(e) => onChangeExplode(Number(e.target.value))}
+                className={`cad-slider ${sliderWidthClass}`}
+                aria-label="Thanh trượt tách mảnh"
+              />
+              <span className="w-8 text-right font-mono text-[11px] font-semibold tabular-nums text-sky-300">
+                {config.explode}%
+              </span>
+              {config.explode > 0 && (
+                <button
+                  id="btn-explode-reset"
+                  type="button"
+                  onClick={() => onChangeExplode(0)}
+                  title="Đặt lại Tách mảnh về 0%"
+                  aria-label="Đặt lại Tách mảnh về 0%"
+                  className="rounded p-0.5 text-slate-400 transition-colors hover:bg-sky-500/20 hover:text-sky-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {onChangeExplode && canUnfold && onChangeUnfold && (
+            <span className="h-4 w-px shrink-0 bg-[#243247]" aria-hidden="true" />
+          )}
+
+          {canUnfold && onChangeUnfold && (
+            <div className="flex items-center gap-1.5">
+              <button
+                id="btn-unfold-quick"
+                type="button"
+                onClick={() => onChangeUnfold(config.unfoldProgress > 0 ? 0 : 100)}
+                title={
+                  config.unfoldProgress > 0
+                    ? 'Gập lại thành phẩm 3D (0%)'
+                    : 'Mở phẳng phôi trực tiếp trên 3D (100%)'
+                }
+                className={`inline-flex items-center gap-1 text-[11.5px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+                  config.unfoldProgress > 0
+                    ? 'text-emerald-200 hover:text-white'
+                    : 'text-slate-300 hover:text-emerald-300'
+                }`}
+              >
+                <UnfoldHorizontal className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <span>{compact ? 'Mở phôi' : 'Mở phôi 3D'}</span>
+              </button>
+              <input
+                id="slider-unfold"
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={config.unfoldProgress}
+                onChange={(e) => onChangeUnfold(Number(e.target.value))}
+                className={`cad-slider ${sliderWidthClass}`}
+                aria-label="Thanh trượt mở phôi 3D"
+              />
+              <span className="w-8 text-right font-mono text-[11px] font-semibold tabular-nums text-emerald-300">
+                {config.unfoldProgress}%
+              </span>
+              {config.unfoldProgress > 0 && (
+                <button
+                  id="btn-unfold-reset"
+                  type="button"
+                  onClick={() => onChangeUnfold(0)}
+                  title="Đặt lại Mở phôi 3D về 0%"
+                  aria-label="Đặt lại Mở phôi 3D về 0%"
+                  className="rounded p-0.5 text-slate-400 transition-colors hover:bg-emerald-500/20 hover:text-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Top-Left Contextual Controls: Flange Drag Switch, Selected Target Pill & Snap Bar */}
+      <div
+        className={`absolute left-3 z-20 flex flex-wrap items-center gap-1.5 ${
+          stackTopLeftBelowSliders
+            ? 'top-14 max-w-[calc(100%-1.5rem)]'
+            : show3dSliders
+              ? 'top-3 max-w-[calc(50%-15rem)]'
+              : 'top-3 max-w-[calc(100%-1.5rem)]'
+        }`}
+      >
+        {!sidebarOpen && onExpandSidebar && (
           <button
-            id="btn-expand-sidebar"
+            id="btn-expand-sidebar-overlay"
             type="button"
             onClick={onExpandSidebar}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3950] bg-[#0e141e]/90 px-3 py-1.5 text-xs font-medium text-sky-200 shadow-lg backdrop-blur-md transition-colors hover:border-sky-500/60 hover:bg-[#162030] hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3950] bg-[#0e141e]/90 px-2.5 py-1 text-[11px] font-medium text-sky-200 shadow-lg backdrop-blur-md transition-colors hover:border-sky-500/60 hover:bg-[#162030] hover:text-white"
             title="Mở lại bảng điều khiển bên trái"
           >
-            <PanelLeftOpen className="h-4 w-4 text-sky-400" />
+            <PanelLeftOpen className="h-3.5 w-3.5 text-sky-400" />
             <span>Bảng điều khiển</span>
           </button>
         )}
@@ -177,23 +318,23 @@ function ViewportOverlaysInner({
                 ? 'Đang BẬT: Giữ chuột trái kéo trực tiếp đầu kết nối trên 3D để đổi dạng côn thu (bấm để tắt)'
                 : 'Đang TẮT: Khóa kéo thả đầu bích để xoay camera tự do (bấm để bật kéo thả mặt bích 3D)'
             }
-            className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-[11px] font-semibold shadow-lg backdrop-blur-md transition-all ${
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold whitespace-nowrap shadow-lg backdrop-blur-md transition-all ${
               flangeDragEnabled
                 ? 'border-sky-400/65 bg-sky-500/22 text-sky-100 hover:bg-sky-500/30'
                 : 'border-[#27354c] bg-[#0e1522]/90 text-slate-300 hover:border-[#394d6d] hover:text-white'
             }`}
           >
-            <Move className={`h-3.5 w-3.5 ${flangeDragEnabled ? 'text-sky-300' : 'text-slate-400'}`} />
-            <span>Kéo thả mặt bích</span>
+            <Move className={`h-3.5 w-3.5 shrink-0 ${flangeDragEnabled ? 'text-sky-300' : 'text-slate-400'}`} />
+            <span>{compact ? 'Kéo bích' : 'Kéo thả mặt bích'}</span>
             <span
               aria-hidden="true"
-              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+              className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
                 flangeDragEnabled ? 'bg-sky-400' : 'bg-slate-600/80'
               }`}
             >
               <span
-                className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${
-                  flangeDragEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                className={`inline-block h-2.5 w-2.5 rounded-full bg-white shadow transition-transform ${
+                  flangeDragEnabled ? 'translate-x-3' : 'translate-x-0.5'
                 }`}
               />
             </span>
@@ -203,17 +344,17 @@ function ViewportOverlaysInner({
         {selection && pillText && (
           <div
             id="pill-selected-part"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/55 bg-sky-500/18 px-2.5 py-1 text-xs font-medium text-sky-100 shadow-lg backdrop-blur-md"
+            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-sky-400/55 bg-sky-500/18 px-2 py-1 text-[11px] font-medium text-sky-100 shadow-lg backdrop-blur-md"
           >
-            <span>{pillText.prefix}</span>
-            <strong className="font-mono font-bold text-white">{pillText.code}</strong>
+            {!compact && <span className="shrink-0">{pillText.prefix}</span>}
+            <strong className="truncate font-mono font-bold text-white">{pillText.code}</strong>
             {!inspectorOpen && (
               <button
                 id="btn-pill-open-inspector"
                 type="button"
                 onClick={() => onOpenInspector(selection)}
-                title="Mở thẻ tùy chỉnh nhanh (hoặc nhấn đúp lên đối tượng)"
-                className="ml-0.5 inline-flex items-center gap-1 rounded bg-sky-400/20 px-1.5 py-0.5 text-[10.5px] font-semibold text-sky-100 transition-colors hover:bg-sky-400/35 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+                title="Mở bảng thuộc tính bên phải (hoặc nhấn đúp lên đối tượng)"
+                className="ml-0.5 inline-flex shrink-0 items-center gap-1 rounded bg-sky-400/20 px-1.5 py-0.5 text-[10.5px] font-semibold text-sky-100 transition-colors hover:bg-sky-400/35 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
               >
                 <Sliders className="h-3 w-3" />
                 <span>Chỉnh</span>
@@ -223,7 +364,7 @@ function ViewportOverlaysInner({
               type="button"
               onClick={onClearSelection}
               aria-label="Bỏ chọn"
-              className="rounded p-0.5 text-sky-200 hover:bg-sky-400/25 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+              className="shrink-0 rounded p-0.5 text-sky-200 hover:bg-sky-400/25 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -233,14 +374,14 @@ function ViewportOverlaysInner({
         {showSnapBar && onChangeDragSnapStep && (
           <div
             id="pill-drag-snap-bar"
-            className="inline-flex items-center gap-0.5 rounded-lg border border-[#2a3b55] bg-[#0e1522]/92 px-1.5 py-1 text-[10.5px] text-slate-300 shadow-lg backdrop-blur-md"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-[#2a3b55] bg-[#0e1522]/92 px-1.5 py-1 text-[10.5px] text-slate-300 shadow-lg backdrop-blur-md"
             title={
               dragSnapBarTitle ??
               'Giữ chuột trái kéo trực tiếp lỗ và phụ kiện đang chọn trên mặt ống'
             }
           >
             <Move className="mr-0.5 h-3 w-3 text-sky-400" />
-            <span className="mr-1 hidden sm:inline">Bước kéo:</span>
+            {!compact && <span className="mr-1 hidden sm:inline">Bước kéo:</span>}
             {SNAP_STEPS.map((st) => {
               const active = dragSnapStep === st;
               return (
@@ -263,11 +404,11 @@ function ViewportOverlaysInner({
         )}
       </div>
 
-      {/* Top-Right Shared Reset Button (`Về mặc định` — applies across all products) */}
+      {/* Optional Top-Right Reset Button (only rendered if passed; hosted in TopToolbar Command Bar by default) */}
       {onResetProduct && (
         <div className="absolute top-3 right-3 z-20">
           <button
-            id="btn-reset-product"
+            id="btn-reset-product-overlay"
             type="button"
             onClick={onResetProduct}
             title="Đặt lại toàn bộ thông số của sản phẩm đang mở về cấu hình mặc định ban đầu"

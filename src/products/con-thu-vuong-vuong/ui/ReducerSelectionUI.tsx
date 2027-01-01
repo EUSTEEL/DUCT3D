@@ -105,6 +105,8 @@ export interface ReducerSelectionUIProps {
   onReplaceCategoryFeatures: (category: FaceFeatureCategory, items: FaceFeatureItem[]) => void;
   onUpdateCategoryFeatures: (category: FaceFeatureCategory, patch: Partial<FaceFeatureItem>) => void;
   onDeleteFaceFeature: (featureId: string) => void;
+  /** 'both' (legacy floating card) | 'context-menu-only' (fixed menu + Esc) | 'inspector-dock-body' (embedded in RightInspectorDock) */
+  renderMode?: 'both' | 'context-menu-only' | 'inspector-dock-body';
 }
 
 export function ReducerSelectionUI(props: ReducerSelectionUIProps) {
@@ -115,9 +117,11 @@ export function ReducerSelectionUI(props: ReducerSelectionUIProps) {
     onCloseContextMenu,
     onSelectTarget,
     onCloseInspector,
+    renderMode = 'both',
   } = props;
 
   useEffect(() => {
+    if (renderMode === 'inspector-dock-body') return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (contextMenu) onCloseContextMenu();
@@ -126,14 +130,20 @@ export function ReducerSelectionUI(props: ReducerSelectionUIProps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [contextMenu, inspectorOpen, selection, onCloseContextMenu, onCloseInspector, onSelectTarget]);
+  }, [renderMode, contextMenu, inspectorOpen, selection, onCloseContextMenu, onCloseInspector, onSelectTarget]);
 
-  // Skip seam / feature bridge adapter work while neither overlay is open
-  if (!contextMenu && !(inspectorOpen && selection)) {
-    return null;
+  // Skip seam / feature bridge adapter work while nothing in this mode needs rendering
+  if (renderMode === 'context-menu-only') {
+    if (!contextMenu) return null;
+  } else if (renderMode === 'inspector-dock-body') {
+    if (!selection) return null;
+  } else {
+    if (!contextMenu && !(inspectorOpen && selection)) {
+      return null;
+    }
   }
 
-  return <ReducerSelectionUIBody {...props} />;
+  return <ReducerSelectionUIBody {...props} renderMode={renderMode} />;
 }
 
 function ReducerSelectionUIBody({
@@ -158,9 +168,10 @@ function ReducerSelectionUIBody({
   onReplaceCategoryFeatures,
   onUpdateCategoryFeatures,
   onDeleteFaceFeature,
+  renderMode = 'both',
 }: ReducerSelectionUIProps) {
   useEffect(() => {
-    if (!contextMenu) return;
+    if (renderMode === 'inspector-dock-body' || !contextMenu) return;
     const onDown = (e: PointerEvent) => {
       const el = e.target as Element | null;
       if (el?.closest?.('#cad-context-menu')) return;
@@ -168,7 +179,7 @@ function ReducerSelectionUIBody({
     };
     window.addEventListener('pointerdown', onDown, true);
     return () => window.removeEventListener('pointerdown', onDown, true);
-  }, [contextMenu, onCloseContextMenu]);
+  }, [renderMode, contextMenu, onCloseContextMenu]);
 
   const activeSeams = resolveReducerSeams(config);
   const featureBridgeConfig = useMemo(() => toReducerFeatureBridgeConfig(config), [config]);
@@ -194,7 +205,7 @@ function ReducerSelectionUIBody({
   return (
     <>
       {/* 1. Right-Click Context Menu */}
-      {contextMenu && (
+      {renderMode !== 'inspector-dock-body' && contextMenu && (
         <div
           id="cad-context-menu"
           role="menu"
@@ -510,41 +521,47 @@ function ReducerSelectionUIBody({
         </div>
       )}
 
-      {/* 2. Compact Floating Inspector Card */}
-      {inspectorOpen && selection && (
+      {/* 2. Inspector Content (Docked inside RightInspectorDock when renderMode='inspector-dock-body', or legacy floating card) */}
+      {renderMode !== 'context-menu-only' && (renderMode === 'inspector-dock-body' ? Boolean(selection) : inspectorOpen && Boolean(selection)) && selection && (
         <div
-          id="floating-inspector-card"
-          className={`cad-scroll fixed right-3 top-14 z-40 max-h-[calc(100vh-84px)] overflow-y-auto rounded-xl border border-[#2c3f5a] bg-[#0f1622]/96 text-xs text-slate-100 shadow-2xl backdrop-blur-md ${
-            selection.kind === 'feature' ? 'w-[328px]' : 'w-[310px]'
-          }`}
+          id={renderMode === 'inspector-dock-body' ? 'dock-inspector-content' : 'floating-inspector-card'}
+          className={
+            renderMode === 'inspector-dock-body'
+              ? 'space-y-3 text-xs text-slate-100'
+              : `cad-scroll fixed right-3 top-14 z-40 max-h-[calc(100vh-84px)] overflow-y-auto rounded-xl border border-[#2c3f5a] bg-[#0f1622]/96 text-xs text-slate-100 shadow-2xl backdrop-blur-md ${
+                  selection.kind === 'feature' ? 'w-[328px]' : 'w-[310px]'
+                }`
+          }
         >
-          {/* Header */}
-          <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#1e2c40] bg-[#131d2d] px-3 py-2">
-            <span className="truncate font-semibold text-sky-200">
-              {selection.kind === 'end'
-                ? END_DIRECTION_LABELS[selection.endKey]
-                : selection.kind === 'seam'
-                  ? `Mí ghép ${CORNER_SHORT_LABELS[selection.cornerId]}`
-                  : selection.kind === 'piece'
-                    ? `Chi tiết mảnh ${selection.partCode}`
-                    : selection.kind === 'feature'
-                      ? (() => {
-                          const feat = config.faceFeatures?.find((f) => f.id === selection.featureId);
-                          return feat ? formatFeaturePillLabel(feat).code : 'Phụ kiện mặt';
-                        })()
-                      : 'Thông số đối tượng'}
-            </span>
-            <button
-              type="button"
-              onClick={onCloseInspector}
-              aria-label="Đóng thẻ chỉnh nhanh"
-              className="rounded p-0.5 text-slate-400 hover:bg-[#223149] hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+          {/* Legacy Floating Header (omitted in Dock mode because RightInspectorDock owns the unified header) */}
+          {renderMode !== 'inspector-dock-body' && (
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#1e2c40] bg-[#131d2d] px-3 py-2">
+              <span className="truncate font-semibold text-sky-200">
+                {selection.kind === 'end'
+                  ? END_DIRECTION_LABELS[selection.endKey]
+                  : selection.kind === 'seam'
+                    ? `Mí ghép ${CORNER_SHORT_LABELS[selection.cornerId]}`
+                    : selection.kind === 'piece'
+                      ? `Chi tiết mảnh ${selection.partCode}`
+                      : selection.kind === 'feature'
+                        ? (() => {
+                            const feat = config.faceFeatures?.find((f) => f.id === selection.featureId);
+                            return feat ? formatFeaturePillLabel(feat).code : 'Phụ kiện mặt';
+                          })()
+                        : 'Thông số đối tượng'}
+              </span>
+              <button
+                type="button"
+                onClick={onCloseInspector}
+                aria-label="Đóng thẻ chỉnh nhanh"
+                className="rounded p-0.5 text-slate-400 hover:bg-[#223149] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
 
-          <div className="space-y-3 p-3">
+          <div className={renderMode === 'inspector-dock-body' ? 'space-y-3' : 'space-y-3 p-3'}>
             {/* Feature Inspector (Selective Phase 8 on Reducer) */}
             {selection.kind === 'feature' && (() => {
               const feat = config.faceFeatures?.find((f) => f.id === selection.featureId);

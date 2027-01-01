@@ -1,16 +1,9 @@
 import { useState } from 'react';
 import {
-  AlertTriangle,
-  ArrowLeftRight,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  Flame,
+  CircleDot,
   GitBranch,
-  Info,
   MousePointerClick,
   RotateCcw,
-  Sliders,
   Sparkles,
 } from 'lucide-react';
 import {
@@ -24,26 +17,30 @@ import {
   computeRibLayout,
   DUCT_PRESETS,
   evaluateSplitForConfig,
-  getAllowedThicknesses,
   resolveActiveSeams,
-  SHEET_MATERIAL_LABELS,
+  SPLIT_MODE_LABELS,
 } from '../../../core/rules/ductRules';
-import { END_CONNECTION_SHORT_LABELS, getEndAllowanceMm } from '../../../core/rules/endConnectionRules';
 import { getActiveSheetDimensions } from '../../../core/rules/workshopSettings';
 import type {
   DuctConfig,
   EdgeJoinMode,
-  FaceId,
   FoldEdgeId,
   SeamType,
   SelectionTarget,
   SheetMaterialType,
-  SheetThickness,
   SplitMode,
   WorkshopSettings,
 } from '../../../core/types/duct';
 import { NumericDraftInput } from '../../../core/ui/NumericDraftInput';
-import { FaceFeatureAccordion, type CreationFeatureKind } from '../../../addons/face-features';
+import {
+  CollapsibleSection,
+  CompactDimField,
+  EndConnectionSummaryCards,
+  MaterialThicknessSection,
+  SeamAndRibsSection,
+} from '../../../core/ui/sections';
+
+type ParamsSubTab = 'basic' | 'structure';
 
 interface ParamsTabProps {
   config: DuctConfig;
@@ -51,6 +48,7 @@ interface ParamsTabProps {
   selection: SelectionTarget;
   onSelectTarget: (target: SelectionTarget) => void;
   onOpenInspector: (target: NonNullable<SelectionTarget>) => void;
+  onOpenFeaturesDock?: () => void;
   onChange: (patch: Partial<DuctConfig>) => void;
   onDimensionChange: (dim: 'W' | 'H' | 'L', value: number) => void;
   onSheetMaterialChange: (material: SheetMaterialType) => void;
@@ -60,10 +58,6 @@ interface ParamsTabProps {
   onToggleFreeMergeMode: () => void;
   onSetEdgeMode: (edgeId: FoldEdgeId, nextMode: EdgeJoinMode) => void;
   onApplyFreeMergePreset: (preset: FreeMergePresetId) => void;
-  onSwapSeams: () => void;
-  onAddFaceFeature: (face: FaceId, kind: CreationFeatureKind) => void;
-  onDeleteFaceFeature: (featureId: string) => void;
-  onClearAllFaceFeatures: () => void;
 }
 
 const STEP_PRESETS = [10, 50, 100] as const;
@@ -73,7 +67,7 @@ function SplitSchematicIcon({ mode, active }: { mode: SplitMode; active: boolean
   const seamDot = active ? '#ef4444' : '#94a3b8';
 
   return (
-    <svg viewBox="0 0 36 28" className="h-6 w-8 shrink-0" aria-hidden="true">
+    <svg viewBox="0 0 36 28" className="h-5 w-7 shrink-0" aria-hidden="true">
       {mode === '1_piece' && (
         <>
           <path
@@ -148,69 +142,11 @@ function SplitSchematicIcon({ mode, active }: { mode: SplitMode; active: boolean
   );
 }
 
-interface DimInputProps {
-  id: string;
-  label: string;
-  code: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  onChange: (v: number) => void;
-}
-
-function DimInput({ id, label, code, value, min, max, step, onChange }: DimInputProps) {
-  const clamp = (v: number) => Math.max(min, Math.min(max, Math.round(v)));
-
-  return (
-    <div className="rounded-lg border border-[#232e40] bg-[#151c27] p-2">
-      <div className="mb-1 flex items-center justify-between">
-        <label htmlFor={id} className="text-[11px] font-medium text-slate-400">
-          {label}
-        </label>
-        <span className="font-mono text-[10px] font-semibold text-sky-400">{code}</span>
-      </div>
-      <NumericDraftInput
-        id={id}
-        value={value}
-        min={min}
-        max={max}
-        step={step}
-        onCommit={onChange}
-        className="mb-1.5 w-full rounded bg-[#0d121a] px-1.5 py-1 text-center font-mono text-sm font-semibold tabular-nums text-slate-100 ring-1 ring-[#202b3c] outline-none focus:ring-sky-500/70"
-      />
-      <div className="grid grid-cols-2 gap-1">
-        <button
-          id={`btn-dec-${code}`}
-          type="button"
-          onClick={() => onChange(clamp(value - step))}
-          className="flex h-5 items-center justify-center rounded bg-[#1d2736] text-xs font-semibold text-slate-300 transition-colors hover:bg-[#273549] hover:text-white"
-          aria-label={`Giảm ${label} ${step} mm`}
-        >
-          −
-        </button>
-        <button
-          id={`btn-inc-${code}`}
-          type="button"
-          onClick={() => onChange(clamp(value + step))}
-          className="flex h-5 items-center justify-center rounded bg-[#1d2736] text-xs font-semibold text-slate-300 transition-colors hover:bg-[#273549] hover:text-white"
-          aria-label={`Tăng ${label} ${step} mm`}
-        >
-          +
-        </button>
-      </div>
-    </div>
-  );
-}
-
 /**
- * Slim global-controls ParamsTab:
- * - Collapsible Quick Presets accordion (DEFAULT CLOSED)
- * - Global Dimensions W, H, L + Step selector
- * - Material & Thickness (synced live with WorkshopSettings)
- * - Compact clickable C1/C2 summary cards (opens Floating Inspector on viewport)
- * - Global Split Mode, Auto-Split toggle, and `Ghép mảnh tự do` Face–Edge Graph toggle
- * - Compact default seam type + Ribs toggle (live pitch from WorkshopSettings)
+ * Standardized 2-tier ParamsTab (`Cơ bản | Kết cấu`) powered by `src/core/ui/sections/`.
+ * - `Cơ bản`: Quick Presets + Compact W/H/L + Material & Thickness + Kết nối 1 & 2 (zero scroll on 1366×768).
+ * - `Kết cấu`: Split mode + Free-merge 2×2 edge grid + Seam type (no redundant bottom Gân / Đảo mí).
+ * - `Lỗ & Phụ kiện mặt` lives in Right Inspector Dock tab 2 for clean separation.
  */
 export function ParamsTab({
   config,
@@ -218,6 +154,7 @@ export function ParamsTab({
   selection,
   onSelectTarget,
   onOpenInspector,
+  onOpenFeaturesDock,
   onChange,
   onDimensionChange,
   onSheetMaterialChange,
@@ -227,16 +164,11 @@ export function ParamsTab({
   onToggleFreeMergeMode,
   onSetEdgeMode,
   onApplyFreeMergePreset,
-  onSwapSeams,
-  onAddFaceFeature,
-  onDeleteFaceFeature,
-  onClearAllFaceFeatures,
 }: ParamsTabProps) {
-  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [subTab, setSubTab] = useState<ParamsSubTab>('basic');
   const [dimStep, setDimStep] = useState<number>(50);
 
   const activeSheet = getActiveSheetDimensions(config.sheetMaterial, workshopSettings);
-  const allowedThicknesses = getAllowedThicknesses(config.sheetMaterial);
   const rec = evaluateSplitForConfig(
     config.W,
     config.H,
@@ -256,6 +188,7 @@ export function ParamsTab({
     activeSeams.some((s) => s.seamType === 'weld_overlap');
   const isShortDuct = config.L < 140;
   const allPittsburgh = activeSeams.every((s) => s.seamType === 'pittsburgh');
+  const featureCount = config.faceFeatures?.length ?? 0;
 
   const splitOptions: { mode: SplitMode; title: string; detail: string }[] = [
     { mode: '1_piece', title: '1 mảnh (O)', detail: '1 đường mí' },
@@ -270,9 +203,6 @@ export function ParamsTab({
       seamOverrides: {},
     });
   };
-
-  const c1Allow = getEndAllowanceMm(config.c1);
-  const c2Allow = getEndAllowanceMm(config.c2);
 
   const renderEdgeChip = (edgeId: FoldEdgeId) => {
     const edge = foldGraph.edges[edgeId];
@@ -304,690 +234,504 @@ export function ParamsTab({
     );
   };
 
+  const ribsSummaryText = config.stiffenerRibs
+    ? ribLayout.count > 0
+      ? `${ribLayout.count} gân • ${ribLayout.pitchMm} mm`
+      : 'L < 220 mm: không gân'
+    : 'Gân: TẮT';
+
+  const structureBadge = config.freeMergeMode
+    ? `${foldGraph.components.length}m tự do`
+    : SPLIT_MODE_LABELS[config.splitMode].replace(' rời', '');
+
   return (
-    <div className="space-y-3.5 pb-5">
-      {/* Collapsible Quick Presets Accordion (DEFAULT CLOSED to keep sidebar slim) */}
-      <section className="rounded-lg border border-[#212c3d] bg-[#121823]">
+    <div className="space-y-3 pb-4">
+      {/* 2-Tier Sub-Navigation: Cơ bản | Kết cấu */}
+      <div
+        className="grid grid-cols-2 gap-1 rounded-lg border border-[#1f2a3c] bg-[#0c1119] p-0.5"
+        role="tablist"
+        aria-label="Phân tầng thông số ống vuông thẳng"
+      >
         <button
-          id="btn-toggle-presets"
+          id="subtab-params-basic"
           type="button"
-          onClick={() => setPresetsOpen((prev) => !prev)}
-          className="flex w-full items-center justify-between px-2.5 py-2 text-left text-[11px] font-semibold tracking-wider text-slate-300 uppercase transition-colors hover:text-white"
-        >
-          <span>Cấu hình mẫu nhanh ({DUCT_PRESETS.length})</span>
-          {presetsOpen ? (
-            <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
-          )}
-        </button>
-
-        {presetsOpen && (
-          <div className="flex flex-wrap gap-1.5 border-t border-[#1e2838] p-2">
-            {DUCT_PRESETS.map((preset) => {
-              const isMatch =
-                config.W === preset.W &&
-                config.H === preset.H &&
-                config.L === preset.L &&
-                config.sheetMaterial === preset.sheetMaterial &&
-                config.thickness === preset.thickness &&
-                config.c1.type === preset.c1.type &&
-                config.c2.type === preset.c2.type;
-              return (
-                <button
-                  key={preset.id}
-                  id={`preset-${preset.id}`}
-                  type="button"
-                  onClick={() => {
-                    const nextC1 = {
-                      ...preset.c1,
-                      beChanEdges: { ...preset.c1.beChanEdges },
-                      endCapEdgeSeams: { ...preset.c1.endCapEdgeSeams },
-                    };
-                    const nextC2 = {
-                      ...preset.c2,
-                      beChanEdges: { ...preset.c2.beChanEdges },
-                      endCapEdgeSeams: { ...preset.c2.endCapEdgeSeams },
-                    };
-                    const nextRec = evaluateSplitForConfig(
-                      preset.W,
-                      preset.H,
-                      preset.L,
-                      preset.sheetMaterial,
-                      nextC1,
-                      nextC2,
-                      workshopSettings
-                    );
-                    onSelectTarget(null);
-                    onChange({
-                      W: preset.W,
-                      H: preset.H,
-                      L: preset.L,
-                      sheetMaterial: preset.sheetMaterial,
-                      thickness: preset.thickness,
-                      c1: nextC1,
-                      c2: nextC2,
-                      autoSplit: true,
-                      freeMergeMode: false,
-                      customEdgeStates: {},
-                      splitMode: nextRec.recommended,
-                      seamOverrides: {},
-                    });
-                  }}
-                  className={`rounded-md border px-2 py-1 text-left transition-colors ${
-                    isMatch
-                      ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
-                      : 'border-[#232e40] bg-[#151c27] text-slate-300 hover:border-[#344662] hover:bg-[#1a2332]'
-                  }`}
-                >
-                  <div className="font-mono text-[11px] font-semibold leading-tight">
-                    {preset.label}
-                  </div>
-                  <div className="text-[10px] text-slate-400">{preset.subtitle}</div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* Dimensions W, H, L + Step Selector */}
-      <section className="space-y-2">
-        <div className="flex items-center justify-between gap-1.5">
-          <h2 className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            Kích thước (mm)
-          </h2>
-
-          {/* Step Selector: Bước: 10 | 50 | 100 + custom */}
-          <div className="flex items-center gap-1" role="group" aria-label="Bước nhảy kích thước">
-            <span className="text-[10px] text-slate-400">Bước:</span>
-            {STEP_PRESETS.map((st) => {
-              const active = dimStep === st;
-              return (
-                <button
-                  key={st}
-                  id={`btn-step-${st}`}
-                  type="button"
-                  onClick={() => setDimStep(st)}
-                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
-                    active
-                      ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-500/50'
-                      : 'bg-[#151c27] text-slate-400 hover:bg-[#1e2838] hover:text-slate-200'
-                  }`}
-                >
-                  {st}
-                </button>
-              );
-            })}
-            <NumericDraftInput
-              id="input-custom-step"
-              value={dimStep}
-              min={1}
-              max={500}
-              step={5}
-              title="Nhập bước nhảy tùy chỉnh (mm)"
-              ariaLabel="Bước nhảy tùy chỉnh (mm)"
-              onCommit={setDimStep}
-              className="w-9 rounded border border-[#243043] bg-[#0d121a] px-1 py-0.5 text-center font-mono text-[10px] font-semibold tabular-nums text-sky-300 outline-none focus:border-sky-500/70"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2">
-          <DimInput
-            id="input-W"
-            label="Rộng"
-            code="W"
-            value={config.W}
-            min={100}
-            max={3000}
-            step={dimStep}
-            onChange={(v) => onDimensionChange('W', v)}
-          />
-          <DimInput
-            id="input-H"
-            label="Cao"
-            code="H"
-            value={config.H}
-            min={100}
-            max={3000}
-            step={dimStep}
-            onChange={(v) => onDimensionChange('H', v)}
-          />
-          <DimInput
-            id="input-L"
-            label="Dài"
-            code="L"
-            value={config.L}
-            min={40}
-            max={3000}
-            step={dimStep}
-            onChange={(v) => onDimensionChange('L', v)}
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-x-2 gap-y-1 rounded-lg border border-[#1f2939] bg-[#0d121a] px-2.5 py-1.5 text-[11px]">
-          <div className="flex items-center justify-between">
-            <span className="text-slate-400">Chu vi:</span>
-            <span className="font-mono font-medium tabular-nums text-slate-200">
-              {rec.perimeter} mm
-            </span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-slate-400">L phôi:</span>
-            <span
-              className={`font-mono font-medium tabular-nums ${
-                rec.exceedsSheetWidth ? 'text-red-300' : 'text-sky-300'
-              }`}
-            >
-              {rec.blankLength} mm
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* Sheet Material & Thickness */}
-      <section className="space-y-2 border-t border-[#1e2838] pt-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            Vật liệu &amp; Độ dày
-          </h2>
-          <span className="font-mono text-[10.5px] font-semibold text-sky-300">
-            Tấm {activeSheet.widthMm}×{activeSheet.lengthMm}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Chọn vật liệu chế tạo">
-          {(
-            [
-              {
-                id: 'galvanized',
-                title: SHEET_MATERIAL_LABELS.galvanized,
-                sub: `Khổ ${workshopSettings.galvanizedSheetW}×${workshopSettings.galvanizedSheetL}`,
-              },
-              {
-                id: 'inox',
-                title: SHEET_MATERIAL_LABELS.inox,
-                sub: `Khổ ${workshopSettings.inoxSheetW}×${workshopSettings.inoxSheetL}`,
-              },
-            ] as const
-          ).map((mat) => {
-            const active = config.sheetMaterial === mat.id;
-            return (
-              <button
-                key={mat.id}
-                id={`btn-sheet-mat-${mat.id}`}
-                type="button"
-                onClick={() => onSheetMaterialChange(mat.id)}
-                className={`rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
-                  active
-                    ? 'border-sky-500/60 bg-sky-500/15 text-slate-100'
-                    : 'border-[#232e40] bg-[#151c27] text-slate-300 hover:border-[#344662] hover:bg-[#1a2332]'
-                }`}
-              >
-                <div className="text-xs font-semibold leading-tight">{mat.title}</div>
-                <div className="mt-0.5 font-mono text-[10px] text-slate-400">{mat.sub}</div>
-              </button>
-            );
-          })}
-        </div>
-
-        <div
-          className={`grid gap-1.5 ${
-            allowedThicknesses.length === 3 ? 'grid-cols-3' : 'grid-cols-6'
+          role="tab"
+          aria-selected={subTab === 'basic'}
+          onClick={() => setSubTab('basic')}
+          className={`rounded-md py-1 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+            subTab === 'basic'
+              ? 'bg-[#1c2738] text-sky-200 shadow-xs'
+              : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          {allowedThicknesses.map((th: SheetThickness) => {
-            const active = config.thickness === th;
-            const label = th === 1 ? '1.0' : String(th);
-            return (
-              <button
-                key={th}
-                id={`btn-thick-${String(th).replace('.', '_')}`}
-                type="button"
-                onClick={() => onChange({ thickness: th })}
-                className={`rounded-md border py-1 font-mono text-[11px] font-medium transition-colors ${
-                  active
-                    ? 'border-sky-500/60 bg-sky-500/20 text-sky-200'
-                    : 'border-[#232e40] bg-[#151c27] text-slate-400 hover:border-[#334560] hover:text-slate-200'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-        {config.sheetMaterial === 'galvanized' && config.thickness === 1.5 && (
-          <p className="flex items-start gap-1.5 text-[10.5px] leading-snug text-slate-400">
-            <Info className="mt-0.5 h-3 w-3 shrink-0 text-sky-400" />
-            <span>Tôn 1.5 mm vẫn chạy Mí gò Pittsburgh bình thường hoặc đổi sang Mí hàn.</span>
-          </p>
-        )}
-      </section>
-
-      {/* Compact Clickable Kết nối 1 / Kết nối 2 End Connection Cards (opens Floating Inspector on viewport!) */}
-      <section className="space-y-2 border-t border-[#1e2838] pt-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            Kết nối 1 và Kết nối 2
-          </h2>
-          <button
-            id="btn-copy-c1-c2"
-            type="button"
-            onClick={onCopyC1ToC2}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-sky-300 transition-colors hover:bg-sky-500/15"
-            title="Áp dụng cấu hình Kết nối 1 cho cả Kết nối 2"
+          Cơ bản
+        </button>
+        <button
+          id="subtab-params-structure"
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'structure'}
+          onClick={() => setSubTab('structure')}
+          className={`flex items-center justify-center gap-1 rounded-md py-1 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+            subTab === 'structure'
+              ? 'bg-[#1c2738] text-sky-200 shadow-xs'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <span>Kết cấu</span>
+          <span
+            className={`rounded px-1 py-0.5 font-mono text-[9.5px] leading-none ${
+              config.freeMergeMode
+                ? 'bg-emerald-500/20 text-emerald-300'
+                : 'bg-[#141d2b] text-slate-400'
+            }`}
           >
-            <Copy className="h-3 w-3" />
-            <span>Kết nối 1 → 2</span>
-          </button>
-        </div>
+            {structureBadge}
+          </span>
+        </button>
+      </div>
 
-        <div className="grid grid-cols-2 gap-1.5">
-          {(
-            [
-              { key: 'c1', label: 'Kết nối 1 (Trước)', conn: config.c1, allow: c1Allow },
-              { key: 'c2', label: 'Kết nối 2 (Sau)', conn: config.c2, allow: c2Allow },
-            ] as const
-          ).map((item) => {
-            const active = selection?.kind === 'end' && selection.endKey === item.key;
-            return (
-              <button
-                key={item.key}
-                id={`card-end-${item.key}`}
-                type="button"
-                onClick={() => onOpenInspector({ kind: 'end', endKey: item.key })}
-                className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                  active
-                    ? 'border-amber-400/70 bg-amber-500/15 text-amber-100 ring-1 ring-amber-400/40'
-                    : 'border-[#232e40] bg-[#151c27] text-slate-200 hover:border-amber-500/50 hover:bg-[#1a2332]'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[10px] text-slate-400">
-                  <span className="font-semibold uppercase">{item.label}</span>
-                  <span className="font-mono text-sky-300">+{item.allow}</span>
-                </div>
-                <div className="mt-0.5 flex items-center justify-between gap-1">
-                  <span className="truncate text-xs font-semibold text-slate-100">
-                    {END_CONNECTION_SHORT_LABELS[item.conn.type]}
-                  </span>
-                  <Sliders className="h-3 w-3 shrink-0 text-slate-400" />
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Piece Splitting + Free-Merge Face–Edge Graph Toggle */}
-      <section className="space-y-2 border-t border-[#1e2838] pt-3">
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <h2 className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            Chia mảnh ({activeSheet.widthMm})
-          </h2>
-          <div className="flex items-center gap-1">
-            <button
-              id="btn-free-merge-mode"
-              type="button"
-              onClick={onToggleFreeMergeMode}
-              title="Bật hoặc tắt chế độ tự do chọn cạnh liền mảnh (Chấn 90°) hoặc tách mảnh (Mí ghép) — hỗ trợ gộp đầu bịt 5–6 mặt"
-              className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
-                config.freeMergeMode
-                  ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/60'
-                  : 'bg-[#1a2230] text-slate-300 hover:bg-[#222f42] hover:text-emerald-200'
-              }`}
-            >
-              <GitBranch className="h-3 w-3" />
-              <span>Ghép tự do</span>
-            </button>
-            <button
-              id="btn-auto-split"
-              type="button"
-              onClick={onToggleAutoSplit}
-              className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
-                config.autoSplit && !config.freeMergeMode
-                  ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
-                  : 'bg-[#1a2230] text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Sparkles className="h-3 w-3" />
-              <span>{config.autoSplit && !config.freeMergeMode ? 'Tự động' : 'Thủ công'}</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-1.5">
-          {splitOptions.map((opt) => {
-            const active = !config.freeMergeMode && config.splitMode === opt.mode;
-            const isRec = rec.recommended === opt.mode;
-            return (
-              <button
-                key={opt.mode}
-                id={`btn-split-${opt.mode}`}
-                type="button"
-                onClick={() => onSelectSplitMode(opt.mode)}
-                className={`flex flex-col gap-0.5 rounded-lg border px-2 py-1.5 text-left transition-colors ${
-                  active
-                    ? 'border-sky-500/60 bg-sky-500/15 text-slate-100'
-                    : 'border-[#232e40] bg-[#151c27] text-slate-300 hover:border-[#344662] hover:bg-[#1a2332]'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <SplitSchematicIcon mode={opt.mode} active={active} />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[11.5px] font-semibold leading-tight">
-                      {opt.title}
+      {/* ================= TIER 1: CƠ BẢN ================= */}
+      {subTab === 'basic' && (
+        <div className="space-y-3">
+          {/* Quick Presets Accordion (DEFAULT CLOSED) */}
+          <CollapsibleSection
+            buttonId="btn-toggle-presets"
+            title="Cấu hình mẫu nhanh"
+            badge={`${DUCT_PRESETS.length} mẫu`}
+            defaultOpen={false}
+          >
+            <div className="flex flex-wrap gap-1.5">
+              {DUCT_PRESETS.map((preset) => {
+                const isMatch =
+                  config.W === preset.W &&
+                  config.H === preset.H &&
+                  config.L === preset.L &&
+                  config.sheetMaterial === preset.sheetMaterial &&
+                  config.thickness === preset.thickness &&
+                  config.c1.type === preset.c1.type &&
+                  config.c2.type === preset.c2.type;
+                return (
+                  <button
+                    key={preset.id}
+                    id={`preset-${preset.id}`}
+                    type="button"
+                    onClick={() => {
+                      const nextC1 = {
+                        ...preset.c1,
+                        beChanEdges: { ...preset.c1.beChanEdges },
+                        endCapEdgeSeams: { ...preset.c1.endCapEdgeSeams },
+                      };
+                      const nextC2 = {
+                        ...preset.c2,
+                        beChanEdges: { ...preset.c2.beChanEdges },
+                        endCapEdgeSeams: { ...preset.c2.endCapEdgeSeams },
+                      };
+                      const nextRec = evaluateSplitForConfig(
+                        preset.W,
+                        preset.H,
+                        preset.L,
+                        preset.sheetMaterial,
+                        nextC1,
+                        nextC2,
+                        workshopSettings
+                      );
+                      onSelectTarget(null);
+                      onChange({
+                        W: preset.W,
+                        H: preset.H,
+                        L: preset.L,
+                        sheetMaterial: preset.sheetMaterial,
+                        thickness: preset.thickness,
+                        c1: nextC1,
+                        c2: nextC2,
+                        autoSplit: true,
+                        freeMergeMode: false,
+                        customEdgeStates: {},
+                        splitMode: nextRec.recommended,
+                        seamOverrides: {},
+                      });
+                    }}
+                    className={`rounded-md border px-2 py-1 text-left transition-colors ${
+                      isMatch
+                        ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
+                        : 'border-[#232e40] bg-[#151c27] text-slate-300 hover:border-[#344662] hover:bg-[#1a2332]'
+                    }`}
+                  >
+                    <div className="font-mono text-[11px] font-semibold leading-tight">
+                      {preset.label}
                     </div>
-                    <div className="truncate text-[10px] text-slate-400">{opt.detail}</div>
-                  </div>
-                </div>
-                {isRec && (
-                  <span className="w-fit rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-sky-300">
-                    Đề xuất
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+                    <div className="text-[10px] text-slate-400">{preset.subtitle}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </CollapsibleSection>
 
-        {/* Free-Merge Face–Edge Graph Panel (visible when Ghép tự do is active) */}
-        {config.freeMergeMode && (
-          <div
-            id="free-merge-panel"
-            className="space-y-2 rounded-lg border border-emerald-500/35 bg-[#0d161d] p-2.5 text-[10.5px]"
-          >
+          {/* Compact Dimensions W, H, L + Step Selector */}
+          <section className="space-y-1.5">
             <div className="flex items-center justify-between gap-1">
-              <span className="font-semibold text-emerald-200">
-                Ghép mảnh tự do ({foldGraph.components.length} mảnh)
+              <h2 className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                Kích thước (mm)
+              </h2>
+
+              <div className="flex items-center gap-1" role="group" aria-label="Bước nhảy kích thước">
+                <span className="text-[10px] text-slate-400">Bước:</span>
+                {STEP_PRESETS.map((st) => {
+                  const active = dimStep === st;
+                  return (
+                    <button
+                      key={st}
+                      id={`btn-step-${st}`}
+                      type="button"
+                      onClick={() => setDimStep(st)}
+                      className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                        active
+                          ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-500/50'
+                          : 'bg-[#151c27] text-slate-400 hover:bg-[#1e2838] hover:text-slate-200'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  );
+                })}
+                <NumericDraftInput
+                  id="input-custom-step"
+                  value={dimStep}
+                  min={1}
+                  max={500}
+                  step={5}
+                  title="Nhập bước nhảy tùy chỉnh (mm)"
+                  ariaLabel="Bước nhảy tùy chỉnh (mm)"
+                  onCommit={setDimStep}
+                  className="w-8 rounded border border-[#243043] bg-[#0d121a] px-1 py-0.5 text-center font-mono text-[10px] font-semibold tabular-nums text-sky-300 outline-none focus:border-sky-500/70"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <CompactDimField
+                id="input-W"
+                label="Rộng"
+                code="W"
+                value={config.W}
+                min={100}
+                max={3000}
+                step={dimStep}
+                onChange={(v) => onDimensionChange('W', v)}
+              />
+              <CompactDimField
+                id="input-H"
+                label="Cao"
+                code="H"
+                value={config.H}
+                min={100}
+                max={3000}
+                step={dimStep}
+                onChange={(v) => onDimensionChange('H', v)}
+              />
+            </div>
+
+            <CompactDimField
+              id="input-L"
+              label="Chiều dài"
+              code="L"
+              value={config.L}
+              min={40}
+              max={3000}
+              step={dimStep}
+              onChange={(v) => onDimensionChange('L', v)}
+            />
+
+            <div className="grid grid-cols-2 gap-x-2 rounded-lg border border-[#1f2939] bg-[#0d121a] px-2.5 py-1.5 text-[10.5px]">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Chu vi:</span>
+                <span className="font-mono font-medium tabular-nums text-slate-200">
+                  {rec.perimeter} mm
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">L phôi:</span>
+                <span
+                  className={`font-mono font-medium tabular-nums ${
+                    rec.exceedsSheetWidth ? 'text-red-300' : 'text-sky-300'
+                  }`}
+                >
+                  {rec.blankLength} mm
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {/* Shared Material & Thickness Section */}
+          <MaterialThicknessSection
+            sheetMaterial={config.sheetMaterial}
+            thickness={config.thickness}
+            workshopSettings={workshopSettings}
+            onSheetMaterialChange={onSheetMaterialChange}
+            onThicknessChange={(thickness) => onChange({ thickness })}
+            showThickness15Note
+          />
+
+          {/* Shared Kết nối 1 & Kết nối 2 Cards */}
+          <EndConnectionSummaryCards
+            c1={config.c1}
+            c2={config.c2}
+            selection={selection}
+            onOpenEndInspector={(endKey) => onOpenInspector({ kind: 'end', endKey })}
+            onCopyC1ToC2={onCopyC1ToC2}
+          />
+
+          {/* Quick Jump to Right Dock Features Tab */}
+          {onOpenFeaturesDock && (
+            <button
+              id="btn-jump-features-dock"
+              type="button"
+              onClick={onOpenFeaturesDock}
+              className="flex w-full items-center justify-between rounded-lg border border-[#233146] bg-[#131b28] px-2.5 py-2 text-left text-[11px] font-semibold text-slate-200 transition-colors hover:border-sky-500/50 hover:bg-[#182336] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <CircleDot className="h-3.5 w-3.5 text-sky-400" />
+                <span>Lỗ &amp; Phụ kiện mặt</span>
               </span>
+              <span className="rounded bg-sky-500/18 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-200">
+                {featureCount} →
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* ================= TIER 2: KẾT CẤU ================= */}
+      {subTab === 'structure' && (
+        <div className="space-y-3">
+          {/* Piece Splitting + Free-Merge Face–Edge Graph Toggle */}
+          <section className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <h2 className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                Chia mảnh ({activeSheet.widthMm})
+              </h2>
               <div className="flex items-center gap-1">
                 <button
-                  id="btn-preset-split-all"
+                  id="btn-free-merge-mode"
                   type="button"
-                  onClick={() => onApplyFreeMergePreset('split_all')}
-                  title="Tách rời toàn bộ các mặt để tự do ghép lại từ đầu"
-                  className="inline-flex items-center gap-1 rounded bg-[#182633] px-1.5 py-0.5 text-[10px] font-medium text-amber-200/90 hover:bg-[#233548] hover:text-amber-100"
+                  onClick={onToggleFreeMergeMode}
+                  title="Bật hoặc tắt chế độ tự do chọn cạnh liền mảnh (Chấn 90°) hoặc tách mảnh (Mí ghép) — hỗ trợ gộp đầu bịt 5–6 mặt"
+                  className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                    config.freeMergeMode
+                      ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/60'
+                      : 'bg-[#1a2230] text-slate-300 hover:bg-[#222f42] hover:text-emerald-200'
+                  }`}
                 >
-                  <span>Tách hết</span>
+                  <GitBranch className="h-3 w-3" />
+                  <span>Ghép tự do</span>
                 </button>
                 <button
-                  id="btn-preset-reset-free-merge"
+                  id="btn-auto-split"
                   type="button"
-                  onClick={() => onApplyFreeMergePreset('reset_standard')}
-                  className="inline-flex items-center gap-1 rounded bg-[#182633] px-1.5 py-0.5 text-[10px] font-medium text-slate-300 hover:bg-[#233548] hover:text-white"
+                  onClick={onToggleAutoSplit}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                    config.autoSplit && !config.freeMergeMode
+                      ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
+                      : 'bg-[#1a2230] text-slate-400 hover:text-slate-200'
+                  }`}
                 >
-                  <RotateCcw className="h-2.5 w-2.5" />
-                  <span>Đặt lại</span>
+                  <Sparkles className="h-3 w-3" />
+                  <span>{config.autoSplit && !config.freeMergeMode ? 'Tự động' : 'Thủ công'}</span>
                 </button>
               </div>
             </div>
 
-            {/* Resolved connected components summary */}
-            <div className="flex flex-wrap gap-1">
-              {foldGraph.components.map((comp) => {
-                const isSel = selection?.kind === 'piece' && selection.partCode === comp.partCode;
+            <div className="grid grid-cols-2 gap-1.5">
+              {splitOptions.map((opt) => {
+                const active = !config.freeMergeMode && config.splitMode === opt.mode;
+                const isRec = rec.recommended === opt.mode;
                 return (
                   <button
-                    key={comp.id}
+                    key={opt.mode}
+                    id={`btn-split-${opt.mode}`}
                     type="button"
-                    onClick={() => onSelectTarget({ kind: 'piece', partCode: comp.partCode })}
-                    onDoubleClick={() => onOpenInspector({ kind: 'piece', partCode: comp.partCode })}
-                    className={`rounded border px-1.5 py-0.5 text-[10px] transition-colors ${
-                      isSel
-                        ? 'border-sky-400 bg-sky-500/25 text-white'
-                        : 'border-[#25364a] bg-[#131e2a] text-slate-200 hover:border-sky-500/50'
+                    onClick={() => onSelectSplitMode(opt.mode)}
+                    className={`flex flex-col gap-0.5 rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                      active
+                        ? 'border-sky-500/60 bg-sky-500/15 text-slate-100'
+                        : 'border-[#232e40] bg-[#151c27] text-slate-300 hover:border-[#344662] hover:bg-[#1a2332]'
                     }`}
                   >
-                    <strong className="font-mono text-sky-300">{comp.partCode}</strong>:{' '}
-                    {comp.faces.map((f) => FACE_SHORT_LABELS[f]).join('+')}
+                    <div className="flex items-center gap-1.5">
+                      <SplitSchematicIcon mode={opt.mode} active={active} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[11px] font-semibold leading-tight">
+                          {opt.title}
+                        </div>
+                        <div className="truncate text-[9.5px] text-slate-400">{opt.detail}</div>
+                      </div>
+                    </div>
+                    {isRec && (
+                      <span className="w-fit rounded bg-sky-500/20 px-1.5 py-0.5 text-[9.5px] font-semibold leading-none text-sky-300">
+                        Đề xuất
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
 
-            {/* Quick 5/6-face training & creative presets when Kết nối 1 has End Cap */}
-            {config.c1.type === 'end_cap' && (
-              <div className="grid grid-cols-2 gap-1">
-                <button
-                  id="btn-preset-merge-c1-top"
-                  type="button"
-                  onClick={() => onApplyFreeMergePreset('merge_c1_top')}
-                  className="rounded border border-emerald-500/40 bg-emerald-500/12 px-1.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/22"
-                >
-                  Gộp Bịt Kết nối 1 + Trên
-                </button>
-                <button
-                  id="btn-preset-merge-c1-top-bottom"
-                  type="button"
-                  onClick={() => onApplyFreeMergePreset('merge_c1_top_bottom')}
-                  className="rounded border border-emerald-500/40 bg-emerald-500/12 px-1.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/22"
-                >
-                  Bịt Kết nối 1 nối Trên+Dưới
-                </button>
-                <button
-                  id="btn-preset-cross-5-face"
-                  type="button"
-                  onClick={() => onApplyFreeMergePreset('cross_5_face')}
-                  className="rounded border border-sky-500/40 bg-sky-500/12 px-1.5 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/22"
-                >
-                  Chữ thập 5 mặt
-                </button>
-                {config.c2.type === 'end_cap' && (
-                  <button
-                    id="btn-preset-box-6-face"
-                    type="button"
-                    onClick={() => onApplyFreeMergePreset('box_6_face')}
-                    className="rounded border border-sky-500/40 bg-sky-500/12 px-1.5 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/22"
-                  >
-                    Hộp kín 6 mặt
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Body shared edges (2×2 grid: Trên–Trái, Trên–Phải / Dưới–Trái, Dưới–Phải) */}
-            <div className="space-y-1">
-              <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                Cạnh dọc thân ống (Nhấn đổi Chấn ↔ Mí)
-              </div>
-              <div className="grid grid-cols-2 gap-1">
-                {(['TL', 'TR', 'BL', 'BR'] as const).map((eid) => renderEdgeChip(eid))}
-              </div>
-            </div>
-
-            {/* Kết nối 1 End-Cap shared edges */}
-            {config.c1.type === 'end_cap' && (
-              <div className="space-y-1">
-                <div className="text-[10px] font-semibold tracking-wider text-amber-300/90 uppercase">
-                  Cạnh tiếp giáp bịt Kết nối 1
-                </div>
-                <div className="grid grid-cols-2 gap-1">
-                  {C1_CAP_EDGE_IDS.map((eid) => renderEdgeChip(eid))}
-                </div>
-              </div>
-            )}
-
-            {/* Kết nối 2 End-Cap shared edges */}
-            {config.c2.type === 'end_cap' && (
-              <div className="space-y-1">
-                <div className="text-[10px] font-semibold tracking-wider text-amber-300/90 uppercase">
-                  Cạnh tiếp giáp bịt Kết nối 2
-                </div>
-                <div className="grid grid-cols-2 gap-1">
-                  {C2_CAP_EDGE_IDS.map((eid) => renderEdgeChip(eid))}
-                </div>
-              </div>
-            )}
-
-            <p className="text-[10px] leading-snug text-slate-400">
-              Cạnh <span className="font-semibold text-emerald-300">xanh lá</span> = Chấn 90° liền
-              mảnh; <span className="font-semibold text-amber-300">vàng cam</span> = Mí ghép rời. Khi
-              ghép cạnh mới tạo vòng khép kín, hệ thống tự mở 1 cạnh mí phù hợp để tấm luôn trải phẳng
-              và cho phép đổi cạnh mở chỉ với 1 nhấn.
-            </p>
-          </div>
-        )}
-      </section>
-
-      {/* Compact Global Seam Mode */}
-      <section className="space-y-2 border-t border-[#1e2838] pt-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            Mí ghép dọc mặc định
-          </h2>
-          <button
-            id="btn-sidebar-swap-seams"
-            type="button"
-            onClick={onSwapSeams}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-sky-300 hover:bg-sky-500/15"
-          >
-            <ArrowLeftRight className="h-3 w-3" />
-            <span>Đảo mí</span>
-          </button>
-        </div>
-
-        {isShortDuct && (
-          <div
-            id="notice-short-length-weld"
-            className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] text-amber-200"
-          >
-            <div className="flex items-start gap-1.5">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-              <div className="space-y-1">
-                <p className="leading-snug">
-                  L = {config.L} &lt; 140 mm: Cân nhắc chuyển sang <strong>Mí hàn</strong>.
-                </p>
-                {allPittsburgh && (
-                  <button
-                    id="btn-apply-suggested-weld"
-                    type="button"
-                    onClick={() => handleGlobalSeamChange('weld_overlap')}
-                    className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-amber-100 ring-1 ring-amber-400/40"
-                  >
-                    <Flame className="h-3 w-3" />
-                    <span>Áp dụng Hàn chập ({config.weldOverlapWidth} mm)</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-3 gap-1">
-          {(
-            [
-              { type: 'pittsburgh', label: 'Mí gò', sub: '+31 / +7' },
-              { type: 'weld_overlap', label: 'Hàn chập', sub: `${config.weldOverlapWidth} mm` },
-              { type: 'weld_butt', label: 'Hàn đấu đầu', sub: '0 – 0' },
-            ] as const
-          ).map((item) => {
-            const active = !hasAnyOverride && config.globalSeamType === item.type;
-            return (
-              <button
-                key={item.type}
-                id={`btn-seam-type-${item.type}`}
-                type="button"
-                onClick={() => handleGlobalSeamChange(item.type)}
-                className={`rounded-lg border px-1.5 py-1.5 text-center transition-colors ${
-                  active
-                    ? 'border-sky-500/60 bg-sky-500/15 text-sky-100'
-                    : 'border-[#232e40] bg-[#151c27] text-slate-300 hover:border-[#344662]'
-                }`}
+            {/* Free-Merge Face–Edge Graph Panel */}
+            {config.freeMergeMode && (
+              <div
+                id="free-merge-panel"
+                className="space-y-2 rounded-lg border border-emerald-500/35 bg-[#0d161d] p-2 text-[10.5px]"
               >
-                <div className="text-[11px] font-semibold leading-tight">{item.label}</div>
-                <div className="mt-0.5 font-mono text-[10px] text-slate-400">{item.sub}</div>
-              </button>
-            );
-          })}
-        </div>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-semibold text-emerald-200">
+                    Ghép tự do ({foldGraph.components.length} mảnh)
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      id="btn-preset-split-all"
+                      type="button"
+                      onClick={() => onApplyFreeMergePreset('split_all')}
+                      title="Tách rời toàn bộ các mặt để tự do ghép lại từ đầu"
+                      className="rounded bg-[#182633] px-1.5 py-0.5 text-[10px] font-medium text-amber-200/90 hover:bg-[#233548] hover:text-amber-100"
+                    >
+                      Tách hết
+                    </button>
+                    <button
+                      id="btn-preset-reset-free-merge"
+                      type="button"
+                      onClick={() => onApplyFreeMergePreset('reset_standard')}
+                      className="inline-flex items-center gap-1 rounded bg-[#182633] px-1.5 py-0.5 text-[10px] font-medium text-slate-300 hover:bg-[#233548] hover:text-white"
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" />
+                      <span>Đặt lại</span>
+                    </button>
+                  </div>
+                </div>
 
-        {hasOverlapSeam && (
-          <div className="rounded-lg border border-[#232e40] bg-[#151c27] px-2.5 py-1.5">
-            <div className="mb-1 flex items-center justify-between text-[10.5px]">
-              <label htmlFor="slider-weld-overlap" className="font-medium text-slate-300">
-                Bản mí hàn chập (7–25 mm)
-              </label>
-              <span className="font-mono font-semibold text-amber-300">
-                {config.weldOverlapWidth} mm
-              </span>
-            </div>
-            <input
-              id="slider-weld-overlap"
-              type="range"
-              min={7}
-              max={25}
-              step={1}
-              value={config.weldOverlapWidth}
-              onChange={(e) => onChange({ weldOverlapWidth: Number(e.target.value) })}
-              className="cad-slider w-full"
-            />
-          </div>
-        )}
-      </section>
+                <div className="flex flex-wrap gap-1">
+                  {foldGraph.components.map((comp) => {
+                    const isSel = selection?.kind === 'piece' && selection.partCode === comp.partCode;
+                    return (
+                      <button
+                        key={comp.id}
+                        type="button"
+                        onClick={() => onSelectTarget({ kind: 'piece', partCode: comp.partCode })}
+                        onDoubleClick={() =>
+                          onOpenInspector({ kind: 'piece', partCode: comp.partCode })
+                        }
+                        className={`rounded border px-1.5 py-0.5 text-[10px] transition-colors ${
+                          isSel
+                            ? 'border-sky-400 bg-sky-500/25 text-white'
+                            : 'border-[#25364a] bg-[#131e2a] text-slate-200 hover:border-sky-500/50'
+                        }`}
+                      >
+                        <strong className="font-mono text-sky-300">{comp.partCode}</strong>:{' '}
+                        {comp.faces.map((f) => FACE_SHORT_LABELS[f]).join('+')}
+                      </button>
+                    );
+                  })}
+                </div>
 
-      {/* Phase 8A: Compact Collapsible Lỗ trổ & Cổ trích (N) Accordion (default closed when 0) */}
-      <FaceFeatureAccordion
-        config={config}
-        selection={selection}
-        onAddFeature={onAddFaceFeature}
-        onSelectFeature={(featureId) => onSelectTarget({ kind: 'feature', featureId })}
-        onOpenFeatureInspector={(featureId) =>
-          onOpenInspector({ kind: 'feature', featureId })
-        }
-        onDeleteFeature={onDeleteFaceFeature}
-        onClearAllFeatures={onClearAllFaceFeatures}
-      />
+                {config.c1.type === 'end_cap' && (
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      id="btn-preset-merge-c1-top"
+                      type="button"
+                      onClick={() => onApplyFreeMergePreset('merge_c1_top')}
+                      className="rounded border border-emerald-500/40 bg-emerald-500/12 px-1.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/22"
+                    >
+                      Gộp Bịt Kết nối 1 + Trên
+                    </button>
+                    <button
+                      id="btn-preset-merge-c1-top-bottom"
+                      type="button"
+                      onClick={() => onApplyFreeMergePreset('merge_c1_top_bottom')}
+                      className="rounded border border-emerald-500/40 bg-emerald-500/12 px-1.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/22"
+                    >
+                      Bịt Kết nối 1 nối Trên+Dưới
+                    </button>
+                    <button
+                      id="btn-preset-cross-5-face"
+                      type="button"
+                      onClick={() => onApplyFreeMergePreset('cross_5_face')}
+                      className="rounded border border-sky-500/40 bg-sky-500/12 px-1.5 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/22"
+                    >
+                      Chữ thập 5 mặt
+                    </button>
+                    {config.c2.type === 'end_cap' && (
+                      <button
+                        id="btn-preset-box-6-face"
+                        type="button"
+                        onClick={() => onApplyFreeMergePreset('box_6_face')}
+                        className="rounded border border-sky-500/40 bg-sky-500/12 px-1.5 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/22"
+                      >
+                        Hộp kín 6 mặt
+                      </button>
+                    )}
+                  </div>
+                )}
 
-      {/* Straight Stiffener Ribs Summary */}
-      <section className="space-y-1.5 border-t border-[#1e2838] pt-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            Gân tăng cứng
-          </h2>
-          <button
-            type="button"
-            onClick={() => onChange({ stiffenerRibs: !config.stiffenerRibs })}
-            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
-              config.stiffenerRibs ? 'bg-sky-500' : 'bg-[#263244]'
-            }`}
-            aria-pressed={config.stiffenerRibs}
-            aria-label="Bật tắt gân tăng cứng"
-          >
-            <span
-              className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                config.stiffenerRibs ? 'translate-x-4.5' : 'translate-x-1'
-              }`}
-            />
-          </button>
-        </div>
-        <div className="rounded-lg border border-[#1f2939] bg-[#0d121a] px-2.5 py-1.5 text-[11px] text-slate-300">
-          {config.stiffenerRibs ? (
-            ribLayout.count > 0 ? (
-              <div className="flex items-center justify-between gap-2">
-                <span>Song song bích Kết nối 1 và 2</span>
-                <span className="shrink-0 font-mono font-semibold text-sky-300">
-                  {ribLayout.count} gân • bước {ribLayout.pitchMm} mm
-                </span>
+                {/* Body shared edges (2×2 grid: Trên – Trái, Trên – Phải / Dưới – Trái, Dưới – Phải) */}
+                <div className="space-y-1">
+                  <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                    Cạnh dọc thân ống (Chấn ↔ Mí)
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(['TL', 'TR', 'BL', 'BR'] as const).map((eid) => renderEdgeChip(eid))}
+                  </div>
+                </div>
+
+                {config.c1.type === 'end_cap' && (
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-semibold tracking-wider text-amber-300/90 uppercase">
+                      Cạnh tiếp giáp bịt Kết nối 1
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {C1_CAP_EDGE_IDS.map((eid) => renderEdgeChip(eid))}
+                    </div>
+                  </div>
+                )}
+
+                {config.c2.type === 'end_cap' && (
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-semibold tracking-wider text-amber-300/90 uppercase">
+                      Cạnh tiếp giáp bịt Kết nối 2
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {C2_CAP_EDGE_IDS.map((eid) => renderEdgeChip(eid))}
+                    </div>
+                  </div>
+                )}
               </div>
-            ) : (
-              <span className="text-slate-400">Ống ngắn (L &lt; 220 mm): Tự bỏ qua gân.</span>
-            )
-          ) : (
-            <span className="text-slate-400">Đang tắt gân tăng cứng.</span>
-          )}
-        </div>
-      </section>
+            )}
+          </section>
 
-      {/* Subtle Direct-Interaction Hint */}
-      <div className="flex items-start gap-1.5 rounded-lg border border-sky-500/20 bg-sky-500/6 px-2.5 py-2 text-[10.5px] leading-snug text-slate-400">
-        <MousePointerClick className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
-        <span>
-          <strong className="text-slate-200">Nhấn:</strong> Chọn nổi bật •{' '}
-          <strong className="text-slate-200">Nhấn đúp:</strong> Mở thẻ chỉnh nhanh •{' '}
-          <strong className="text-slate-200">Chuột phải:</strong> Bảng lệnh nhanh trên 3D và 2D.
-        </span>
-      </div>
+          {/* Shared Seam Section (no duplicate Gân/Đảo mí controls) */}
+          <SeamAndRibsSection
+            globalSeamType={config.globalSeamType}
+            hasAnyOverride={hasAnyOverride}
+            hasOverlapSeam={hasOverlapSeam}
+            weldOverlapWidth={config.weldOverlapWidth}
+            onSelectGlobalSeam={handleGlobalSeamChange}
+            onChangeWeldOverlapWidth={(w) => onChange({ weldOverlapWidth: w })}
+            shortLengthWarning={
+              isShortDuct ? { lengthMm: config.L, allPittsburgh } : null
+            }
+            ribsSummaryText={ribsSummaryText}
+          />
+
+          {/* Compact Interaction Hint */}
+          <div className="flex items-start gap-1.5 rounded-lg border border-sky-500/20 bg-sky-500/6 px-2.5 py-1.5 text-[10px] leading-snug text-slate-400">
+            <MousePointerClick className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <span>
+              <strong className="text-slate-200">Nhấn đúp:</strong> Mở bảng phải •{' '}
+              <strong className="text-slate-200">Chuột phải:</strong> Bảng lệnh nhanh •{' '}
+              <strong className="text-slate-200">Gân / Đảo mí:</strong> ở menu <em>Hiển thị</em> trên thanh đỉnh.
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
