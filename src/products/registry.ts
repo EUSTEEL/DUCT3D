@@ -1,5 +1,5 @@
 import type { ProductDefinition, ProductGroupMeta } from '../core/types/product';
-import { CON_THU_VUONG_VUONG_PRODUCT } from './con-thu-vuong-vuong';
+import { CON_THU_VUONG_VUONG_PRODUCT } from './con-thu-vuong-vuong/meta';
 import { ONG_VUONG_THANG_PRODUCT } from './ong-vuong-thang';
 
 export const DEFAULT_PRODUCT_ID = ONG_VUONG_THANG_PRODUCT.id;

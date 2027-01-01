@@ -13,7 +13,9 @@ import {
   detectReducerTdcInterference,
   getEndSeamStop3DMm,
   getMinValidLengthInfo,
+  parseReducerLsx,
   resolveWallTransitions,
+  sanitizeReducerJson,
 } from '../rules';
 import type { ReducerConfig } from '../types';
 
@@ -311,5 +313,72 @@ describe('Côn thu vuông - vuông — Kiểm toán Hình học 3D/2D/DXF & S Ph
       },
     };
     expect(detectReducerTdcInterference(withCollar)).toHaveLength(0);
+  });
+});
+
+describe('P0-6 & P1-12: Kiểm duyệt JSON an toàn (sanitizeReducerJson) & Bộ đọc LSX Côn thu', () => {
+  it('từ chối JSON sai cú pháp, null, mảng [] và kiểu nguyên thủy với thông báo tiếng Việt rõ ràng', () => {
+    const baseReducer = createDefaultReducerConfig();
+
+    for (const bad of ['{invalid', 'null', '[]', '"text"', '123']) {
+      const r2 = sanitizeReducerJson(bad, baseReducer);
+      expect(r2.ok).toBe(false);
+      if (!r2.ok) expect(r2.error.length).toBeGreaterThan(8);
+    }
+  });
+
+  it('lọc bỏ phụ kiện cấm (Thanh V trong / Khung V ngoài) và tự vá squareTransitions=null trên Côn thu', () => {
+    const base = createDefaultReducerConfig();
+    const raw = JSON.stringify({
+      A: 700,
+      B: 400,
+      C: 400,
+      D: 250,
+      L: 500,
+      squareTransitions: null,
+      c1: { type: 'tdc_tdf' },
+      faceFeatures: [
+        { id: 'f-v-in', enabled: true, featureCategory: 'inner_v_stiffener', face: 'top', holeType: 'rect' },
+        { id: 'f-v-out', enabled: true, featureCategory: 'outer_v_frame', face: 'top', holeType: 'rect' },
+        { id: 'f-rod', enabled: true, featureCategory: 'tie_rod', face: 'top', holeType: 'round', tieRodSize: 'M10' },
+        { id: 'f-door', enabled: true, featureCategory: 'access_door', face: 'right', holeType: 'rect', rectWidthMm: 200, rectLengthMm: 200 },
+      ],
+    });
+
+    const res = sanitizeReducerJson(raw, base);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.patch.A).toBe(700);
+      expect(res.patch.squareTransitions).toBeDefined();
+      expect(res.patch.squareTransitions?.c1.top.enabled).toBe(false);
+      // 2 phụ kiện cấm bị lọc bỏ, giữ lại 2 phụ kiện hợp lệ
+      expect(res.patch.faceFeatures).toHaveLength(2);
+      expect(res.patch.faceFeatures?.map((f) => f.id)).toEqual(['f-rod', 'f-door']);
+      expect(res.warnings.some((w) => w.includes('Côn thu') || w.includes('không hỗ trợ'))).toBe(true);
+    }
+  });
+
+  it('parseReducerLsx bỏ qua V40x40/V80x30 trước tiết diện, hiểu dấu "," và "Tôn mạ kẽm 0.75"', () => {
+    const r1 = parseReducerLsx(
+      'Côn thu 2 đầu Bích V40x40 600x400 - 400x250 L500 phẳng dưới Tôn mạ kẽm 0,75',
+      'inox'
+    );
+    expect(r1.A).toBe(600);
+    expect(r1.B).toBe(400);
+    expect(r1.C).toBe(400);
+    expect(r1.D).toBe(250);
+    expect(r1.L).toBe(500);
+    expect(r1.sheetMaterial).toBe('galvanized');
+    expect(r1.thickness).toBe(0.75);
+
+    const r2 = parseReducerLsx(
+      'Côn thu Bích V80x30 800×500 -> 500×300 L600 Tôn mạ kẽm 0.95',
+      'inox'
+    );
+    expect(r2.A).toBe(800);
+    expect(r2.B).toBe(500);
+    expect(r2.C).toBe(500);
+    expect(r2.D).toBe(300);
+    expect(r2.thickness).toBe(0.95);
   });
 });

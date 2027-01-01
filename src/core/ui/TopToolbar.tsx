@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   ArrowLeftRight,
   Box,
@@ -30,7 +31,7 @@ interface TopToolbarProps {
   onOpenWorkshopSettings: () => void;
 }
 
-export function TopToolbar({
+function TopToolbarInner({
   config,
   viewportMode,
   onChangeViewportMode,
@@ -61,7 +62,7 @@ export function TopToolbar({
         <div
           className="inline-flex items-center rounded-lg border border-sky-500/35 bg-[#0a1019] p-0.5"
           role="group"
-          aria-label="Chế độ hiển thị Viewport"
+          aria-label="Chế độ hiển thị khung nhìn"
         >
           {viewModes.map((vm) => {
             const Icon = vm.icon;
@@ -79,7 +80,7 @@ export function TopToolbar({
                     ? 'Chi tiết hiện tại không sử dụng trải phẳng 2D'
                     : vm.label
                 }
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-semibold whitespace-nowrap transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                   disabled
                     ? 'cursor-not-allowed text-slate-600'
                     : active
@@ -104,7 +105,7 @@ export function TopToolbar({
             id="btn-mat-realistic"
             type="button"
             onClick={() => onChange({ materialMode: 'realistic' })}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
               isRealistic
                 ? 'bg-[#223044] text-sky-200 shadow-xs'
                 : 'text-slate-400 hover:text-slate-200'
@@ -117,7 +118,7 @@ export function TopToolbar({
             id="btn-mat-technical"
             type="button"
             onClick={() => onChange({ materialMode: 'technical' })}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
               !isRealistic
                 ? 'bg-[#223044] text-sky-200 shadow-xs'
                 : 'text-slate-400 hover:text-slate-200'
@@ -138,7 +139,7 @@ export function TopToolbar({
             id="btn-seam-unseamed"
             type="button"
             onClick={() => onChange({ seamState: 'unseamed' })}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
               !isSeamed
                 ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/40'
                 : 'text-slate-400 hover:text-slate-200'
@@ -151,7 +152,7 @@ export function TopToolbar({
             id="btn-seam-seamed"
             type="button"
             onClick={() => onChange({ seamState: 'seamed' })}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
               isSeamed
                 ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40'
                 : 'text-slate-400 hover:text-slate-200'
@@ -172,7 +173,7 @@ export function TopToolbar({
             type="button"
             title={config.explode > 0 ? 'Ghép kín ống (0%)' : 'Tách mảnh nhanh (65%)'}
             onClick={() => onChange({ explode: config.explode > 0 ? 0 : 65 })}
-            className="inline-flex items-center gap-1 text-[11.5px] font-medium whitespace-nowrap text-slate-300 transition-colors hover:text-sky-300"
+            className="inline-flex items-center gap-1 text-[11.5px] font-medium whitespace-nowrap text-slate-300 transition-colors hover:text-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           >
             <Expand className="h-3.5 w-3.5 shrink-0 text-sky-400" />
             <span>Tách mảnh</span>
@@ -211,7 +212,7 @@ export function TopToolbar({
                   : 'Mở phẳng phôi trực tiếp trên 3D (100%)'
               }
               onClick={() => onChange({ unfoldProgress: config.unfoldProgress > 0 ? 0 : 100 })}
-              className={`inline-flex items-center gap-1 text-[11.5px] font-medium whitespace-nowrap transition-colors ${
+              className={`inline-flex items-center gap-1 text-[11.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                 config.unfoldProgress > 0
                   ? 'text-emerald-200 hover:text-white'
                   : 'text-slate-300 hover:text-emerald-300'
@@ -242,20 +243,20 @@ export function TopToolbar({
           id="btn-toggle-face-labels"
           type="button"
           onClick={() => onChange({ showFaceLabels: !config.showFaceLabels })}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors ${
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
             config.showFaceLabels
               ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
               : 'border-[#243043] bg-[#0c1119] text-slate-400 hover:border-[#334560] hover:text-slate-200'
           }`}
-          title="Bật/tắt chữ đánh dấu mảnh/mặt trong lòng ống (1-A, 1-B, 1-C...)"
+          title="Bật hoặc tắt chữ đánh dấu mảnh và mặt trong lòng ống (1-A, 1-B, 1-C...)"
         >
           <Tag className="h-3.5 w-3.5 shrink-0" />
           <span>Nhãn mặt</span>
           <span
-            className={`rounded px-1 py-0.5 font-mono text-[9.5px] leading-none ${
+            className={`rounded px-1 py-0.5 font-mono text-[10px] leading-none ${
               config.showFaceLabels
                 ? 'bg-sky-400/20 text-sky-200'
-                : 'bg-slate-800 text-slate-500'
+                : 'bg-slate-800 text-slate-400'
             }`}
           >
             {config.showFaceLabels ? 'BẬT' : 'TẮT'}
@@ -267,20 +268,20 @@ export function TopToolbar({
           id="btn-toggle-ribs"
           type="button"
           onClick={() => onChange({ stiffenerRibs: !config.stiffenerRibs })}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors ${
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
             config.stiffenerRibs
               ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
               : 'border-[#243043] bg-[#0c1119] text-slate-400 hover:border-[#334560] hover:text-slate-200'
           }`}
-          title="Bật/tắt gân tăng cứng thẳng luôn chạy song song 2 đầu bích Kết nối 1 & Kết nối 2"
+          title="Bật hoặc tắt gân tăng cứng thẳng luôn chạy song song 2 đầu bích Kết nối 1 và Kết nối 2"
         >
           <Layers className="h-3.5 w-3.5 shrink-0" />
           <span>Gân tăng cứng</span>
           <span
-            className={`rounded px-1 py-0.5 font-mono text-[9.5px] leading-none ${
+            className={`rounded px-1 py-0.5 font-mono text-[10px] leading-none ${
               config.stiffenerRibs
                 ? 'bg-sky-400/20 text-sky-200'
-                : 'bg-slate-800 text-slate-500'
+                : 'bg-slate-800 text-slate-400'
             }`}
           >
             {config.stiffenerRibs ? 'BẬT' : 'TẮT'}
@@ -292,7 +293,7 @@ export function TopToolbar({
           id="btn-swap-seams"
           type="button"
           onClick={onSwapSeams}
-          className="inline-flex items-center gap-1 rounded-lg border border-[#243043] bg-[#161e2b] px-2 py-1 text-[11.5px] font-medium whitespace-nowrap text-slate-200 transition-colors hover:border-sky-500/45 hover:bg-[#1c2638] hover:text-sky-200 active:scale-[0.98]"
+          className="inline-flex items-center gap-1 rounded-lg border border-[#243043] bg-[#161e2b] px-2 py-1 text-[11.5px] font-medium whitespace-nowrap text-slate-200 transition-colors hover:border-sky-500/45 hover:bg-[#1c2638] hover:text-sky-200 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           title="Đảo vị trí Mí kép ↔ Mí đơn trên toàn bộ ống"
         >
           <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-sky-400" />
@@ -304,7 +305,7 @@ export function TopToolbar({
           id="btn-workshop-settings"
           type="button"
           onClick={onOpenWorkshopSettings}
-          className="inline-flex items-center gap-1 rounded-lg border border-[#243043] bg-[#161e2b] px-2 py-1 text-[11.5px] font-medium whitespace-nowrap text-slate-200 transition-colors hover:border-sky-500/50 hover:bg-[#1c2638] hover:text-sky-200 active:scale-[0.98]"
+          className="inline-flex items-center gap-1 rounded-lg border border-[#243043] bg-[#161e2b] px-2 py-1 text-[11.5px] font-medium whitespace-nowrap text-slate-200 transition-colors hover:border-sky-500/50 hover:bg-[#1c2638] hover:text-sky-200 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           title="Cài đặt khổ tấm vật liệu, bước gân tăng cứng và khổ máy lăn gân"
         >
           <Settings className="h-3.5 w-3.5 shrink-0 text-sky-400" />
@@ -314,3 +315,5 @@ export function TopToolbar({
     </header>
   );
 }
+
+export const TopToolbar = memo(TopToolbarInner);

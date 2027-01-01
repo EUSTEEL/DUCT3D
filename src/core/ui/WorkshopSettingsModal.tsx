@@ -54,9 +54,9 @@ export function WorkshopSettingsModal({
               <Settings className="h-4 w-4" />
             </span>
             <div>
-              <h2 className="text-sm font-bold text-slate-100">Cài đặt xưởng / Máy móc</h2>
+              <h2 className="text-sm font-bold text-slate-100">Cài đặt xưởng và Máy móc</h2>
               <p className="text-[11px] text-slate-400">
-                Tự động lưu trên trình duyệt • Cập nhật ngay trên 3D &amp; 2D
+                Tự động lưu trên trình duyệt • Cập nhật ngay trên 3D và 2D
               </p>
             </div>
           </div>
@@ -65,7 +65,7 @@ export function WorkshopSettingsModal({
             type="button"
             onClick={onClose}
             aria-label="Đóng cài đặt xưởng"
-            className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-[#1c2738] hover:text-white"
+            className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-[#1c2738] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           >
             <X className="h-4 w-4" />
           </button>
@@ -112,7 +112,7 @@ export function WorkshopSettingsModal({
                   Khoảng cách bước gân (mm)
                 </label>
                 <span className="text-[10.5px] text-slate-400">
-                  Mặc định {DEFAULT_WORKSHOP_SETTINGS.ribPitchMm} mm • Luôn chạy song song bích Kết nối 1 / Kết nối 2
+                  Mặc định {DEFAULT_WORKSHOP_SETTINGS.ribPitchMm} mm • Luôn chạy song song bích Kết nối 1 và Kết nối 2
                 </span>
               </div>
               <NumericDraftInput
@@ -154,7 +154,7 @@ export function WorkshopSettingsModal({
                   onCommit={(v) => patch({ galvanizedSheetW: v })}
                   className="w-20 rounded-md border border-[#2b3b54] bg-[#141d2c] px-2 py-1.5 text-center font-mono text-xs font-semibold tabular-nums text-slate-100 outline-none focus:border-sky-500"
                 />
-                <span className="font-mono text-slate-500">×</span>
+                <span className="font-mono text-slate-400">×</span>
                 <NumericDraftInput
                   id="ws-galv-l"
                   value={settings.galvanizedSheetL}
@@ -188,7 +188,7 @@ export function WorkshopSettingsModal({
                   onCommit={(v) => patch({ inoxSheetW: v })}
                   className="w-20 rounded-md border border-[#2b3b54] bg-[#141d2c] px-2 py-1.5 text-center font-mono text-xs font-semibold tabular-nums text-slate-100 outline-none focus:border-sky-500"
                 />
-                <span className="font-mono text-slate-500">×</span>
+                <span className="font-mono text-slate-400">×</span>
                 <NumericDraftInput
                   id="ws-inox-l"
                   value={settings.inoxSheetL}

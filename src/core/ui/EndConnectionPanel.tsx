@@ -40,8 +40,8 @@ const INTEGRAL_OPTIONS: { type: EndConnectionType; label: string; badge: string 
   { type: 'nep_c', label: 'Nẹp C', badge: '+12.5' },
   { type: 'be_chan', label: 'Bẻ chân', badge: '+F mm' },
   { type: 'lcct', label: 'Lưới LCCT', badge: '+20' },
-  { type: 'end_cap', label: 'Đầu bịt kín', badge: 'Mí / Hàn' },
-  { type: 'plain', label: 'Để thẳng', badge: '+L_thẳng' },
+  { type: 'end_cap', label: 'Đầu bịt kín', badge: 'Mí hoặc Hàn' },
+  { type: 'plain', label: 'Để thẳng', badge: '+L thẳng' },
 ];
 
 const DETACHED_OPTIONS: { type: EndConnectionType; label: string; badge: string }[] = [
@@ -184,7 +184,7 @@ export function EndConnectionPanel({
 
       {/* Group 1: Bích liền thân ống */}
       <div className="space-y-1">
-        <div className="text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+        <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
           Bích liền thân ống
         </div>
         <div className="grid grid-cols-2 gap-1">
@@ -196,14 +196,14 @@ export function EndConnectionPanel({
                 id={`btn-conn-${activeEnd}-${opt.type}`}
                 type="button"
                 onClick={() => handleSelectType(opt.type)}
-                className={`flex items-center justify-between gap-1 rounded-md border px-2 py-1.5 text-left transition-colors ${
+                className={`flex items-center justify-between gap-1 rounded-md border px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                   active
                     ? 'border-sky-500/65 bg-sky-500/20 text-sky-100'
                     : 'border-[#222d3f] bg-[#141b26] text-slate-300 hover:border-[#344662] hover:bg-[#192231]'
                 }`}
               >
                 <span className="truncate text-[11px] font-semibold leading-tight">{opt.label}</span>
-                <span className="shrink-0 font-mono text-[9.5px] text-slate-400">{opt.badge}</span>
+                <span className="shrink-0 font-mono text-[10px] text-slate-400">{opt.badge}</span>
               </button>
             );
           })}
@@ -212,7 +212,7 @@ export function EndConnectionPanel({
 
       {/* Group 2: Bích rời (KHÔNG vẽ lỗ) */}
       <div className="space-y-1">
-        <div className="text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+        <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
           Bích rời (2 thanh phủ bì + 2 lọt lòng • Không lỗ)
         </div>
         <div className="grid grid-cols-3 gap-1">
@@ -224,14 +224,14 @@ export function EndConnectionPanel({
                 id={`btn-conn-${activeEnd}-${opt.type}`}
                 type="button"
                 onClick={() => handleSelectType(opt.type)}
-                className={`rounded-md border px-1.5 py-1.5 text-center transition-colors ${
+                className={`rounded-md border px-1.5 py-1.5 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                   active
                     ? 'border-sky-500/65 bg-sky-500/20 text-sky-100'
                     : 'border-[#222d3f] bg-[#141b26] text-slate-300 hover:border-[#344662] hover:bg-[#192231]'
                 }`}
               >
                 <div className="truncate text-[10.5px] font-semibold leading-tight">{opt.label}</div>
-                <div className="mt-0.5 font-mono text-[9px] text-slate-400">{opt.badge}</div>
+                <div className="mt-0.5 font-mono text-[10px] text-slate-400">{opt.badge}</div>
               </button>
             );
           })}
@@ -248,14 +248,14 @@ export function EndConnectionPanel({
               Dấu lõm phân biệt đầu
             </div>
             <div className="text-[10px] text-slate-400">
-              Vết lõm nhỏ sát góc (dùng cho côn/cút/Z thu; mặc định TẮT với ống thẳng)
+              Vết lõm nhỏ sát góc (dùng cho côn, cút và Z thu; mặc định TẮT với ống thẳng)
             </div>
           </div>
           <button
             id={`toggle-tdc-indent-${activeEnd}`}
             type="button"
             onClick={() => handlePatch({ showEndIndent: !activeConn.showEndIndent })}
-            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
               activeConn.showEndIndent ? 'bg-sky-500' : 'bg-[#263244]'
             }`}
             aria-pressed={activeConn.showEndIndent}
@@ -334,7 +334,7 @@ export function EndConnectionPanel({
           ) : (
             <div>
               <div className="mb-1 text-[10px] font-semibold text-slate-400 uppercase">
-                Hệ ống & kích thước khung
+                Hệ ống và kích thước khung
               </div>
               <div className="grid grid-cols-2 gap-1">
                 <button
@@ -348,7 +348,7 @@ export function EndConnectionPanel({
                   }`}
                 >
                   <div className="text-[11px] font-semibold">Ống thường</div>
-                  <div className="font-mono text-[9.5px] text-slate-400">W+5 × H+5 • +8 mm</div>
+                  <div className="font-mono text-[10px] text-slate-400">W+5 × H+5 • +8 mm</div>
                 </button>
                 <button
                   id={`btn-bichv-style-${activeEnd}-ei`}
@@ -361,7 +361,7 @@ export function EndConnectionPanel({
                   }`}
                 >
                   <div className="text-[11px] font-semibold">Ống EI</div>
-                  <div className="font-mono text-[9.5px] text-slate-400">W−3 × H−3 • +0 mm</div>
+                  <div className="font-mono text-[10px] text-slate-400">W−3 × H−3 • +0 mm</div>
                 </button>
               </div>
             </div>
@@ -476,19 +476,21 @@ export function EndConnectionPanel({
               <div className="grid grid-cols-2 gap-1">
                 <button
                   type="button"
+                  aria-label="Giảm cánh ôm thân Bích U 5 mm"
                   onClick={() =>
                     handlePatch({ bichUWrapLeg: Math.max(15, activeConn.bichUWrapLeg - 5) })
                   }
-                  className="flex h-5 items-center justify-center rounded bg-[#1c2635] text-xs font-semibold text-slate-300 hover:bg-[#263449]"
+                  className="flex h-5 items-center justify-center rounded bg-[#1c2635] text-xs font-semibold text-slate-300 hover:bg-[#263449] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                 >
                   −
                 </button>
                 <button
                   type="button"
+                  aria-label="Tăng cánh ôm thân Bích U 5 mm"
                   onClick={() =>
                     handlePatch({ bichUWrapLeg: Math.min(80, activeConn.bichUWrapLeg + 5) })
                   }
-                  className="flex h-5 items-center justify-center rounded bg-[#1c2635] text-xs font-semibold text-slate-300 hover:bg-[#263449]"
+                  className="flex h-5 items-center justify-center rounded bg-[#1c2635] text-xs font-semibold text-slate-300 hover:bg-[#263449] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                 >
                   +
                 </button>
@@ -515,19 +517,21 @@ export function EndConnectionPanel({
               <div className="grid grid-cols-2 gap-1">
                 <button
                   type="button"
+                  aria-label="Giảm mặt bích phẳng Bích U 5 mm"
                   onClick={() =>
                     handlePatch({ bichUFlangeFace: Math.max(20, activeConn.bichUFlangeFace - 5) })
                   }
-                  className="flex h-5 items-center justify-center rounded bg-[#1c2635] text-xs font-semibold text-slate-300 hover:bg-[#263449]"
+                  className="flex h-5 items-center justify-center rounded bg-[#1c2635] text-xs font-semibold text-slate-300 hover:bg-[#263449] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                 >
                   −
                 </button>
                 <button
                   type="button"
+                  aria-label="Tăng mặt bích phẳng Bích U 5 mm"
                   onClick={() =>
                     handlePatch({ bichUFlangeFace: Math.min(100, activeConn.bichUFlangeFace + 5) })
                   }
-                  className="flex h-5 items-center justify-center rounded bg-[#1c2635] text-xs font-semibold text-slate-300 hover:bg-[#263449]"
+                  className="flex h-5 items-center justify-center rounded bg-[#1c2635] text-xs font-semibold text-slate-300 hover:bg-[#263449] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                 >
                   +
                 </button>
@@ -612,10 +616,11 @@ export function EndConnectionPanel({
             <div className="flex items-center gap-1">
               <button
                 type="button"
+                aria-label="Giảm chiều rộng bẻ chân F 5 mm"
                 onClick={() =>
                   handlePatch({ beChanWidth: Math.max(5, activeConn.beChanWidth - 5) })
                 }
-                className="flex h-6 w-6 items-center justify-center rounded bg-[#1c2635] text-xs font-semibold text-slate-300 hover:bg-[#263449]"
+                className="flex h-6 w-6 items-center justify-center rounded bg-[#1c2635] text-xs font-semibold text-slate-300 hover:bg-[#263449] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
               >
                 −
               </button>
@@ -631,10 +636,11 @@ export function EndConnectionPanel({
               />
               <button
                 type="button"
+                aria-label="Tăng chiều rộng bẻ chân F 5 mm"
                 onClick={() =>
                   handlePatch({ beChanWidth: Math.min(100, activeConn.beChanWidth + 5) })
                 }
-                className="flex h-6 w-6 items-center justify-center rounded bg-[#1c2635] text-xs font-semibold text-slate-300 hover:bg-[#263449]"
+                className="flex h-6 w-6 items-center justify-center rounded bg-[#1c2635] text-xs font-semibold text-slate-300 hover:bg-[#263449] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
               >
                 +
               </button>

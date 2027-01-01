@@ -316,6 +316,8 @@ interface ReducerHingeBranchProps {
   pieceSelectedMaterials: THREE.MeshStandardMaterial[];
   detailSelectedMaterials: THREE.MeshStandardMaterial[];
   baseEdgeMaterial: THREE.LineBasicMaterial;
+  holeHitMaterial: THREE.MeshBasicMaterial;
+  holeHighlightMaterial: THREE.MeshBasicMaterial;
   onRegisterHinge: (id: string, group: THREE.Group | null, node: ReducerHingeNode) => void;
   onRegisterRegionGroup: (regionKey: string, group: THREE.Group | null) => void;
   onClickTarget: (e: ThreeEvent<MouseEvent>, target: NonNullable<SelectionTarget>) => void;
@@ -338,6 +340,8 @@ function ReducerHingeBranch({
   pieceSelectedMaterials,
   detailSelectedMaterials,
   baseEdgeMaterial,
+  holeHitMaterial,
+  holeHighlightMaterial,
   onRegisterHinge,
   onRegisterRegionGroup,
   onClickTarget,
@@ -422,6 +426,8 @@ function ReducerHingeBranch({
               <group key={`${node.id}-hole-${hi.featureId}-${idx}`} name={`hole-${hi.featureId}`}>
                 <mesh
                   geometry={hi.hitGeometry}
+                  material={holeHitMaterial}
+                  dispose={null}
                   onPointerDown={(e) => onFeaturePointerDown(e, hi.featureId)}
                   onPointerOver={(e) => {
                     if (isFeatSel) {
@@ -435,24 +441,14 @@ function ReducerHingeBranch({
                   onClick={(e) => onClickTarget(e, featTarget)}
                   onDoubleClick={(e) => onDoubleClickTarget(e, featTarget)}
                   onPointerUp={(e) => onContextTarget(e, featTarget)}
-                >
-                  <meshBasicMaterial
-                    transparent
-                    opacity={0}
-                    depthWrite={false}
-                    side={THREE.DoubleSide}
-                  />
-                </mesh>
+                />
                 {isFeatSel && (
-                  <mesh geometry={hi.highlightRimGeometry} renderOrder={5}>
-                    <meshBasicMaterial
-                      color="#38bdf8"
-                      transparent
-                      opacity={0.9}
-                      side={THREE.DoubleSide}
-                      depthWrite={false}
-                    />
-                  </mesh>
+                  <mesh
+                    geometry={hi.highlightRimGeometry}
+                    material={holeHighlightMaterial}
+                    dispose={null}
+                    renderOrder={5}
+                  />
                 )}
               </group>
             );
@@ -471,6 +467,8 @@ function ReducerHingeBranch({
               pieceSelectedMaterials={pieceSelectedMaterials}
               detailSelectedMaterials={detailSelectedMaterials}
               baseEdgeMaterial={baseEdgeMaterial}
+              holeHitMaterial={holeHitMaterial}
+              holeHighlightMaterial={holeHighlightMaterial}
               onRegisterHinge={onRegisterHinge}
               onRegisterRegionGroup={onRegisterRegionGroup}
               onClickTarget={onClickTarget}
@@ -565,6 +563,20 @@ function EndDragHandleGizmo({
   }, [hw, hh]);
   useEffect(() => () => frameGeom.dispose(), [frameGeom]);
 
+  const frameMat = useMemo(
+    () =>
+      new THREE.LineBasicMaterial({
+        color: '#0ea5e9',
+        transparent: true,
+        opacity: 0.55,
+      }),
+    []
+  );
+  useEffect(() => {
+    frameMat.setValues({ color, opacity: isDragging ? 0.9 : 0.55 });
+  }, [frameMat, color, isDragging]);
+  useEffect(() => () => frameMat.dispose(), [frameMat]);
+
   return (
     <group
       name={`drag-gizmo-${endKey}`}
@@ -572,9 +584,7 @@ function EndDragHandleGizmo({
     >
       {/* Opening highlight frame when hovered or actively dragging */}
       {(hovered || isDragging) && (
-        <lineSegments geometry={frameGeom}>
-          <lineBasicMaterial color={color} transparent opacity={isDragging ? 0.9 : 0.55} />
-        </lineSegments>
+        <lineSegments geometry={frameGeom} material={frameMat} dispose={null} />
       )}
 
       {/* Interactive 4-way center move disc */}
@@ -665,11 +675,34 @@ function DragSnapGuides3D({
   config: ReducerConfig;
   snap: ReducerSnapResult | null;
 }) {
+  const centerGuideMat = useMemo(
+    () =>
+      new THREE.LineBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.95,
+        depthTest: false,
+      }),
+    []
+  );
+  const flatGuideMat = useMemo(
+    () =>
+      new THREE.LineBasicMaterial({
+        color: '#34d399',
+        transparent: true,
+        opacity: 0.95,
+        depthTest: false,
+      }),
+    []
+  );
+  useEffect(() => () => centerGuideMat.dispose(), [centerGuideMat]);
+  useEffect(() => () => flatGuideMat.dispose(), [flatGuideMat]);
+
   const guides = useMemo(() => {
     if (!snap) return null;
     const halfL = config.L * 0.5 * MM_TO_M;
     const padZ = 0.08;
-    const out: { key: string; color: string; geom: THREE.BufferGeometry }[] = [];
+    const out: { key: string; kind: 'center' | 'flat'; geom: THREE.BufferGeometry }[] = [];
 
     // Concentric centerline guide
     if (snap.snappedConcentricX && snap.snappedConcentricY) {
@@ -677,7 +710,7 @@ function DragSnapGuides3D({
         new THREE.Vector3(0, 0, -halfL - padZ),
         new THREE.Vector3(0, 0, halfL + padZ),
       ]);
-      out.push({ key: 'center-axis', color: '#38bdf8', geom: g });
+      out.push({ key: 'center-axis', kind: 'center', geom: g });
     }
 
     // Flat wall plane guides
@@ -731,7 +764,7 @@ function DragSnapGuides3D({
       if (pts.length > 0) {
         out.push({
           key: `flat-${w}`,
-          color: '#34d399',
+          kind: 'flat',
           geom: new THREE.BufferGeometry().setFromPoints(pts),
         });
       }
@@ -749,9 +782,12 @@ function DragSnapGuides3D({
   return (
     <group name="reducer-snap-guides">
       {guides.map((g) => (
-        <lineSegments key={g.key} geometry={g.geom}>
-          <lineBasicMaterial color={g.color} transparent opacity={0.95} depthTest={false} />
-        </lineSegments>
+        <lineSegments
+          key={g.key}
+          geometry={g.geom}
+          material={g.kind === 'center' ? centerGuideMat : flatGuideMat}
+          dispose={null}
+        />
       ))}
     </group>
   );
@@ -1079,6 +1115,42 @@ export function ReducerAssembly({
       collarEdgeMaterial.dispose();
     };
   }, [collarEdgeMaterial]);
+
+  const holeHitMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    []
+  );
+  const holeHighlightMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    []
+  );
+  const detachedHoleHighlightMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    []
+  );
+  useEffect(() => () => holeHitMaterial.dispose(), [holeHitMaterial]);
+  useEffect(() => () => holeHighlightMaterial.dispose(), [holeHighlightMaterial]);
+  useEffect(() => () => detachedHoleHighlightMaterial.dispose(), [detachedHoleHighlightMaterial]);
 
   // Build static 3D rig ONLY when structural parameters or faceFeatures change
   // (ZERO rebuilds during explode / unfold / seamState!)
@@ -1678,6 +1750,9 @@ export function ReducerAssembly({
     selection?.kind === 'end' && selection.endKey === 'c1' ? 'c1' : 'c2';
   const canDragEnd = flangeDragEnabled && config.explode < 2 && config.unfoldProgress < 2;
   const detFadeOpacity = 1 - evaluateReducerAccessoryRetract(config.unfoldProgress / 100) * 0.72;
+  useEffect(() => {
+    detachedHoleHighlightMaterial.setValues({ opacity: 0.9 * detFadeOpacity });
+  }, [detachedHoleHighlightMaterial, detFadeOpacity]);
 
   return (
     <group ref={assemblyRootRef} name="reducer-assembly-root">
@@ -1706,6 +1781,8 @@ export function ReducerAssembly({
               pieceSelectedMaterials={pieceSelectedMaterials}
               detailSelectedMaterials={detailSelectedMaterials}
               baseEdgeMaterial={baseEdgeMaterial}
+              holeHitMaterial={holeHitMaterial}
+              holeHighlightMaterial={holeHighlightMaterial}
               onRegisterHinge={registerHingeForPiece(piece.id)}
               onRegisterRegionGroup={registerRegionGroup}
               onClickTarget={handleClickTarget}
@@ -1803,6 +1880,8 @@ export function ReducerAssembly({
                     <group key={`detached-hole-${hi.featureId}`} name={`hole-${hi.featureId}`}>
                       <mesh
                         geometry={hi.hitGeometry}
+                        material={holeHitMaterial}
+                        dispose={null}
                         onPointerDown={(e) => handleSelectedFeaturePointerDown(e, hi.featureId)}
                         onPointerOver={(e) => {
                           if (isFeatSel) {
@@ -1816,24 +1895,14 @@ export function ReducerAssembly({
                         onClick={(e) => handleClickTarget(e, featTarget)}
                         onDoubleClick={(e) => handleDoubleClickTarget(e, featTarget)}
                         onPointerUp={(e) => handleContextTarget(e, featTarget)}
-                      >
-                        <meshBasicMaterial
-                          transparent
-                          opacity={0}
-                          depthWrite={false}
-                          side={THREE.DoubleSide}
-                        />
-                      </mesh>
+                      />
                       {isFeatSel && (
-                        <mesh geometry={hi.highlightRimGeometry} renderOrder={5}>
-                          <meshBasicMaterial
-                            color="#38bdf8"
-                            transparent
-                            opacity={0.9 * detFadeOpacity}
-                            side={THREE.DoubleSide}
-                            depthWrite={false}
-                          />
-                        </mesh>
+                        <mesh
+                          geometry={hi.highlightRimGeometry}
+                          material={detachedHoleHighlightMaterial}
+                          dispose={null}
+                          renderOrder={5}
+                        />
                       )}
                     </group>
                   );

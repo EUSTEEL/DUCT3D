@@ -18,51 +18,6 @@ function fmtMm(v: number): string {
   return Number.isInteger(r) ? String(r) : r.toFixed(1).replace(/\.0$/, '');
 }
 
-/**
- * Converts an EditableContour2D (including analytic round & oval cutouts with true SVG arcs)
- * into a crisp SVG path `d` attribute string for both 2D Viewer and Print/PDF.
- */
-export function editableContourToSvgPath(contour: EditableContour2D): string {
-  const prim = contour.cutoutPrimitive;
-  if (prim) {
-    if (prim.kind === 'round' && prim.diameterMm && prim.diameterMm > 0) {
-      const r = prim.diameterMm * 0.5;
-      const xL = round3(prim.cx - r);
-      const xR = round3(prim.cx + r);
-      const cy = round3(prim.cy);
-      const rr = round3(r);
-      return `M ${xL} ${cy} A ${rr} ${rr} 0 1 1 ${xR} ${cy} A ${rr} ${rr} 0 1 1 ${xL} ${cy} Z`;
-    }
-    if (
-      prim.kind === 'oval' &&
-      prim.ovalBMm &&
-      prim.ovalStraightSMm !== undefined &&
-      prim.ovalStraightSMm > 0.05
-    ) {
-      const r = prim.ovalBMm * 0.5;
-      const halfS = prim.ovalStraightSMm * 0.5;
-      const ux = prim.majorDirX ?? 0;
-      const uy = prim.majorDirY ?? 1;
-      const vx = -uy;
-      const vy = ux;
-      const p0x = round3(prim.cx + halfS * ux - r * vx);
-      const p0y = round3(prim.cy + halfS * uy - r * vy);
-      const p1x = round3(prim.cx + halfS * ux + r * vx);
-      const p1y = round3(prim.cy + halfS * uy + r * vy);
-      const p2x = round3(prim.cx - halfS * ux + r * vx);
-      const p2y = round3(prim.cy - halfS * uy + r * vy);
-      const p3x = round3(prim.cx - halfS * ux - r * vx);
-      const p3y = round3(prim.cy - halfS * uy - r * vy);
-      const rr = round3(r);
-      return `M ${p0x} ${p0y} A ${rr} ${rr} 0 0 1 ${p1x} ${p1y} L ${p2x} ${p2y} A ${rr} ${rr} 0 0 1 ${p3x} ${p3y} Z`;
-    }
-  }
-
-  const pts = contour.vertices;
-  if (pts.length === 0) return '';
-  return `M ${pts.map((p) => `${p.x} ${p.y}`).join(' L ')} Z`;
-}
-
 export interface ProjectedFaceHoles2D {
   innerContours: EditableContour2D[];
   dimensions: Dimension2D[];

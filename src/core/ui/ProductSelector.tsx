@@ -86,8 +86,8 @@ export function ProductSelector({
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-haspopup="tree"
-        title="Chọn loại sản phẩm / phụ kiện trong thư viện EUSTEEL"
-        className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+        title="Chọn loại sản phẩm và phụ kiện trong thư viện EUSTEEL"
+        className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
           open
             ? 'border-sky-500/60 bg-sky-500/12 text-white'
             : 'border-[#233044] bg-[#131b28] text-slate-100 hover:border-sky-500/45 hover:bg-[#172233]'
@@ -118,7 +118,7 @@ export function ProductSelector({
         >
           <div className="mb-1 flex items-center justify-between px-2 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
             <span>Danh mục sản phẩm ({groups.length} nhóm)</span>
-            <span className="font-mono text-[9.5px] text-emerald-300">
+            <span className="font-mono text-[10px] text-emerald-300">
               {products.filter((p) => p.status === 'active').length} sẵn sàng
             </span>
           </div>
@@ -138,17 +138,17 @@ export function ProductSelector({
                     id={`product-group-${group.id}`}
                     type="button"
                     onClick={() => toggleGroup(group.id)}
-                    className="flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold text-slate-200 transition-colors hover:bg-[#192538] hover:text-white"
+                    className="flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold text-slate-200 transition-colors hover:bg-[#192538] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                   >
                     <span className="flex min-w-0 items-center gap-1.5">
                       {isExpanded ? (
                         <ChevronDown className="h-3 w-3 shrink-0 text-sky-400" />
                       ) : (
-                        <ChevronRight className="h-3 w-3 shrink-0 text-slate-500" />
+                        <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
                       )}
                       <span className="truncate">{group.label}</span>
                     </span>
-                    <span className="shrink-0 font-mono text-[9.5px] text-slate-400">
+                    <span className="shrink-0 font-mono text-[10px] text-slate-400">
                       {activeCount > 0 ? `${activeCount}/${items.length}` : `${items.length}`}
                     </span>
                   </button>
@@ -170,12 +170,12 @@ export function ProductSelector({
                               setOpen(false);
                             }}
                             title={prod.description}
-                            className={`flex w-full items-center justify-between gap-1.5 rounded-md border px-2 py-1.5 text-left transition-colors ${
+                            className={`flex w-full items-center justify-between gap-1.5 rounded-md border px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                               isSelected
                                 ? 'border-sky-500/60 bg-sky-500/20 text-white'
                                 : isActive
                                   ? 'border-transparent bg-[#152031] text-slate-200 hover:border-sky-500/40 hover:bg-[#1b2940]'
-                                  : 'cursor-not-allowed border-transparent bg-transparent text-slate-500'
+                                  : 'cursor-not-allowed border-transparent bg-transparent text-slate-400/80'
                             }`}
                           >
                             <span className="min-w-0 flex-1 truncate text-[11px] font-medium">
@@ -185,7 +185,7 @@ export function ProductSelector({
                             {isSelected ? (
                               <Check className="h-3.5 w-3.5 shrink-0 text-sky-300" />
                             ) : !isActive ? (
-                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-slate-800/90 px-1 py-0.5 text-[8.5px] font-medium text-slate-500">
+                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
                                 <Lock className="h-2.5 w-2.5" />
                                 Chặng sau
                               </span>

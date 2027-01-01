@@ -133,16 +133,18 @@ function DimInput({
         <button
           id={`btn-dec-${code}`}
           type="button"
+          aria-label={`Giảm ${label} ${step} mm`}
           onClick={() => onChange(clamp(value - step))}
-          className="flex h-5 items-center justify-center rounded bg-[#1d2736] text-xs font-semibold text-slate-300 transition-colors hover:bg-[#273549] hover:text-white"
+          className="flex h-5 items-center justify-center rounded bg-[#1d2736] text-xs font-semibold text-slate-300 transition-colors hover:bg-[#273549] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
         >
           −
         </button>
         <button
           id={`btn-inc-${code}`}
           type="button"
+          aria-label={`Tăng ${label} ${step} mm`}
           onClick={() => onChange(clamp(value + step))}
-          className="flex h-5 items-center justify-center rounded bg-[#1d2736] text-xs font-semibold text-slate-300 transition-colors hover:bg-[#273549] hover:text-white"
+          className="flex h-5 items-center justify-center rounded bg-[#1d2736] text-xs font-semibold text-slate-300 transition-colors hover:bg-[#273549] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
         >
           +
         </button>
@@ -206,7 +208,7 @@ function FreeTransitionLengthInput({
           e.currentTarget.blur();
         }
       }}
-      className="w-20 rounded bg-[#0d121a] px-1.5 py-1 text-center font-mono text-[11px] font-semibold tabular-nums text-sky-200 ring-1 ring-[#26354d] outline-none placeholder:font-sans placeholder:text-[10px] placeholder:font-normal placeholder:text-slate-500 focus:ring-sky-500/70"
+      className="w-20 rounded bg-[#0d121a] px-1.5 py-1 text-center font-mono text-[11px] font-semibold tabular-nums text-sky-200 ring-1 ring-[#26354d] outline-none placeholder:font-sans placeholder:text-[10px] placeholder:font-normal placeholder:text-slate-400 focus:ring-sky-500/70"
     />
   );
 }
@@ -317,14 +319,14 @@ export function ReducerParamsTab({
         )}
       </section>
 
-      {/* 2. Dimensions: Kết nối 1 (A × B), Kết nối 2 (C × D), Chiều dài L / H */}
+      {/* 2. Dimensions: Kết nối 1 (A × B), Kết nối 2 (C × D), Chiều dài L */}
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h2 className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
             Kích thước (mm)
           </h2>
           <div className="flex items-center gap-1">
-            <span className="text-[10px] text-slate-500">Bước:</span>
+            <span className="text-[10px] text-slate-400">Bước:</span>
             {STEP_PRESETS.map((st) => (
               <button
                 key={st}
@@ -353,7 +355,7 @@ export function ReducerParamsTab({
           <div className="grid grid-cols-2 gap-1.5">
             <DimInput
               id="input-red-A"
-              label="Rộng KN 1"
+              label="Rộng Kết nối 1"
               code="A"
               value={config.A}
               min={80}
@@ -363,7 +365,7 @@ export function ReducerParamsTab({
             />
             <DimInput
               id="input-red-B"
-              label="Cao KN 1"
+              label="Cao Kết nối 1"
               code="B"
               value={config.B}
               min={80}
@@ -385,7 +387,7 @@ export function ReducerParamsTab({
           <div className="grid grid-cols-2 gap-1.5">
             <DimInput
               id="input-red-C"
-              label="Rộng KN 2"
+              label="Rộng Kết nối 2"
               code="C"
               value={config.C}
               min={80}
@@ -395,7 +397,7 @@ export function ReducerParamsTab({
             />
             <DimInput
               id="input-red-D"
-              label="Cao KN 2"
+              label="Cao Kết nối 2"
               code="D"
               value={config.D}
               min={80}
@@ -406,10 +408,10 @@ export function ReducerParamsTab({
           </div>
         </div>
 
-        {/* Chiều dài L / H */}
+        {/* Chiều dài L */}
         <DimInput
           id="input-red-L"
-          label="Chiều dài dọc trục (L / H)"
+          label="Chiều dài dọc trục"
           code="L"
           value={config.L}
           min={minLengthInfo.minMm}
@@ -890,14 +892,14 @@ export function ReducerParamsTab({
                           onUpdateWallTransition(transitionEndTab, wall, { lengthMm: val })
                         }
                       />
-                      <span className="font-mono text-[10px] text-slate-500">mm</span>
+                      <span className="font-mono text-[10px] text-slate-400">mm</span>
                     </>
                   ) : (
-                    <span className="font-mono text-[10px] text-slate-500">0 mm</span>
+                    <span className="font-mono text-[10px] text-slate-400">0 mm</span>
                   )}
                 </div>
                 {effLen > 0 && tr.wasClamped && (
-                  <span className="text-[9px] text-amber-300" title="Đã giới hạn theo L">
+                  <span className="text-[10px] text-amber-300" title="Đã giới hạn theo L">
                     *
                   </span>
                 )}
@@ -1005,7 +1007,7 @@ export function ReducerParamsTab({
                   }`}
                 >
                   <div className="text-[10.5px] font-semibold leading-tight">{st.label}</div>
-                  <div className="mt-0.5 font-mono text-[9.5px] text-slate-400">{st.sub}</div>
+                  <div className="mt-0.5 font-mono text-[10px] text-slate-400">{st.sub}</div>
                 </button>
               );
             })}
@@ -1033,7 +1035,7 @@ export function ReducerParamsTab({
 
           {/* Machine-feed seam assignment breakdown per corner */}
           <div className="space-y-1 rounded-lg border border-[#212d40] bg-[#101722] p-2">
-            <div className="text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+            <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
               Bố trí mí theo máy chạy mí ({activeSeams.length} góc)
             </div>
             {activeSeams.map((s) => {
@@ -1056,7 +1058,7 @@ export function ReducerParamsTab({
                   }`}
                 >
                   <span className="font-semibold text-slate-200">{s.shortLabel}</span>
-                  <span className="truncate font-mono text-[9.5px] text-slate-400">
+                  <span className="truncate font-mono text-[10px] text-slate-400">
                     <span className="text-red-300">{WALL_LABELS[s.femaleWall]}</span> {fInfo.shortDim} •{' '}
                     <span className="text-sky-300">{WALL_LABELS[s.maleWall]}</span> {mInfo.shortDim}
                   </span>
@@ -1101,8 +1103,9 @@ export function ReducerParamsTab({
           <button
             id="btn-red-toggle-ribs"
             type="button"
+            aria-label="Bật tắt gân tăng cứng song song bích"
             onClick={() => onChange({ stiffenerRibs: !config.stiffenerRibs })}
-            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
               config.stiffenerRibs ? 'bg-sky-500' : 'bg-[#263244]'
             }`}
             aria-pressed={config.stiffenerRibs}
@@ -1116,7 +1119,7 @@ export function ReducerParamsTab({
         </div>
       </section>
 
-      <div className="text-center text-[10px] text-slate-500">
+      <div className="text-center text-[10px] text-slate-400">
         {REDUCER_FORM_LABELS[classification.form]} • Côn thu vuông – vuông
       </div>
     </div>

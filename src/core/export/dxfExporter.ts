@@ -324,10 +324,15 @@ export function buildExportableDxfString(doc: FlatPatternDocument): string {
                   layerName: 'CUT',
                 }
               );
-              trackPt(v0.x, v0.y);
-              trackPt(v1.x, v1.y);
-              trackPt(v2.x, v2.y);
-              trackPt(v3.x, v3.y);
+              // Track both semicircular end-cap bounding boxes so $EXTMIN/$EXTMAX includes the full oval caps
+              const c1x = cadC.x + halfS * ux;
+              const c1y = cadC.y + halfS * uy;
+              const c2x = cadC.x - halfS * ux;
+              const c2y = cadC.y - halfS * uy;
+              trackPt(c1x - r, c1y - r);
+              trackPt(c1x + r, c1y + r);
+              trackPt(c2x - r, c2y - r);
+              trackPt(c2x + r, c2y + r);
             }
           }
         } else {

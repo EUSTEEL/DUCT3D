@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Box, Crosshair, Eye, Move, PanelLeftOpen, RotateCcw, Sliders, Square, X } from 'lucide-react';
 import {
   CORNER_SHORT_LABELS,
@@ -33,7 +34,7 @@ interface ViewportOverlaysProps {
   compact?: boolean;
 }
 
-export function ViewportOverlays({
+function ViewportOverlaysInner({
   config,
   sidebarOpen,
   selection,
@@ -211,8 +212,8 @@ export function ViewportOverlays({
                 id="btn-pill-open-inspector"
                 type="button"
                 onClick={() => onOpenInspector(selection)}
-                title="Mở thẻ tùy chỉnh nhanh (hoặc Click đúp lên đối tượng)"
-                className="ml-0.5 inline-flex items-center gap-1 rounded bg-sky-400/20 px-1.5 py-0.5 text-[10.5px] font-semibold text-sky-100 transition-colors hover:bg-sky-400/35 hover:text-white"
+                title="Mở thẻ tùy chỉnh nhanh (hoặc nhấn đúp lên đối tượng)"
+                className="ml-0.5 inline-flex items-center gap-1 rounded bg-sky-400/20 px-1.5 py-0.5 text-[10.5px] font-semibold text-sky-100 transition-colors hover:bg-sky-400/35 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
               >
                 <Sliders className="h-3 w-3" />
                 <span>Chỉnh</span>
@@ -222,7 +223,7 @@ export function ViewportOverlays({
               type="button"
               onClick={onClearSelection}
               aria-label="Bỏ chọn"
-              className="rounded p-0.5 text-sky-200 hover:bg-sky-400/25 hover:text-white"
+              className="rounded p-0.5 text-sky-200 hover:bg-sky-400/25 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -235,7 +236,7 @@ export function ViewportOverlays({
             className="inline-flex items-center gap-0.5 rounded-lg border border-[#2a3b55] bg-[#0e1522]/92 px-1.5 py-1 text-[10.5px] text-slate-300 shadow-lg backdrop-blur-md"
             title={
               dragSnapBarTitle ??
-              'Giữ chuột trái kéo trực tiếp cổ / lỗ đang chọn trên mặt ống'
+              'Giữ chuột trái kéo trực tiếp lỗ và phụ kiện đang chọn trên mặt ống'
             }
           >
             <Move className="mr-0.5 h-3 w-3 text-sky-400" />
@@ -248,7 +249,7 @@ export function ViewportOverlays({
                   id={`btn-pill-snap-${st}`}
                   type="button"
                   onClick={() => onChangeDragSnapStep(st)}
-                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                     active
                       ? 'bg-sky-500/30 text-sky-100'
                       : 'text-slate-400 hover:bg-[#1a2538] hover:text-slate-100'
@@ -270,7 +271,7 @@ export function ViewportOverlays({
             type="button"
             onClick={onResetProduct}
             title="Đặt lại toàn bộ thông số của sản phẩm đang mở về cấu hình mặc định ban đầu"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#28364d] bg-[#0e141e]/90 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 shadow-lg backdrop-blur-md transition-colors hover:border-amber-400/55 hover:bg-[#1a2434] hover:text-amber-100"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#28364d] bg-[#0e141e]/90 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 shadow-lg backdrop-blur-md transition-colors hover:border-amber-400/55 hover:bg-[#1a2434] hover:text-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           >
             <RotateCcw className="h-3.5 w-3.5 text-amber-300" />
             <span>Về mặc định</span>
@@ -345,7 +346,7 @@ export function ViewportOverlays({
           id="cam-iso"
           type="button"
           onClick={() => onCameraPreset('iso')}
-          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:bg-[#1e2a3c] hover:text-sky-200"
+          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:bg-[#1e2a3c] hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           title="Góc nhìn phối cảnh 3/4"
         >
           <Box className="h-3.5 w-3.5" />
@@ -355,7 +356,7 @@ export function ViewportOverlays({
           id="cam-seam-closeup"
           type="button"
           onClick={() => onCameraPreset('seam_closeup')}
-          className="inline-flex items-center gap-1 rounded-md bg-sky-500/15 px-2 py-1 text-[11px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25"
+          className="inline-flex items-center gap-1 rounded-md bg-sky-500/15 px-2 py-1 text-[11px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           title="Phóng cận cảnh mặt cắt góc mí ghép"
         >
           <Crosshair className="h-3.5 w-3.5" />
@@ -365,7 +366,7 @@ export function ViewportOverlays({
           id="cam-front"
           type="button"
           onClick={() => onCameraPreset('front_section')}
-          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:bg-[#1e2a3c] hover:text-sky-200"
+          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:bg-[#1e2a3c] hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           title="Nhìn trực diện tiết diện lòng ống"
         >
           <Square className="h-3.5 w-3.5" />
@@ -375,7 +376,7 @@ export function ViewportOverlays({
           id="cam-top"
           type="button"
           onClick={() => onCameraPreset('top')}
-          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:bg-[#1e2a3c] hover:text-sky-200"
+          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:bg-[#1e2a3c] hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           title="Nhìn từ trên xuống"
         >
           <Eye className="h-3.5 w-3.5" />
@@ -385,7 +386,7 @@ export function ViewportOverlays({
           id="cam-reset"
           type="button"
           onClick={() => onCameraPreset('reset')}
-          className="inline-flex items-center justify-center rounded-md p-1 text-slate-400 transition-colors hover:bg-[#1e2a3c] hover:text-slate-100"
+          className="inline-flex items-center justify-center rounded-md p-1 text-slate-400 transition-colors hover:bg-[#1e2a3c] hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           title="Đặt lại góc nhìn mặc định"
           aria-label="Đặt lại góc nhìn"
         >
@@ -395,3 +396,5 @@ export function ViewportOverlays({
     </>
   );
 }
+
+export const ViewportOverlays = memo(ViewportOverlaysInner);

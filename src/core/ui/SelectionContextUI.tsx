@@ -214,7 +214,41 @@ export interface SelectionContextUIProps {
   renderFeatureInspector?: (featureId: string) => ReactNode;
 }
 
-export function SelectionContextUI({
+export function SelectionContextUI(props: SelectionContextUIProps) {
+  const {
+    selection,
+    inspectorOpen,
+    contextMenu,
+    onCloseContextMenu,
+    onSelectTarget,
+    onCloseInspector,
+  } = props;
+
+  // Close ContextMenu -> Floating Inspector -> Selection cleanly on Esc key
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (contextMenu) {
+        onCloseContextMenu();
+      } else if (inspectorOpen) {
+        onCloseInspector();
+      } else if (selection) {
+        onSelectTarget(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [contextMenu, inspectorOpen, selection, onCloseContextMenu, onCloseInspector, onSelectTarget]);
+
+  // Skip heavy fold-graph / seam / blank calculations while neither overlay is open
+  if (!contextMenu && !(inspectorOpen && selection)) {
+    return null;
+  }
+
+  return <SelectionContextUIBody {...props} />;
+}
+
+function SelectionContextUIBody({
   config,
   workshopSettings,
   flatPatternDoc,
@@ -240,21 +274,6 @@ export function SelectionContextUI({
 }: SelectionContextUIProps) {
   const isFeatureAllowed = (k: AddFaceFeatureKind): boolean =>
     !allowedFeatureKinds || allowedFeatureKinds.includes(k);
-  // Close ContextMenu -> Floating Inspector -> Selection cleanly on Esc key
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (contextMenu) {
-        onCloseContextMenu();
-      } else if (inspectorOpen) {
-        onCloseInspector();
-      } else if (selection) {
-        onSelectTarget(null);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [contextMenu, inspectorOpen, selection, onCloseContextMenu, onCloseInspector, onSelectTarget]);
 
   // Dismiss ContextMenu on any outside pointerdown
   useEffect(() => {
@@ -1318,7 +1337,7 @@ export function SelectionContextUI({
                         <div className="space-y-2 rounded-lg border border-sky-500/30 bg-sky-500/8 p-2">
                           <div className="flex items-center justify-between">
                             <span className="text-[10.5px] font-semibold text-sky-200">
-                              + Thêm lỗ / cổ:
+                              + Thêm lỗ và cổ trích:
                             </span>
                             <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-100">
                               Mặt {FACE_SHORT_LABELS[targetFace]}

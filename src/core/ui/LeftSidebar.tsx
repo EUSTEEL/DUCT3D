@@ -60,7 +60,7 @@ export function LeftSidebar({
             onClick={onCollapse}
             title="Thu gọn bảng điều khiển để xem 3D toàn màn hình"
             aria-label="Thu gọn bảng điều khiển"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#243043] bg-[#161e2b] text-slate-400 transition-colors hover:border-sky-500/45 hover:bg-[#1d283a] hover:text-sky-200"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#243043] bg-[#161e2b] text-slate-400 transition-colors hover:border-sky-500/45 hover:bg-[#1d283a] hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           >
             <PanelLeftClose className="h-4 w-4" />
           </button>
@@ -89,7 +89,7 @@ export function LeftSidebar({
               id={`tab-${tab.id}`}
               type="button"
               onClick={() => onSelectTab(tab.id)}
-              className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors ${
+              className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                 active
                   ? 'bg-[#1c2636] text-sky-200 shadow-xs'
                   : 'text-slate-400 hover:text-slate-200'

@@ -120,7 +120,7 @@ export function FaceFeatureAccordion({
           {/* Group 1: Lỗ & Cổ trích (Cách A) */}
           {(allowRect || allowRound) && (
             <div className="space-y-1">
-              <div className="px-0.5 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+              <div className="px-0.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
                 Lỗ &amp; Cổ trích
               </div>
               <div className="grid grid-cols-2 gap-1.5">
@@ -129,7 +129,7 @@ export function FaceFeatureAccordion({
                     id="btn-sidebar-add-rect"
                     type="button"
                     onClick={() => triggerAdd('top', 'rect')}
-                    className="flex items-center justify-center gap-1 rounded-md border border-sky-500/45 bg-sky-500/14 px-2 py-1.5 text-[11px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/24 hover:text-white"
+                    className="flex items-center justify-center gap-1 rounded-md border border-sky-500/45 bg-sky-500/14 px-2 py-1.5 text-[11px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/24 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                   >
                     <Square className="h-3 w-3" />
                     <span>+ Vuông</span>
@@ -140,7 +140,7 @@ export function FaceFeatureAccordion({
                     id="btn-sidebar-add-round"
                     type="button"
                     onClick={() => triggerAdd('top', 'round')}
-                    className="flex items-center justify-center gap-1 rounded-md border border-sky-500/45 bg-sky-500/14 px-2 py-1.5 text-[11px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/24 hover:text-white"
+                    className="flex items-center justify-center gap-1 rounded-md border border-sky-500/45 bg-sky-500/14 px-2 py-1.5 text-[11px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/24 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                   >
                     <Circle className="h-3 w-3" />
                     <span>+ Tròn</span>
@@ -153,7 +153,7 @@ export function FaceFeatureAccordion({
           {/* Group 2: Phụ kiện gắn mặt */}
           {accessoryCount > 0 && (
             <div className="space-y-1">
-              <div className="px-0.5 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+              <div className="px-0.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
                 Phụ kiện gắn mặt
               </div>
               <div
@@ -164,7 +164,7 @@ export function FaceFeatureAccordion({
                     id="btn-sidebar-add-hatch"
                     type="button"
                     onClick={() => triggerAdd('right', 'inspection_hatch')}
-                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/55 hover:bg-sky-500/14 hover:text-white"
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/55 hover:bg-sky-500/14 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                   >
                     <PanelTop className="h-3 w-3 shrink-0 text-sky-300" />
                     <span className="truncate">Nắp thăm</span>
@@ -175,7 +175,7 @@ export function FaceFeatureAccordion({
                     id="btn-sidebar-add-door"
                     type="button"
                     onClick={() => triggerAdd('right', 'access_door')}
-                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/55 hover:bg-sky-500/14 hover:text-white"
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/55 hover:bg-sky-500/14 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                   >
                     <DoorOpen className="h-3 w-3 shrink-0 text-sky-300" />
                     <span className="truncate">Cửa thăm</span>
@@ -186,7 +186,7 @@ export function FaceFeatureAccordion({
                     id="btn-sidebar-add-nipple"
                     type="button"
                     onClick={() => triggerAdd('top', 'threaded_nipple')}
-                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/55 hover:bg-sky-500/14 hover:text-white"
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-sky-400/55 hover:bg-sky-500/14 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                   >
                     <Wrench className="h-3 w-3 shrink-0 text-amber-300" />
                     <span className="truncate">Ống ren chờ</span>
@@ -197,7 +197,7 @@ export function FaceFeatureAccordion({
                     id="btn-sidebar-add-lug"
                     type="button"
                     onClick={() => triggerAdd('right', 'hanging_lug')}
-                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-emerald-400/55 hover:bg-emerald-500/14 hover:text-white"
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-1.5 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-emerald-400/55 hover:bg-emerald-500/14 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                   >
                     <Anchor className="h-3 w-3 shrink-0 text-emerald-300" />
                     <span className="truncate">Tai treo</span>
@@ -210,7 +210,7 @@ export function FaceFeatureAccordion({
           {/* Group 3: Gia cường */}
           {stiffenerCount > 0 && (
             <div className="space-y-1">
-              <div className="px-0.5 text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
+              <div className="px-0.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
                 Gia cường
               </div>
               <div
@@ -227,10 +227,10 @@ export function FaceFeatureAccordion({
                     id="btn-sidebar-add-tie-rod"
                     type="button"
                     onClick={() => triggerAdd('top', 'tie_rod')}
-                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-2 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white"
+                    className="flex items-center justify-center gap-1 rounded-md border border-[#2d3d54] bg-[#162030] px-2 py-1.5 text-[10.5px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                   >
                     <Minus className="h-3 w-3 shrink-0 rotate-90 text-amber-300" />
-                    <span>{stiffenerCount === 1 ? '+ Tyren tăng cứng (M10 / M12)' : 'Tyren'}</span>
+                    <span>{stiffenerCount === 1 ? '+ Tyren tăng cứng (M10 hoặc M12)' : 'Tyren'}</span>
                   </button>
                 )}
                 {allowInnerV && (
@@ -238,7 +238,7 @@ export function FaceFeatureAccordion({
                     id="btn-sidebar-add-inner-v"
                     type="button"
                     onClick={() => triggerAdd('top', 'inner_v_stiffener')}
-                    className="flex items-center justify-center rounded-md border border-[#2d3d54] bg-[#162030] px-1 py-1.5 text-[10px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white"
+                    className="flex items-center justify-center rounded-md border border-[#2d3d54] bg-[#162030] px-1 py-1.5 text-[10px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                   >
                     <span>Thanh V trong</span>
                   </button>
@@ -248,7 +248,7 @@ export function FaceFeatureAccordion({
                     id="btn-sidebar-add-outer-v"
                     type="button"
                     onClick={() => triggerAdd('top', 'outer_v_frame')}
-                    className="flex items-center justify-center rounded-md border border-[#2d3d54] bg-[#162030] px-1 py-1.5 text-[10px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white"
+                    className="flex items-center justify-center rounded-md border border-[#2d3d54] bg-[#162030] px-1 py-1.5 text-[10px] font-semibold text-slate-200 transition-colors hover:border-amber-400/55 hover:bg-amber-500/14 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                   >
                     <span>Khung V ngoài</span>
                   </button>
@@ -260,7 +260,7 @@ export function FaceFeatureAccordion({
           {count === 0 ? (
             <p className="px-1 text-[10px] leading-snug text-slate-400">
               Chưa có lỗ trổ hay phụ kiện mặt nào. Bấm nút trên hoặc chuột phải lên bất kỳ mặt ống
-              3D / 2D để thêm nhanh.
+              3D và 2D để thêm nhanh.
             </p>
           ) : (
             <div className="space-y-1">
@@ -282,13 +282,13 @@ export function FaceFeatureAccordion({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1 text-[11px] font-semibold">
-                        <span className="shrink-0 rounded bg-[#1e2a3c] px-1 py-0.5 text-[9.5px] font-bold text-sky-300">
+                        <span className="shrink-0 rounded bg-[#1e2a3c] px-1 py-0.5 text-[10px] font-bold text-sky-300">
                           {rf.featureCategory === 'outer_v_frame'
                             ? '4 mặt'
                             : rf.featureCategory === 'tie_rod'
                               ? feat.tieRodAxis === 'horizontal'
-                                ? 'Tr–Ph'
-                                : 'T–D'
+                                ? 'Trái–Phải'
+                                : 'Trên–Dưới'
                               : FACE_SHORT_LABELS[feat.face]}
                         </span>
                         <span className="truncate">{rf.shortLabel}</span>
@@ -299,7 +299,7 @@ export function FaceFeatureAccordion({
                           />
                         )}
                       </div>
-                      <div className="mt-0.5 truncate font-mono text-[9.5px] text-slate-400">
+                      <div className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
                         {rf.detailLabel}
                       </div>
                     </div>
@@ -307,22 +307,24 @@ export function FaceFeatureAccordion({
                       <button
                         type="button"
                         title="Mở thẻ chỉnh nhanh"
+                        aria-label={`Chỉnh thông số ${rf.shortLabel}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           onOpenFeatureInspector(feat.id);
                         }}
-                        className="rounded p-1 text-slate-400 transition-colors hover:bg-sky-500/20 hover:text-sky-200"
+                        className="rounded p-1 text-slate-400 transition-colors hover:bg-sky-500/20 hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                       >
                         <Sliders className="h-3 w-3" />
                       </button>
                       <button
                         type="button"
                         title="Xóa"
+                        aria-label={`Xóa ${rf.shortLabel}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           onDeleteFeature(feat.id);
                         }}
-                        className="rounded p-1 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
+                        className="rounded p-1 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>

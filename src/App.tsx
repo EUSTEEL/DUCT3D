@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Move, PanelLeftOpen, Sliders, Undo2, X } from 'lucide-react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, Move, PanelLeftOpen, RotateCcw, Sliders, Undo2, X } from 'lucide-react';
 import {
   buildFreeMergePresetEdges,
   FOLD_EDGE_DEFS,
@@ -40,7 +40,6 @@ import type {
   WallId,
   WorkshopSettings,
 } from './core/types/duct';
-import { FlatPattern2DViewer } from './core/ui/FlatPattern2DViewer';
 import { LeftSidebar } from './core/ui/LeftSidebar';
 import { SelectionContextUI } from './core/ui/SelectionContextUI';
 import { TopToolbar } from './core/ui/TopToolbar';
@@ -59,23 +58,20 @@ import {
   type FaceFeatureItem,
   type FeatureDragSnapStep,
 } from './addons/face-features';
+import { buildReducerFlatPattern } from './products/con-thu-vuong-vuong/flatPattern2D';
+import { CON_THU_VUONG_VUONG_PRODUCT } from './products/con-thu-vuong-vuong/meta';
 import {
-  buildReducerFlatPattern,
-  CON_THU_VUONG_VUONG_PRODUCT,
-  createDefaultReducerConfig,
   createReducerFaceHostAdapter,
-  enforceMinReducerLength,
   REDUCER_ALLOWED_FACE_FEATURES,
-  REDUCER_SPLIT_LABELS,
-  ReducerAssembly,
-  ReducerBlankAnalysisTab,
-  ReducerLsxTab,
-  ReducerParamsTab,
-  ReducerSelectionUI,
-  resolveReducerPieces,
   toReducerFeatureBridgeConfig,
-  type ReducerConfig,
-} from './products/con-thu-vuong-vuong';
+} from './products/con-thu-vuong-vuong/reducerFeatureHost';
+import {
+  createDefaultReducerConfig,
+  enforceMinReducerLength,
+  REDUCER_SPLIT_LABELS,
+  resolveReducerPieces,
+} from './products/con-thu-vuong-vuong/rules';
+import type { ReducerConfig } from './products/con-thu-vuong-vuong/types';
 import {
   BlankAnalysisTab,
   buildStraightDuctFlatPattern,
@@ -89,6 +85,35 @@ import {
   PRODUCT_GROUPS,
   PRODUCT_REGISTRY,
 } from './products/registry';
+
+const FlatPattern2DViewer = lazy(() =>
+  import('./core/ui/FlatPattern2DViewer').then((m) => ({ default: m.FlatPattern2DViewer }))
+);
+const ReducerAssembly = lazy(() =>
+  import('./products/con-thu-vuong-vuong/ReducerAssembly').then((m) => ({
+    default: m.ReducerAssembly,
+  }))
+);
+const ReducerParamsTab = lazy(() =>
+  import('./products/con-thu-vuong-vuong/ui/ReducerParamsTab').then((m) => ({
+    default: m.ReducerParamsTab,
+  }))
+);
+const ReducerLsxTab = lazy(() =>
+  import('./products/con-thu-vuong-vuong/ui/ReducerLsxTab').then((m) => ({
+    default: m.ReducerLsxTab,
+  }))
+);
+const ReducerBlankAnalysisTab = lazy(() =>
+  import('./products/con-thu-vuong-vuong/ui/ReducerBlankAnalysisTab').then((m) => ({
+    default: m.ReducerBlankAnalysisTab,
+  }))
+);
+const ReducerSelectionUI = lazy(() =>
+  import('./products/con-thu-vuong-vuong/ui/ReducerSelectionUI').then((m) => ({
+    default: m.ReducerSelectionUI,
+  }))
+);
 
 function createFreshStraightDuctConfig(): DuctConfig {
   return {
@@ -139,6 +164,11 @@ export function App() {
   useEffect(() => {
     reducerConfigRef.current = reducerConfig;
   }, [reducerConfig]);
+
+  const selectionRef = useRef<SelectionTarget>(selection);
+  useEffect(() => {
+    selectionRef.current = selection;
+  }, [selection]);
 
   const drag2DRef = useRef<{
     featureId: string;
@@ -509,13 +539,11 @@ export function App() {
       ...prev,
       faceFeatures: (prev.faceFeatures ?? []).filter((f) => f.id !== featureId),
     }));
-    setSelection((prev) => {
-      if (prev?.kind === 'feature' && prev.featureId === featureId) {
-        setInspectorOpen(false);
-        return null;
-      }
-      return prev;
-    });
+    const curSel = selectionRef.current;
+    if (curSel?.kind === 'feature' && curSel.featureId === featureId) {
+      setSelection(null);
+      setInspectorOpen(false);
+    }
     setContextMenu(null);
   }, []);
 
@@ -524,13 +552,10 @@ export function App() {
       ...prev,
       faceFeatures: [],
     }));
-    setSelection((prev) => {
-      if (prev?.kind === 'feature') {
-        setInspectorOpen(false);
-        return null;
-      }
-      return prev;
-    });
+    if (selectionRef.current?.kind === 'feature') {
+      setSelection(null);
+      setInspectorOpen(false);
+    }
     setContextMenu(null);
   }, []);
 
@@ -611,7 +636,10 @@ export function App() {
     [reducerConfig]
   );
 
-  const reducerMeta = useMemo(() => resolveReducerPieces(reducerConfig), [reducerConfig]);
+  const reducerMeta = useMemo(
+    () => resolveReducerPieces(reducerStructural2D),
+    [reducerStructural2D]
+  );
 
   const handleToolbarPatch = useCallback(
     (patch: Partial<DuctConfig>) => {
@@ -865,68 +893,67 @@ export function App() {
     });
   }, []);
 
-  const handleSetEdgeMode = useCallback(
-    (edgeId: FoldEdgeId, nextMode: EdgeJoinMode) => {
-      const baseStates = config.freeMergeMode
-        ? { ...config.customEdgeStates }
-        : getDefaultEdgeStatesForSplitMode(config.splitMode);
-      const testCfg: DuctConfig = {
-        ...config,
-        freeMergeMode: true,
-        autoSplit: false,
-        customEdgeStates: baseStates,
-      };
-      if (nextMode === 'bend') {
-        const check = validateSetEdgeToBend(testCfg, edgeId);
-        if (!check.allowed && check.wouldFormCycle && check.suggestedSplitEdgeId) {
-          const splitId = check.suggestedSplitEdgeId;
-          const edgeShort = FOLD_EDGE_DEFS[edgeId].shortLabel;
-          const splitShort = FOLD_EDGE_DEFS[splitId].shortLabel;
-          const loopTxt = check.cycleFaceLabels?.length
-            ? ` (vòng ${check.cycleFaceLabels.join(' – ')})`
-            : '';
-          setConfig({
-            ...testCfg,
-            customEdgeStates: {
-              ...baseStates,
-              [splitId]: 'seam',
-              [edgeId]: 'bend',
-            },
-          });
-          setFreeMergeNotice({
-            message: `Đã gộp ${edgeShort} — tự mở mí ${splitShort} để giữ tấm trải phẳng${loopTxt}`,
-            targetEdgeId: edgeId,
-            appliedSplitEdgeId: splitId,
-            alternativeSplitEdges: check.breakableCycleEdges,
-            baseEdgeStates: baseStates,
-            prevFreeMergeMode: config.freeMergeMode,
-          });
-          return;
-        }
-        if (!check.allowed) {
-          return;
-        }
+  const handleSetEdgeMode = useCallback((edgeId: FoldEdgeId, nextMode: EdgeJoinMode) => {
+    const cur = configRef.current;
+    const baseStates = cur.freeMergeMode
+      ? { ...cur.customEdgeStates }
+      : getDefaultEdgeStatesForSplitMode(cur.splitMode);
+    const testCfg: DuctConfig = {
+      ...cur,
+      freeMergeMode: true,
+      autoSplit: false,
+      customEdgeStates: baseStates,
+    };
+    if (nextMode === 'bend') {
+      const check = validateSetEdgeToBend(testCfg, edgeId);
+      if (!check.allowed && check.wouldFormCycle && check.suggestedSplitEdgeId) {
+        const splitId = check.suggestedSplitEdgeId;
+        const edgeShort = FOLD_EDGE_DEFS[edgeId].shortLabel;
+        const splitShort = FOLD_EDGE_DEFS[splitId].shortLabel;
+        const loopTxt = check.cycleFaceLabels?.length
+          ? ` (vòng ${check.cycleFaceLabels.join(' – ')})`
+          : '';
+        setConfig({
+          ...testCfg,
+          customEdgeStates: {
+            ...baseStates,
+            [splitId]: 'seam',
+            [edgeId]: 'bend',
+          },
+        });
+        setFreeMergeNotice({
+          message: `Đã gộp ${edgeShort} — tự mở mí ${splitShort} để giữ tấm trải phẳng${loopTxt}`,
+          targetEdgeId: edgeId,
+          appliedSplitEdgeId: splitId,
+          alternativeSplitEdges: check.breakableCycleEdges,
+          baseEdgeStates: baseStates,
+          prevFreeMergeMode: cur.freeMergeMode,
+        });
+        return;
       }
-      setFreeMergeNotice(null);
-      setConfig({
-        ...testCfg,
-        customEdgeStates: {
-          ...baseStates,
-          [edgeId]: nextMode,
-        },
-      });
-    },
-    [config]
-  );
+      if (!check.allowed) {
+        return;
+      }
+    }
+    setFreeMergeNotice(null);
+    setConfig({
+      ...testCfg,
+      customEdgeStates: {
+        ...baseStates,
+        [edgeId]: nextMode,
+      },
+    });
+  }, []);
 
   const handleSwapEdgeMerge = useCallback(
     (mergeEdgeId: FoldEdgeId, splitEdgeId: FoldEdgeId) => {
-      const baseStates = config.freeMergeMode
-        ? { ...config.customEdgeStates }
-        : getDefaultEdgeStatesForSplitMode(config.splitMode);
+      const cur = configRef.current;
+      const baseStates = cur.freeMergeMode
+        ? { ...cur.customEdgeStates }
+        : getDefaultEdgeStatesForSplitMode(cur.splitMode);
       setFreeMergeNotice(null);
       setConfig({
-        ...config,
+        ...cur,
         freeMergeMode: true,
         autoSplit: false,
         customEdgeStates: {
@@ -936,7 +963,7 @@ export function App() {
         },
       });
     },
-    [config]
+    []
   );
 
   const handleSwitchAutoSplitEdge = useCallback(
@@ -1187,13 +1214,11 @@ export function App() {
       ...prev,
       faceFeatures: (prev.faceFeatures ?? []).filter((f) => f.id !== featureId),
     }));
-    setSelection((prev) => {
-      if (prev?.kind === 'feature' && prev.featureId === featureId) {
-        setInspectorOpen(false);
-        return null;
-      }
-      return prev;
-    });
+    const curSel = selectionRef.current;
+    if (curSel?.kind === 'feature' && curSel.featureId === featureId) {
+      setSelection(null);
+      setInspectorOpen(false);
+    }
     setContextMenu(null);
   }, []);
 
@@ -1202,13 +1227,10 @@ export function App() {
       ...prev,
       faceFeatures: [],
     }));
-    setSelection((prev) => {
-      if (prev?.kind === 'feature') {
-        setInspectorOpen(false);
-        return null;
-      }
-      return prev;
-    });
+    if (selectionRef.current?.kind === 'feature') {
+      setSelection(null);
+      setInspectorOpen(false);
+    }
     setContextMenu(null);
   }, []);
 
@@ -1250,87 +1272,105 @@ export function App() {
           onSelectTab={setActiveTab}
           onCollapse={() => setSidebarOpen(false)}
           paramsContent={
-            isReducer ? (
-              <ReducerParamsTab
-                config={reducerConfig}
-                workshopSettings={workshopSettings}
-                selection={selection}
-                onSelectTarget={handleSelectTarget}
-                onOpenInspector={handleOpenInspector}
-                onChange={handlePatchReducerConfig}
-                onSheetMaterialChange={handleReducerSheetMaterialChange}
-                onCopyC1ToC2={handleCopyReducerC1ToC2}
-                onSwapSeams={handleSwapReducerSeams}
-                onUpdateWallTransition={handleUpdateReducerWallTransition}
-                onAddFaceFeature={handleAddReducerFaceFeature}
-                onDeleteFaceFeature={handleDeleteReducerFaceFeature}
-                onClearAllFaceFeatures={handleClearAllReducerFaceFeatures}
-              />
-            ) : (
-              <ParamsTab
-                config={config}
-                workshopSettings={workshopSettings}
-                selection={selection}
-                onSelectTarget={handleSelectTarget}
-                onOpenInspector={handleOpenInspector}
-                onChange={handlePatchConfig}
-                onDimensionChange={handleDimensionChange}
-                onSheetMaterialChange={handleSheetMaterialChange}
-                onCopyC1ToC2={handleCopyC1ToC2}
-                onSelectSplitMode={handleSelectSplitMode}
-                onToggleAutoSplit={handleToggleAutoSplit}
-                onToggleFreeMergeMode={handleToggleFreeMergeMode}
-                onSetEdgeMode={handleSetEdgeMode}
-                onApplyFreeMergePreset={handleApplyFreeMergePreset}
-                onSwapSeams={handleSwapSeams}
-                onAddFaceFeature={handleAddFaceFeature}
-                onDeleteFaceFeature={handleDeleteFaceFeature}
-                onClearAllFaceFeatures={handleClearAllFaceFeatures}
-              />
-            )
+            activeTab === 'params' ? (
+              isReducer ? (
+                <Suspense
+                  fallback={<div className="p-3 text-xs text-slate-400">Đang tải thông số...</div>}
+                >
+                  <ReducerParamsTab
+                    config={reducerConfig}
+                    workshopSettings={workshopSettings}
+                    selection={selection}
+                    onSelectTarget={handleSelectTarget}
+                    onOpenInspector={handleOpenInspector}
+                    onChange={handlePatchReducerConfig}
+                    onSheetMaterialChange={handleReducerSheetMaterialChange}
+                    onCopyC1ToC2={handleCopyReducerC1ToC2}
+                    onSwapSeams={handleSwapReducerSeams}
+                    onUpdateWallTransition={handleUpdateReducerWallTransition}
+                    onAddFaceFeature={handleAddReducerFaceFeature}
+                    onDeleteFaceFeature={handleDeleteReducerFaceFeature}
+                    onClearAllFaceFeatures={handleClearAllReducerFaceFeatures}
+                  />
+                </Suspense>
+              ) : (
+                <ParamsTab
+                  config={config}
+                  workshopSettings={workshopSettings}
+                  selection={selection}
+                  onSelectTarget={handleSelectTarget}
+                  onOpenInspector={handleOpenInspector}
+                  onChange={handlePatchConfig}
+                  onDimensionChange={handleDimensionChange}
+                  onSheetMaterialChange={handleSheetMaterialChange}
+                  onCopyC1ToC2={handleCopyC1ToC2}
+                  onSelectSplitMode={handleSelectSplitMode}
+                  onToggleAutoSplit={handleToggleAutoSplit}
+                  onToggleFreeMergeMode={handleToggleFreeMergeMode}
+                  onSetEdgeMode={handleSetEdgeMode}
+                  onApplyFreeMergePreset={handleApplyFreeMergePreset}
+                  onSwapSeams={handleSwapSeams}
+                  onAddFaceFeature={handleAddFaceFeature}
+                  onDeleteFaceFeature={handleDeleteFaceFeature}
+                  onClearAllFaceFeatures={handleClearAllFaceFeatures}
+                />
+              )
+            ) : null
           }
           lsxContent={
-            isReducer ? (
-              <ReducerLsxTab
-                config={reducerConfig}
-                onApplyConfig={handlePatchReducerConfig}
-              />
-            ) : (
-              <LsxTab
-                config={config}
-                workshopSettings={workshopSettings}
-                onApplyConfig={handlePatchConfig}
-              />
-            )
+            activeTab === 'lsx' ? (
+              isReducer ? (
+                <Suspense
+                  fallback={<div className="p-3 text-xs text-slate-400">Đang tải lệnh sản xuất...</div>}
+                >
+                  <ReducerLsxTab
+                    config={reducerConfig}
+                    onApplyConfig={handlePatchReducerConfig}
+                  />
+                </Suspense>
+              ) : (
+                <LsxTab
+                  config={config}
+                  workshopSettings={workshopSettings}
+                  onApplyConfig={handlePatchConfig}
+                />
+              )
+            ) : null
           }
           blankContent={
-            isReducer ? (
-              <ReducerBlankAnalysisTab
-                config={reducerConfig}
-                workshopSettings={workshopSettings}
-                flatPatternDoc={flatPatternDoc}
-                selectedPartCode={selectedPartCode}
-                onSelectPart={(partCode) =>
-                  handleSelectTarget(partCode ? { kind: 'piece', partCode } : null)
-                }
-                onOpenPartInspector={(partCode) =>
-                  handleOpenInspector({ kind: 'piece', partCode })
-                }
-              />
-            ) : (
-              <BlankAnalysisTab
-                config={config}
-                workshopSettings={workshopSettings}
-                flatPatternDoc={flatPatternDoc}
-                selectedPartCode={selectedPartCode}
-                onSelectPart={(partCode) =>
-                  handleSelectTarget(partCode ? { kind: 'piece', partCode } : null)
-                }
-                onOpenPartInspector={(partCode) =>
-                  handleOpenInspector({ kind: 'piece', partCode })
-                }
-              />
-            )
+            activeTab === 'blank' ? (
+              isReducer ? (
+                <Suspense
+                  fallback={<div className="p-3 text-xs text-slate-400">Đang tải phân tích phôi...</div>}
+                >
+                  <ReducerBlankAnalysisTab
+                    config={reducerConfig}
+                    workshopSettings={workshopSettings}
+                    flatPatternDoc={flatPatternDoc}
+                    selectedPartCode={selectedPartCode}
+                    onSelectPart={(partCode) =>
+                      handleSelectTarget(partCode ? { kind: 'piece', partCode } : null)
+                    }
+                    onOpenPartInspector={(partCode) =>
+                      handleOpenInspector({ kind: 'piece', partCode })
+                    }
+                  />
+                </Suspense>
+              ) : (
+                <BlankAnalysisTab
+                  config={config}
+                  workshopSettings={workshopSettings}
+                  flatPatternDoc={flatPatternDoc}
+                  selectedPartCode={selectedPartCode}
+                  onSelectPart={(partCode) =>
+                    handleSelectTarget(partCode ? { kind: 'piece', partCode } : null)
+                  }
+                  onOpenPartInspector={(partCode) =>
+                    handleOpenInspector({ kind: 'piece', partCode })
+                  }
+                />
+              )
+            ) : null
           }
         />
       )}
@@ -1361,7 +1401,7 @@ export function App() {
             >
               <Move className="h-3.5 w-3.5 shrink-0 text-amber-400" />
               <span className="font-medium">
-                Đang bật Kéo thả mặt bích — tắt để kéo lỗ / phụ kiện trên 3D.
+                Đang bật Kéo thả mặt bích — tắt để kéo lỗ và phụ kiện trên 3D.
               </span>
               <button
                 id="btn-toast-disable-flange-drag"
@@ -1444,18 +1484,20 @@ export function App() {
               onOpenContextMenu={handleOpenContextMenu}
             >
               {isReducer ? (
-                <ReducerAssembly
-                  config={reducerConfig}
-                  ribPitchMm={workshopSettings.ribPitchMm}
-                  selection={selection}
-                  flangeDragEnabled={flangeDragEnabled}
-                  dragSnapStep={dragSnapStep}
-                  onDragEndOffset={handleDragReducerEndOffset}
-                  onUpdateFaceFeature={handleUpdateReducerFaceFeature}
-                  onFeatureDragLockedByFlange={triggerFlangeDragLockNotice}
-                  onSelectTarget={handleSelectTarget}
-                  onOpenInspector={handleOpenInspector}
-                />
+                <Suspense fallback={null}>
+                  <ReducerAssembly
+                    config={reducerConfig}
+                    ribPitchMm={workshopSettings.ribPitchMm}
+                    selection={selection}
+                    flangeDragEnabled={flangeDragEnabled}
+                    dragSnapStep={dragSnapStep}
+                    onDragEndOffset={handleDragReducerEndOffset}
+                    onUpdateFaceFeature={handleUpdateReducerFaceFeature}
+                    onFeatureDragLockedByFlange={triggerFlangeDragLockNotice}
+                    onSelectTarget={handleSelectTarget}
+                    onOpenInspector={handleOpenInspector}
+                  />
+                </Suspense>
               ) : (
                 <DuctAssembly
                   config={config}
@@ -1483,7 +1525,7 @@ export function App() {
                   isReducer
                     ? flangeDragEnabled
                       ? 'Bước lưới khi kéo thả mặt bích trên 3D (luôn tự hít Cân & Phẳng mặt)'
-                      : 'Bước lưới khi kéo thả lỗ / phụ kiện trên mặt côn 3D'
+                      : 'Bước lưới khi kéo thả lỗ và phụ kiện trên mặt côn 3D'
                     : undefined
                 }
                 statusDimsText={
@@ -1509,93 +1551,115 @@ export function App() {
           {/* Pluggable 2D Laser Flat-Pattern Viewport Pane */}
           {show2D && (
             <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-              <FlatPattern2DViewer
-                document={flatPatternDoc}
-                technicalMode={(isReducer ? reducerConfig.materialMode : config.materialMode) === 'technical'}
-                selection={selection}
-                onSelectTarget={handleSelectTarget}
-                onOpenInspector={handleOpenInspector}
-                onOpenContextMenu={handleOpenContextMenu}
-                onDragFeature2D={isReducer ? handleDragReducerFeature2D : handleDragFeature2D}
-                focusPartRequest={focusPartRequest}
-                dxfSupported={activeProduct.capabilities.dxfSupported}
-                compact={isSplit}
-                topLeftOverlay={
-                  !show3D && (!sidebarOpen || (selection && pure2dPill)) ? (
-                    <>
-                      {!sidebarOpen && (
-                        <button
-                          id="btn-expand-sidebar"
-                          type="button"
-                          onClick={() => setSidebarOpen(true)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3950] bg-[#0e141e]/90 px-3 py-1.5 text-xs font-medium text-sky-200 shadow-lg backdrop-blur-md transition-colors hover:border-sky-500/60 hover:bg-[#162030] hover:text-white"
-                          title="Mở lại bảng điều khiển bên trái"
-                        >
-                          <PanelLeftOpen className="h-4 w-4 text-sky-400" />
-                          <span>Bảng điều khiển</span>
-                        </button>
-                      )}
-                      {selection && pure2dPill && (
-                        <div
-                          id="pill-selected-part"
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/55 bg-sky-500/18 px-2.5 py-1 text-xs font-medium text-sky-100 shadow-lg backdrop-blur-md"
-                        >
-                          <span>{pure2dPill.prefix}</span>
-                          <strong className="font-mono font-bold text-white">{pure2dPill.code}</strong>
-                          {!inspectorOpen && (
-                            <button
-                              id="btn-pill-open-inspector"
-                              type="button"
-                              onClick={() => handleOpenInspector(selection)}
-                              title="Mở thẻ tùy chỉnh nhanh (hoặc Click đúp lên đối tượng)"
-                              className="ml-0.5 inline-flex items-center gap-1 rounded bg-sky-400/20 px-1.5 py-0.5 text-[10.5px] font-semibold text-sky-100 hover:bg-sky-400/35 hover:text-white"
-                            >
-                              <Sliders className="h-3 w-3" />
-                              <span>Chỉnh</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleSelectTarget(null)}
-                            aria-label="Bỏ chọn"
-                            className="rounded p-0.5 text-sky-200 hover:bg-sky-400/25 hover:text-white"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      )}
-                      {selection?.kind === 'feature' && (
-                        <div
-                          id="pill-drag-snap-bar"
-                          className="inline-flex items-center gap-0.5 rounded-lg border border-[#2a3b55] bg-[#0e1522]/92 px-1.5 py-1 text-[10.5px] text-slate-300 shadow-lg backdrop-blur-md"
-                          title="Giữ chuột trái kéo trực tiếp lỗ / phụ kiện đang chọn trên mặt trải 2D"
-                        >
-                          <Move className="mr-0.5 h-3 w-3 text-sky-400" />
-                          <span className="mr-1 hidden sm:inline">Bước kéo:</span>
-                          {FEATURE_DRAG_SNAP_STEPS.map((st) => {
-                            const active = dragSnapStep === st;
-                            return (
-                              <button
-                                key={st}
-                                id={`btn-pill-snap-${st}`}
-                                type="button"
-                                onClick={() => setDragSnapStep(st)}
-                                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
-                                  active
-                                    ? 'bg-sky-500/30 text-sky-100'
-                                    : 'text-slate-400 hover:bg-[#1a2538] hover:text-slate-100'
-                                }`}
-                              >
-                                {st === 0 ? 'Tự do' : st}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </>
-                  ) : null
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center bg-[#0c121b] text-xs text-slate-400">
+                    Đang tải bản vẽ trải phẳng 2D...
+                  </div>
                 }
-              />
+              >
+                <FlatPattern2DViewer
+                  document={flatPatternDoc}
+                  technicalMode={(isReducer ? reducerConfig.materialMode : config.materialMode) === 'technical'}
+                  selection={selection}
+                  onSelectTarget={handleSelectTarget}
+                  onOpenInspector={handleOpenInspector}
+                  onOpenContextMenu={handleOpenContextMenu}
+                  onDragFeature2D={isReducer ? handleDragReducerFeature2D : handleDragFeature2D}
+                  focusPartRequest={focusPartRequest}
+                  dxfSupported={activeProduct.capabilities.dxfSupported}
+                  compact={isSplit}
+                  topRightOverlay={
+                    !show3D ? (
+                      <button
+                        id="btn-reset-product"
+                        type="button"
+                        onClick={handleResetActiveProductToDefault}
+                        title="Đưa toàn bộ thông số, phụ kiện và góc nhìn của sản phẩm hiện tại về mặc định"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-[#19150d]/92 px-2.5 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-md transition-colors hover:border-amber-400/75 hover:bg-amber-500/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 text-amber-400" />
+                        <span>Về mặc định</span>
+                      </button>
+                    ) : null
+                  }
+                  topLeftOverlay={
+                    !show3D && (!sidebarOpen || (selection && pure2dPill)) ? (
+                      <>
+                        {!sidebarOpen && (
+                          <button
+                            id="btn-expand-sidebar"
+                            type="button"
+                            onClick={() => setSidebarOpen(true)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3950] bg-[#0e141e]/90 px-3 py-1.5 text-xs font-medium text-sky-200 shadow-lg backdrop-blur-md transition-colors hover:border-sky-500/60 hover:bg-[#162030] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+                            title="Mở lại bảng điều khiển bên trái"
+                          >
+                            <PanelLeftOpen className="h-4 w-4 text-sky-400" />
+                            <span>Bảng điều khiển</span>
+                          </button>
+                        )}
+                        {selection && pure2dPill && (
+                          <div
+                            id="pill-selected-part"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/55 bg-sky-500/18 px-2.5 py-1 text-xs font-medium text-sky-100 shadow-lg backdrop-blur-md"
+                          >
+                            <span>{pure2dPill.prefix}</span>
+                            <strong className="font-mono font-bold text-white">{pure2dPill.code}</strong>
+                            {!inspectorOpen && (
+                              <button
+                                id="btn-pill-open-inspector"
+                                type="button"
+                                onClick={() => handleOpenInspector(selection)}
+                                title="Mở thẻ tùy chỉnh nhanh (hoặc nhấn đúp lên đối tượng)"
+                                className="ml-0.5 inline-flex items-center gap-1 rounded bg-sky-400/20 px-1.5 py-0.5 text-[10.5px] font-semibold text-sky-100 hover:bg-sky-400/35 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+                              >
+                                <Sliders className="h-3 w-3" />
+                                <span>Chỉnh</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleSelectTarget(null)}
+                              aria-label="Bỏ chọn"
+                              className="rounded p-0.5 text-sky-200 hover:bg-sky-400/25 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
+                        {selection?.kind === 'feature' && (
+                          <div
+                            id="pill-drag-snap-bar"
+                            className="inline-flex items-center gap-0.5 rounded-lg border border-[#2a3b55] bg-[#0e1522]/92 px-1.5 py-1 text-[10.5px] text-slate-300 shadow-lg backdrop-blur-md"
+                            title="Giữ chuột trái kéo trực tiếp lỗ và phụ kiện đang chọn trên mặt trải 2D"
+                          >
+                            <Move className="mr-0.5 h-3 w-3 text-sky-400" />
+                            <span className="mr-1 hidden sm:inline">Bước kéo:</span>
+                            {FEATURE_DRAG_SNAP_STEPS.map((st) => {
+                              const active = dragSnapStep === st;
+                              return (
+                                <button
+                                  key={st}
+                                  id={`btn-pill-snap-${st}`}
+                                  type="button"
+                                  onClick={() => setDragSnapStep(st)}
+                                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+                                    active
+                                      ? 'bg-sky-500/30 text-sky-100'
+                                      : 'text-slate-400 hover:bg-[#1a2538] hover:text-slate-100'
+                                  }`}
+                                >
+                                  {st === 0 ? 'Tự do' : st}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
+                    ) : null
+                  }
+                />
+              </Suspense>
             </div>
           )}
         </div>
@@ -1603,30 +1667,32 @@ export function App() {
 
       {/* Right-Click CAD Context Menu & Compact Floating Inspector Card (Double-Click to Open) */}
       {isReducer ? (
-        <ReducerSelectionUI
-          config={reducerConfig}
-          flatPatternDoc={flatPatternDoc}
-          selection={selection}
-          inspectorOpen={inspectorOpen}
-          contextMenu={contextMenu}
-          dragSnapStep={dragSnapStep}
-          onChangeDragSnapStep={setDragSnapStep}
-          onCloseContextMenu={() => setContextMenu(null)}
-          onSelectTarget={handleSelectTarget}
-          onOpenInspector={handleOpenInspector}
-          onCloseInspector={handleCloseInspector}
-          onFocusPiece={handleFocusPiece}
-          onUpdateEndConnection={handleUpdateReducerEndConnection}
-          onApplyEndToBoth={handleApplyReducerEndToBoth}
-          onUpdateCornerSeam={handleUpdateReducerCornerSeam}
-          onResetCornerOverrides={handleResetReducerCornerOverrides}
-          onAddFaceFeature={handleAddReducerFaceFeature}
-          onUpdateFaceFeature={handleUpdateReducerFaceFeature}
-          onAddFeatureBatch={handleAddReducerFaceFeatureBatch}
-          onReplaceCategoryFeatures={handleReplaceReducerCategoryFeatures}
-          onUpdateCategoryFeatures={handleUpdateReducerCategoryFeatures}
-          onDeleteFaceFeature={handleDeleteReducerFaceFeature}
-        />
+        <Suspense fallback={null}>
+          <ReducerSelectionUI
+            config={reducerConfig}
+            flatPatternDoc={flatPatternDoc}
+            selection={selection}
+            inspectorOpen={inspectorOpen}
+            contextMenu={contextMenu}
+            dragSnapStep={dragSnapStep}
+            onChangeDragSnapStep={setDragSnapStep}
+            onCloseContextMenu={() => setContextMenu(null)}
+            onSelectTarget={handleSelectTarget}
+            onOpenInspector={handleOpenInspector}
+            onCloseInspector={handleCloseInspector}
+            onFocusPiece={handleFocusPiece}
+            onUpdateEndConnection={handleUpdateReducerEndConnection}
+            onApplyEndToBoth={handleApplyReducerEndToBoth}
+            onUpdateCornerSeam={handleUpdateReducerCornerSeam}
+            onResetCornerOverrides={handleResetReducerCornerOverrides}
+            onAddFaceFeature={handleAddReducerFaceFeature}
+            onUpdateFaceFeature={handleUpdateReducerFaceFeature}
+            onAddFeatureBatch={handleAddReducerFaceFeatureBatch}
+            onReplaceCategoryFeatures={handleReplaceReducerCategoryFeatures}
+            onUpdateCategoryFeatures={handleUpdateReducerCategoryFeatures}
+            onDeleteFaceFeature={handleDeleteReducerFaceFeature}
+          />
+        </Suspense>
       ) : (
         <SelectionContextUI
           config={config}
@@ -1652,7 +1718,7 @@ export function App() {
           renderFeatureInspector={(featureId) => {
             const feat = config.faceFeatures?.find((f) => f.id === featureId);
             if (!feat) {
-              return <p className="text-slate-400">Phụ kiện / lỗ trổ này không còn tồn tại.</p>;
+              return <p className="text-slate-400">Phụ kiện và lỗ trổ này không còn tồn tại.</p>;
             }
             return (
               <FaceFeatureInspector

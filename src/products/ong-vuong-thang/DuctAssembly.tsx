@@ -432,6 +432,8 @@ interface WallBranchProps {
   pieceSelectedMaterials: THREE.MeshStandardMaterial[];
   detailSelectedMaterials: THREE.MeshStandardMaterial[];
   edgeMaterial: THREE.LineBasicMaterial;
+  holeHitMaterial: THREE.MeshBasicMaterial;
+  holeHighlightMaterial: THREE.MeshBasicMaterial;
   onRegisterFaceGroup: (
     face: FaceId,
     group: THREE.Group | null,
@@ -456,6 +458,8 @@ function WallBranch({
   pieceSelectedMaterials,
   detailSelectedMaterials,
   edgeMaterial,
+  holeHitMaterial,
+  holeHighlightMaterial,
   onRegisterFaceGroup,
   onRegisterWallHinge,
   onRegisterDetailHinge,
@@ -519,6 +523,8 @@ function WallBranch({
           <group key={`hole-${hi.featureId}-${hiIdx}`} name={`hole-${hi.featureId}`}>
             <mesh
               geometry={hi.hitGeometry}
+              material={holeHitMaterial}
+              dispose={null}
               onPointerDown={(e) => onFeaturePointerDown(e, hi.featureId)}
               onPointerOver={(e) => {
                 if (isFeatSel) {
@@ -532,24 +538,14 @@ function WallBranch({
               onClick={(e) => onClickTarget(e, featTarget)}
               onDoubleClick={(e) => onDoubleClickTarget(e, featTarget)}
               onPointerUp={(e) => onContextTarget(e, featTarget)}
-            >
-              <meshBasicMaterial
-                transparent
-                opacity={0}
-                depthWrite={false}
-                side={THREE.DoubleSide}
-              />
-            </mesh>
+            />
             {isFeatSel && (
-              <mesh geometry={hi.highlightRimGeometry} renderOrder={5}>
-                <meshBasicMaterial
-                  color="#38bdf8"
-                  transparent
-                  opacity={0.9}
-                  side={THREE.DoubleSide}
-                  depthWrite={false}
-                />
-              </mesh>
+              <mesh
+                geometry={hi.highlightRimGeometry}
+                material={holeHighlightMaterial}
+                dispose={null}
+                renderOrder={5}
+              />
             )}
           </group>
         );
@@ -587,6 +583,8 @@ function WallBranch({
           pieceSelectedMaterials={pieceSelectedMaterials}
           detailSelectedMaterials={detailSelectedMaterials}
           edgeMaterial={edgeMaterial}
+          holeHitMaterial={holeHitMaterial}
+          holeHighlightMaterial={holeHighlightMaterial}
           onRegisterFaceGroup={onRegisterFaceGroup}
           onRegisterWallHinge={onRegisterWallHinge}
           onRegisterDetailHinge={onRegisterDetailHinge}
@@ -1114,6 +1112,42 @@ export function DuctAssembly({
     };
   }, [collarEdgeMaterial]);
 
+  const holeHitMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    []
+  );
+  const holeHighlightMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    []
+  );
+  const detachedHoleHighlightMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    []
+  );
+  useEffect(() => () => holeHitMaterial.dispose(), [holeHitMaterial]);
+  useEffect(() => () => holeHighlightMaterial.dispose(), [holeHighlightMaterial]);
+  useEffect(() => () => detachedHoleHighlightMaterial.dispose(), [detachedHoleHighlightMaterial]);
+
   const getAccessoryMaterial = (kind: AccessoryKind, highlighted: boolean) => {
     switch (kind) {
       case 'end_cap':
@@ -1533,6 +1567,9 @@ export function DuctAssembly({
   const selectedPartCode = selection?.kind === 'piece' ? selection.partCode : null;
   const selectedEdgeId = selection?.kind === 'edge' ? selection.edgeId : null;
   const detFadeOpacity = 1 - evaluateAccessoryRetractFactor(config.unfoldProgress / 100) * 0.72;
+  useEffect(() => {
+    detachedHoleHighlightMaterial.setValues({ opacity: 0.9 * detFadeOpacity });
+  }, [detachedHoleHighlightMaterial, detFadeOpacity]);
   const showEdgeHitStrips = config.explode < 2 && config.unfoldProgress < 2;
   const visibleEdgeStrips = useMemo(() => {
     if (!showEdgeHitStrips) return [];
@@ -1568,6 +1605,8 @@ export function DuctAssembly({
               pieceSelectedMaterials={pieceSelectedMaterials}
               detailSelectedMaterials={detailSelectedMaterials}
               edgeMaterial={edgeMaterial}
+              holeHitMaterial={holeHitMaterial}
+              holeHighlightMaterial={holeHighlightMaterial}
               onRegisterFaceGroup={(face, grp, prevGrp) => {
                 if (grp) faceGroupRefs.current.set(face, grp);
                 else if (prevGrp && faceGroupRefs.current.get(face) === prevGrp) {
@@ -1709,6 +1748,8 @@ export function DuctAssembly({
                     <group key={`detached-hole-${hi.featureId}`} name={`hole-${hi.featureId}`}>
                       <mesh
                         geometry={hi.hitGeometry}
+                        material={holeHitMaterial}
+                        dispose={null}
                         onPointerDown={(e) => handleSelectedFeaturePointerDown(e, hi.featureId)}
                         onPointerOver={(e) => {
                           if (isFeatSel) {
@@ -1722,24 +1763,14 @@ export function DuctAssembly({
                         onClick={(e) => handleClickTarget(e, featTarget)}
                         onDoubleClick={(e) => handleDoubleClickTarget(e, featTarget)}
                         onPointerUp={(e) => onContextMenuTarget(e, featTarget)}
-                      >
-                        <meshBasicMaterial
-                          transparent
-                          opacity={0}
-                          depthWrite={false}
-                          side={THREE.DoubleSide}
-                        />
-                      </mesh>
+                      />
                       {isFeatSel && (
-                        <mesh geometry={hi.highlightRimGeometry} renderOrder={5}>
-                          <meshBasicMaterial
-                            color="#38bdf8"
-                            transparent
-                            opacity={0.9 * detFadeOpacity}
-                            side={THREE.DoubleSide}
-                            depthWrite={false}
-                          />
-                        </mesh>
+                        <mesh
+                          geometry={hi.highlightRimGeometry}
+                          material={detachedHoleHighlightMaterial}
+                          dispose={null}
+                          renderOrder={5}
+                        />
                       )}
                     </group>
                   );

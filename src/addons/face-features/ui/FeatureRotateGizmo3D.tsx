@@ -118,6 +118,20 @@ export function FeatureRotateGizmo3D({
   }, [frame, d1Start, d1End, autoSeamRad, isLug, baseLugRad]);
 
   useEffect(() => {
+    const canvasEl = gl.domElement;
+    if (dragging) {
+      canvasEl.style.setProperty('cursor', 'grabbing');
+    } else if (hovered) {
+      canvasEl.style.setProperty('cursor', 'grab');
+    } else {
+      canvasEl.style.removeProperty('cursor');
+    }
+    return () => {
+      canvasEl.style.removeProperty('cursor');
+    };
+  }, [gl, hovered, dragging]);
+
+  useEffect(() => {
     return () => {
       cleanupRef.current?.();
       cleanupRef.current = null;
@@ -172,7 +186,6 @@ export function FeatureRotateGizmo3D({
 
       setOrbitLocked(true);
       setDragging(true);
-      document.body.style.cursor = 'grabbing';
 
       let lastApplied = Number.NaN;
       let didMove = false;
@@ -220,7 +233,6 @@ export function FeatureRotateGizmo3D({
         setOrbitLocked(false);
         setDragging(false);
         setDragTooltip(null);
-        document.body.style.cursor = '';
         cleanupRef.current = null;
       };
 
@@ -279,11 +291,9 @@ export function FeatureRotateGizmo3D({
           onPointerOver={(e) => {
             e.stopPropagation();
             setHovered(true);
-            if (!dragging) document.body.style.cursor = 'grab';
           }}
           onPointerOut={() => {
             setHovered(false);
-            if (!dragging) document.body.style.cursor = '';
           }}
         >
           <torusGeometry args={[radiusM, tubeM, 10, 64]} />
@@ -302,11 +312,9 @@ export function FeatureRotateGizmo3D({
           onPointerOver={(e) => {
             e.stopPropagation();
             setHovered(true);
-            if (!dragging) document.body.style.cursor = 'grab';
           }}
           onPointerOut={() => {
             setHovered(false);
-            if (!dragging) document.body.style.cursor = '';
           }}
         >
           <torusGeometry args={[radiusM, Math.max(knobRM * 1.1, 0.012), 8, 36]} />
@@ -352,11 +360,9 @@ export function FeatureRotateGizmo3D({
           onPointerOver={(e) => {
             e.stopPropagation();
             setHovered(true);
-            if (!dragging) document.body.style.cursor = 'grab';
           }}
           onPointerOut={() => {
             setHovered(false);
-            if (!dragging) document.body.style.cursor = '';
           }}
         >
           <sphereGeometry args={[knobRM, 16, 16]} />

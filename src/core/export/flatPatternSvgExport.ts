@@ -26,19 +26,24 @@ export function contourToSvgPath(contour: EditableContour2D): string {
       const rr = Number(r.toFixed(3));
       return `M ${xL} ${cy} A ${rr} ${rr} 0 1 1 ${xR} ${cy} A ${rr} ${rr} 0 1 1 ${xL} ${cy} Z`;
     }
-    if (
-      prim.kind === 'oval' &&
-      prim.ovalBMm &&
-      prim.ovalStraightSMm !== undefined &&
-      prim.ovalStraightSMm > 0.05
-    ) {
+    if (prim.kind === 'oval' && prim.ovalBMm && prim.ovalBMm > 0) {
       const r = prim.ovalBMm * 0.5;
+      const fmt = (n: number) => Number(n.toFixed(3));
+      const rr = fmt(r);
+      if (prim.ovalStraightSMm === undefined || prim.ovalStraightSMm <= 0.05) {
+        const xL = fmt(prim.cx - r);
+        const xR = fmt(prim.cx + r);
+        const cy = fmt(prim.cy);
+        return `M ${xL} ${cy} A ${rr} ${rr} 0 1 1 ${xR} ${cy} A ${rr} ${rr} 0 1 1 ${xL} ${cy} Z`;
+      }
       const halfS = prim.ovalStraightSMm * 0.5;
-      const ux = prim.majorDirX ?? 0;
-      const uy = prim.majorDirY ?? 1;
+      const rawUx = prim.majorDirX ?? 0;
+      const rawUy = prim.majorDirY ?? 1;
+      const uLen = Math.hypot(rawUx, rawUy) || 1;
+      const ux = rawUx / uLen;
+      const uy = rawUy / uLen;
       const vx = -uy;
       const vy = ux;
-      const fmt = (n: number) => Number(n.toFixed(3));
       const p0x = fmt(prim.cx + halfS * ux - r * vx);
       const p0y = fmt(prim.cy + halfS * uy - r * vy);
       const p1x = fmt(prim.cx + halfS * ux + r * vx);
@@ -47,7 +52,6 @@ export function contourToSvgPath(contour: EditableContour2D): string {
       const p2y = fmt(prim.cy - halfS * uy + r * vy);
       const p3x = fmt(prim.cx - halfS * ux - r * vx);
       const p3y = fmt(prim.cy - halfS * uy - r * vy);
-      const rr = fmt(r);
       return `M ${p0x} ${p0y} A ${rr} ${rr} 0 0 1 ${p1x} ${p1y} L ${p2x} ${p2y} A ${rr} ${rr} 0 0 1 ${p3x} ${p3y} Z`;
     }
   }
@@ -129,8 +133,13 @@ export function buildExportableSvgString(
 ): string {
   const titleBarH = 145;
   const pad = 60;
+  const hasTopBanner = doc.pieces.some((p) => p.limitCheck.severity !== 'ok' || p.hasOverlap2D);
+  const hasDualTopBanner = doc.pieces.some((p) => p.limitCheck.severity !== 'ok' && p.hasOverlap2D);
+  const extraTopWarnPad = hasDualTopBanner ? 110 : hasTopBanner ? 70 : 0;
+  const offsetX = -doc.bounds.minX + pad;
+  const offsetY = -doc.bounds.minY + titleBarH + pad + extraTopWarnPad;
   const totalW = Math.ceil(doc.bounds.width + pad * 2);
-  const totalH = Math.ceil(doc.bounds.height + titleBarH + pad * 2);
+  const totalH = Math.ceil(doc.bounds.height + titleBarH + pad * 2 + extraTopWarnPad);
 
   const piecesSvg = doc.pieces
     .map((p) => {
@@ -220,10 +229,31 @@ export function buildExportableSvgString(
                 : '';
             return `<path d="${dStr}" fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="6 4" />${lbl}`;
           }
-          const cross = prim
-            ? `<line x1="${prim.cx - 12}" y1="${prim.cy}" x2="${prim.cx + 12}" y2="${prim.cy}" stroke="#64748b" stroke-width="1" stroke-dasharray="4 3" />
-               <line x1="${prim.cx}" y1="${prim.cy - 12}" x2="${prim.cx}" y2="${prim.cy + 12}" stroke="#64748b" stroke-width="1" stroke-dasharray="4 3" />`
-            : '';
+          let cross = '';
+          if (prim) {
+            const rawUx =
+              prim.axisXDirX !== undefined
+                ? prim.axisXDirX
+                : prim.kind === 'oval' && prim.majorDirX !== undefined
+                  ? prim.majorDirX
+                  : 1;
+            const rawUy =
+              prim.axisXDirY !== undefined
+                ? prim.axisXDirY
+                : prim.kind === 'oval' && prim.majorDirY !== undefined
+                  ? prim.majorDirY
+                  : 0;
+            const uLen = Math.hypot(rawUx, rawUy) || 1;
+            const ux = rawUx / uLen;
+            const uy = rawUy / uLen;
+            const vx = -uy;
+            const vy = ux;
+            const hx = Math.min(18, Math.max(8, (prim.unrotatedWidthMm ?? prim.widthMm) * 0.24));
+            const hy = Math.min(18, Math.max(8, (prim.unrotatedHeightMm ?? prim.heightMm) * 0.24));
+            const fmt = (n: number) => Number(n.toFixed(3));
+            cross = `<line x1="${fmt(prim.cx - hx * ux)}" y1="${fmt(prim.cy - hx * uy)}" x2="${fmt(prim.cx + hx * ux)}" y2="${fmt(prim.cy + hx * uy)}" stroke="#64748b" stroke-width="1" stroke-dasharray="4 3" />
+               <line x1="${fmt(prim.cx - hy * vx)}" y1="${fmt(prim.cy - hy * vy)}" x2="${fmt(prim.cx + hy * vx)}" y2="${fmt(prim.cy + hy * vy)}" stroke="#64748b" stroke-width="1" stroke-dasharray="4 3" />`;
+          }
           const lbl =
             prim && ic.label
               ? `<text x="${prim.cx}" y="${prim.cy + 24}" text-anchor="middle" fill="#0369a1" font-family="ui-monospace, monospace" font-size="16" font-weight="700">${escapeXml(ic.label)}</text>`
@@ -278,7 +308,7 @@ export function buildExportableSvgString(
         : '';
 
       return `
-        <g transform="translate(${p.originX + pad}, ${p.originY + titleBarH + pad})">
+        <g transform="translate(${p.originX + offsetX}, ${p.originY + offsetY})">
           ${overlapSvg}
           ${warnBox}
           <path d="${cutD}" fill="#f8fafc" stroke="none" />
@@ -303,7 +333,7 @@ export function buildExportableSvgString(
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}mm" height="${totalH}mm" viewBox="0 0 ${totalW} ${totalH}">
+<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}mm" height="${totalH}mm" viewBox="0 0 ${totalW} ${totalH}" preserveAspectRatio="xMidYMid meet">
   <rect x="0" y="0" width="${totalW}" height="${totalH}" fill="#ffffff" />
   <g transform="translate(${pad}, 32)">
     <rect x="0" y="0" width="${totalW - pad * 2}" height="96" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="2" />

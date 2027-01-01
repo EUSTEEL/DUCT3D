@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -8,10 +8,6 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import {
-  buildExportableDxfString,
-  formatDxfTimestampFileName,
-} from '../export/dxfExporter';
 import {
   buildExportableSvgString,
   contourToSvgPath,
@@ -38,6 +34,7 @@ interface FlatPattern2DViewerProps {
   ) => string | null;
   focusPartRequest?: { partCode: string; seq: number } | null;
   topLeftOverlay?: ReactNode;
+  topRightOverlay?: ReactNode;
   dxfSupported?: boolean;
   compact?: boolean;
 }
@@ -257,7 +254,7 @@ function renderPieceDimensions(piece: FlatPatternPiece) {
   });
 }
 
-export function FlatPattern2DViewer({
+function FlatPattern2DViewerInner({
   document: doc,
   technicalMode,
   selection,
@@ -267,6 +264,7 @@ export function FlatPattern2DViewer({
   onDragFeature2D,
   focusPartRequest = null,
   topLeftOverlay = null,
+  topRightOverlay = null,
   dxfSupported = true,
   compact = false,
 }: FlatPattern2DViewerProps) {
@@ -577,7 +575,10 @@ export function FlatPattern2DViewer({
     }
   };
 
-  const handleDownloadDxf = useCallback(() => {
+  const handleDownloadDxf = useCallback(async () => {
+    const { buildExportableDxfString, formatDxfTimestampFileName } = await import(
+      '../export/dxfExporter'
+    );
     const dxfStr = buildExportableDxfString(doc);
     const blob = new Blob([dxfStr], { type: 'application/dxf;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -592,48 +593,66 @@ export function FlatPattern2DViewer({
 
   const handlePrintPdf = useCallback(() => {
     const svgStr = buildExportableSvgString(doc, technicalMode);
-    const html = `<!doctype html>
+    const pageOrientation = doc.bounds.width >= doc.bounds.height ? 'landscape' : 'portrait';
+    const buildPrintHtml = (autoPrintScript: boolean) => `<!doctype html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
   <title>${escapeXml(doc.title)}</title>
   <style>
-    @page { size: landscape; margin: 8mm; }
+    @page { size: ${pageOrientation}; margin: 8mm; }
     * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; background: #fff; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
-    svg { max-width: 100%; max-height: 98vh; width: auto; height: auto; display: block; }
+    html, body { margin: 0; padding: 0; background: #fff; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    svg { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; break-inside: avoid; page-break-inside: avoid; }
+    @media print {
+      html, body { width: 100%; height: 100%; overflow: hidden; }
+      svg { width: 100%; height: 100%; max-width: 100%; max-height: 100%; }
+    }
   </style>
 </head>
 <body>
   ${svgStr}
-  <script>window.onload = () => { setTimeout(() => { window.focus(); window.print(); }, 180); };</script>
+  ${autoPrintScript ? '<script>window.onload = () => { setTimeout(() => { window.focus(); window.print(); }, 180); };</script>' : ''}
 </body>
 </html>`;
 
     const win = window.open('', '_blank', 'width=1200,height=820');
     if (win) {
       win.document.open();
-      win.document.write(html);
+      win.document.write(buildPrintHtml(true));
       win.document.close();
       return;
     }
-    // Fallback via hidden iframe if pop-ups are blocked
+    // Fallback via hidden iframe if pop-ups are blocked (single print call + clean afterprint disposal)
     const iframe = window.document.createElement('iframe');
     iframe.style.position = 'fixed';
     iframe.style.width = '0';
     iframe.style.height = '0';
     iframe.style.border = '0';
     window.document.body.appendChild(iframe);
-    const iDoc = iframe.contentWindow?.document;
-    if (iDoc) {
+    const iWin = iframe.contentWindow;
+    const iDoc = iWin?.document;
+    if (iWin && iDoc) {
+      let cleaned = false;
+      const cleanupIframe = () => {
+        if (cleaned) return;
+        cleaned = true;
+        iWin.removeEventListener('afterprint', cleanupIframe);
+        if (iframe.parentNode) {
+          iframe.parentNode.removeChild(iframe);
+        }
+      };
+      iWin.addEventListener('afterprint', cleanupIframe);
       iDoc.open();
-      iDoc.write(html);
+      iDoc.write(buildPrintHtml(false));
       iDoc.close();
       setTimeout(() => {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
-        setTimeout(() => window.document.body.removeChild(iframe), 1500);
-      }, 250);
+        iWin.focus();
+        iWin.print();
+        setTimeout(cleanupIframe, 60000);
+      }, 220);
+    } else if (iframe.parentNode) {
+      iframe.parentNode.removeChild(iframe);
     }
   }, [doc, technicalMode]);
 
@@ -681,8 +700,9 @@ export function FlatPattern2DViewer({
               id="btn-2d-zoom-out"
               type="button"
               onClick={() => applyZoom(1.22)}
-              title="Thu nhỏ 2D"
-              className="rounded p-1 text-slate-300 transition-colors hover:bg-[#1b2638] hover:text-white"
+              title="Thu nhỏ bản vẽ 2D"
+              aria-label="Thu nhỏ bản vẽ 2D"
+              className="rounded p-1 text-slate-300 transition-colors hover:bg-[#1b2638] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
@@ -693,8 +713,9 @@ export function FlatPattern2DViewer({
               id="btn-2d-zoom-in"
               type="button"
               onClick={() => applyZoom(0.82)}
-              title="Phóng to 2D"
-              className="rounded p-1 text-slate-300 transition-colors hover:bg-[#1b2638] hover:text-white"
+              title="Phóng to bản vẽ 2D"
+              aria-label="Phóng to bản vẽ 2D"
+              className="rounded p-1 text-slate-300 transition-colors hover:bg-[#1b2638] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </button>
@@ -702,8 +723,8 @@ export function FlatPattern2DViewer({
               id="btn-2d-fit"
               type="button"
               onClick={handleFit}
-              title="Vừa màn hình (Fit)"
-              className="ml-0.5 inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:bg-[#1b2638] hover:text-sky-200"
+              title="Căn vừa khung nhìn"
+              className="ml-0.5 inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:bg-[#1b2638] hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
             >
               <Maximize2 className="h-3.5 w-3.5 text-sky-400" />
               <span>Vừa màn hình</span>
@@ -714,15 +735,17 @@ export function FlatPattern2DViewer({
             id="btn-2d-download-dxf"
             type="button"
             disabled={!dxfSupported}
-            onClick={handleDownloadDxf}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+            onClick={() => {
+              void handleDownloadDxf();
+            }}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
               dxfSupported
                 ? 'border-sky-500/45 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25 hover:text-white'
                 : 'cursor-not-allowed border-[#222d3d] bg-[#101622] text-slate-600'
             }`}
             title={
               dxfSupported
-                ? 'Xuất file DXF chuẩn AutoCAD & Bodor Thinker (tỷ lệ 1:1 mm, 2 layer CUT & DIM)'
+                ? 'Xuất file DXF chuẩn AutoCAD và Bodor Thinker (tỷ lệ 1:1 mm, 2 layer CUT và DIM)'
                 : 'Sản phẩm hiện tại không hỗ trợ xuất DXF'
             }
           >
@@ -734,11 +757,11 @@ export function FlatPattern2DViewer({
             id="btn-2d-print-pdf"
             type="button"
             onClick={handlePrintPdf}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#28364d] bg-[#161f2d] px-2.5 py-1 text-[11.5px] font-medium text-slate-200 transition-colors hover:border-sky-500/50 hover:text-sky-200"
-            title={`In trực tiếp hoặc Lưu PDF bản cắt Laser 2D kèm đường chấn, gân ${doc.ribPitchMm} mm & nhãn mảnh`}
+            className="inline-flex items-center gap-1 rounded-lg border border-[#28364d] bg-[#161f2d] px-2.5 py-1 text-[11.5px] font-medium text-slate-200 transition-colors hover:border-sky-500/50 hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+            title={`In trực tiếp hoặc Lưu PDF bản cắt Laser 2D kèm đường chấn, gân ${doc.ribPitchMm} mm và nhãn mảnh`}
           >
             <Printer className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-            <span>In / Lưu PDF</span>
+            <span>In và Lưu PDF</span>
           </button>
         </div>
       </div>
@@ -749,8 +772,13 @@ export function FlatPattern2DViewer({
         className="relative min-h-0 flex-1 overflow-hidden bg-[radial-gradient(ellipse_at_50%_40%,#151f2e_0%,#0c121b_72%,#090e15_100%)]"
       >
         {topLeftOverlay && (
-          <div className="absolute top-2.5 left-3 z-20 flex items-center gap-2">
+          <div className="absolute top-2.5 left-3 z-20 flex flex-wrap items-center gap-2">
             {topLeftOverlay}
+          </div>
+        )}
+        {topRightOverlay && (
+          <div className="absolute top-2.5 right-3 z-20 flex items-center gap-2">
+            {topRightOverlay}
           </div>
         )}
         <svg
@@ -1495,9 +1523,13 @@ export function FlatPattern2DViewer({
           })}
         </svg>
 
-        {/* Subtle Pan/Zoom Helper Pill */}
-        <div className="pointer-events-none absolute top-2.5 right-3 rounded-md border border-[#223045] bg-[#0c121b]/82 px-2 py-0.5 text-[10.5px] text-slate-400 backdrop-blur-xs">
-          Cuộn: Zoom • Kéo: Di chuyển • Click: Chọn • Click đúp: Chỉnh nhanh • Chuột phải: Menu
+        {/* Subtle Pan/Zoom Helper Pill (shifted to bottom-right when topRightOverlay is present) */}
+        <div
+          className={`pointer-events-none absolute right-3 rounded-md border border-[#223045] bg-[#0c121b]/82 px-2 py-0.5 text-[10.5px] text-slate-400 backdrop-blur-xs ${
+            topRightOverlay ? 'bottom-2.5' : 'top-2.5'
+          }`}
+        >
+          Cuộn: Thu phóng • Kéo: Di chuyển • Nhấn: Chọn • Nhấn đúp: Chỉnh nhanh • Chuột phải: Bảng lệnh
         </div>
       </div>
 
@@ -1518,7 +1550,7 @@ export function FlatPattern2DViewer({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-0.5 w-3.5 border-t border-dashed border-slate-400" />
-            <span>Ranh giới mí/bích</span>
+            <span>Ranh giới mí và bích</span>
           </span>
         </div>
 
@@ -1579,3 +1611,6 @@ export function FlatPattern2DViewer({
     </div>
   );
 }
+
+export const FlatPattern2DViewer = memo(FlatPattern2DViewerInner);
+export default FlatPattern2DViewer;

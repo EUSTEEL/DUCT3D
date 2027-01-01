@@ -285,8 +285,8 @@ export function ParamsTab({
         id={`edge-chip-${edgeId}`}
         type="button"
         onClick={() => onSetEdgeMode(edgeId, isBend ? 'seam' : 'bend')}
-        title={`${edge.label}: ${isBend ? 'Đang Liền mảnh (Chấn 90°) — Click để tách mí' : 'Đang Tách mảnh (Mí ghép) — Click để gộp liền'}`}
-        className={`flex flex-col items-center justify-center rounded-md border px-1.5 py-1.5 text-center transition-colors ${
+        title={`${edge.label}: ${isBend ? 'Đang Liền mảnh (Chấn 90°) — Nhấn để tách mí' : 'Đang Tách mảnh (Mí ghép) — Nhấn để gộp liền'}`}
+        className={`flex flex-col items-center justify-center rounded-md border px-1.5 py-1.5 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
           isSel
             ? 'border-sky-400 bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/50'
             : isBend
@@ -297,7 +297,7 @@ export function ParamsTab({
         <span className="text-[10.5px] font-semibold leading-tight whitespace-nowrap">
           {edge.shortLabel}
         </span>
-        <span className={`mt-0.5 text-[9px] font-medium ${isBend ? 'text-emerald-300' : 'text-amber-300/80'}`}>
+        <span className={`mt-0.5 text-[10px] font-medium ${isBend ? 'text-emerald-300' : 'text-amber-300/80'}`}>
           {isBend ? 'Chấn 90°' : 'Mí ghép'}
         </span>
       </button>
@@ -569,7 +569,7 @@ export function ParamsTab({
       <section className="space-y-2 border-t border-[#1e2838] pt-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            Kết nối 1 / Kết nối 2
+            Kết nối 1 và Kết nối 2
           </h2>
           <button
             id="btn-copy-c1-c2"
@@ -630,7 +630,7 @@ export function ParamsTab({
               id="btn-free-merge-mode"
               type="button"
               onClick={onToggleFreeMergeMode}
-              title="Bật/tắt chế độ tự do chọn cạnh liền mảnh (Chấn 90°) hoặc tách mảnh (Mí ghép) — hỗ trợ gộp đầu bịt 5–6 mặt"
+              title="Bật hoặc tắt chế độ tự do chọn cạnh liền mảnh (Chấn 90°) hoặc tách mảnh (Mí ghép) — hỗ trợ gộp đầu bịt 5–6 mặt"
               className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
                 config.freeMergeMode
                   ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/60'
@@ -682,7 +682,7 @@ export function ParamsTab({
                   </div>
                 </div>
                 {isRec && (
-                  <span className="w-fit rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-sky-300">
+                  <span className="w-fit rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-sky-300">
                     Đề xuất
                   </span>
                 )}
@@ -707,7 +707,7 @@ export function ParamsTab({
                   type="button"
                   onClick={() => onApplyFreeMergePreset('split_all')}
                   title="Tách rời toàn bộ các mặt để tự do ghép lại từ đầu"
-                  className="inline-flex items-center gap-1 rounded bg-[#182633] px-1.5 py-0.5 text-[9.5px] font-medium text-amber-200/90 hover:bg-[#233548] hover:text-amber-100"
+                  className="inline-flex items-center gap-1 rounded bg-[#182633] px-1.5 py-0.5 text-[10px] font-medium text-amber-200/90 hover:bg-[#233548] hover:text-amber-100"
                 >
                   <span>Tách hết</span>
                 </button>
@@ -715,7 +715,7 @@ export function ParamsTab({
                   id="btn-preset-reset-free-merge"
                   type="button"
                   onClick={() => onApplyFreeMergePreset('reset_standard')}
-                  className="inline-flex items-center gap-1 rounded bg-[#182633] px-1.5 py-0.5 text-[9.5px] font-medium text-slate-300 hover:bg-[#233548] hover:text-white"
+                  className="inline-flex items-center gap-1 rounded bg-[#182633] px-1.5 py-0.5 text-[10px] font-medium text-slate-300 hover:bg-[#233548] hover:text-white"
                 >
                   <RotateCcw className="h-2.5 w-2.5" />
                   <span>Đặt lại</span>
@@ -733,7 +733,7 @@ export function ParamsTab({
                     type="button"
                     onClick={() => onSelectTarget({ kind: 'piece', partCode: comp.partCode })}
                     onDoubleClick={() => onOpenInspector({ kind: 'piece', partCode: comp.partCode })}
-                    className={`rounded border px-1.5 py-0.5 text-[9.5px] transition-colors ${
+                    className={`rounded border px-1.5 py-0.5 text-[10px] transition-colors ${
                       isSel
                         ? 'border-sky-400 bg-sky-500/25 text-white'
                         : 'border-[#25364a] bg-[#131e2a] text-slate-200 hover:border-sky-500/50'
@@ -788,8 +788,8 @@ export function ParamsTab({
 
             {/* Body shared edges (2×2 grid: Trên–Trái, Trên–Phải / Dưới–Trái, Dưới–Phải) */}
             <div className="space-y-1">
-              <div className="text-[9.5px] font-semibold tracking-wider text-slate-400 uppercase">
-                Cạnh dọc thân ống (Click đổi Chấn ↔ Mí)
+              <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                Cạnh dọc thân ống (Nhấn đổi Chấn ↔ Mí)
               </div>
               <div className="grid grid-cols-2 gap-1">
                 {(['TL', 'TR', 'BL', 'BR'] as const).map((eid) => renderEdgeChip(eid))}
@@ -799,7 +799,7 @@ export function ParamsTab({
             {/* Kết nối 1 End-Cap shared edges */}
             {config.c1.type === 'end_cap' && (
               <div className="space-y-1">
-                <div className="text-[9.5px] font-semibold tracking-wider text-amber-300/90 uppercase">
+                <div className="text-[10px] font-semibold tracking-wider text-amber-300/90 uppercase">
                   Cạnh tiếp giáp bịt Kết nối 1
                 </div>
                 <div className="grid grid-cols-2 gap-1">
@@ -811,7 +811,7 @@ export function ParamsTab({
             {/* Kết nối 2 End-Cap shared edges */}
             {config.c2.type === 'end_cap' && (
               <div className="space-y-1">
-                <div className="text-[9.5px] font-semibold tracking-wider text-amber-300/90 uppercase">
+                <div className="text-[10px] font-semibold tracking-wider text-amber-300/90 uppercase">
                   Cạnh tiếp giáp bịt Kết nối 2
                 </div>
                 <div className="grid grid-cols-2 gap-1">
@@ -820,11 +820,11 @@ export function ParamsTab({
               </div>
             )}
 
-            <p className="text-[9.5px] leading-snug text-slate-400">
+            <p className="text-[10px] leading-snug text-slate-400">
               Cạnh <span className="font-semibold text-emerald-300">xanh lá</span> = Chấn 90° liền
               mảnh; <span className="font-semibold text-amber-300">vàng cam</span> = Mí ghép rời. Khi
               ghép cạnh mới tạo vòng khép kín, hệ thống tự mở 1 cạnh mí phù hợp để tấm luôn trải phẳng
-              và cho phép đổi cạnh mở chỉ với 1 click.
+              và cho phép đổi cạnh mở chỉ với 1 nhấn.
             </p>
           </div>
         )}
@@ -896,7 +896,7 @@ export function ParamsTab({
                 }`}
               >
                 <div className="text-[11px] font-semibold leading-tight">{item.label}</div>
-                <div className="mt-0.5 font-mono text-[9.5px] text-slate-400">{item.sub}</div>
+                <div className="mt-0.5 font-mono text-[10px] text-slate-400">{item.sub}</div>
               </button>
             );
           })}
@@ -948,7 +948,7 @@ export function ParamsTab({
           <button
             type="button"
             onClick={() => onChange({ stiffenerRibs: !config.stiffenerRibs })}
-            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
               config.stiffenerRibs ? 'bg-sky-500' : 'bg-[#263244]'
             }`}
             aria-pressed={config.stiffenerRibs}
@@ -965,7 +965,7 @@ export function ParamsTab({
           {config.stiffenerRibs ? (
             ribLayout.count > 0 ? (
               <div className="flex items-center justify-between gap-2">
-                <span>Song song bích Kết nối 1 / 2</span>
+                <span>Song song bích Kết nối 1 và 2</span>
                 <span className="shrink-0 font-mono font-semibold text-sky-300">
                   {ribLayout.count} gân • bước {ribLayout.pitchMm} mm
                 </span>
@@ -983,9 +983,9 @@ export function ParamsTab({
       <div className="flex items-start gap-1.5 rounded-lg border border-sky-500/20 bg-sky-500/6 px-2.5 py-2 text-[10.5px] leading-snug text-slate-400">
         <MousePointerClick className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
         <span>
-          <strong className="text-slate-200">Click:</strong> Chọn nổi bật •{' '}
-          <strong className="text-slate-200">Click đúp:</strong> Mở thẻ chỉnh nhanh •{' '}
-          <strong className="text-slate-200">Chuột phải:</strong> Menu nhanh trên 3D &amp; 2D.
+          <strong className="text-slate-200">Nhấn:</strong> Chọn nổi bật •{' '}
+          <strong className="text-slate-200">Nhấn đúp:</strong> Mở thẻ chỉnh nhanh •{' '}
+          <strong className="text-slate-200">Chuột phải:</strong> Bảng lệnh nhanh trên 3D và 2D.
         </span>
       </div>
     </div>

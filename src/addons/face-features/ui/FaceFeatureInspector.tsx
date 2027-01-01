@@ -1579,7 +1579,7 @@ export function FaceFeatureInspector({
         <>
           <div className="space-y-1.5">
             <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-              Loại lỗ / cổ
+              Kiểu lỗ và cổ trích
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               <button
@@ -2250,7 +2250,7 @@ export function FaceFeatureInspector({
                               },
                             })
                           }
-                          title={`Phía ${info.label} (cách biên ${fmtMm(info.marginMm)} mm) — Click để đổi Bẻ chân ra ↔ Để thẳng`}
+                          title={`Phía ${info.label} (cách biên ${fmtMm(info.marginMm)} mm) — Nhấn để đổi Bẻ chân ra ↔ Để thẳng`}
                           className={`flex items-center justify-between rounded border px-2 py-1 text-[10px] transition-colors ${
                             isOut
                               ? 'border-amber-500/45 bg-amber-500/12 text-amber-100'

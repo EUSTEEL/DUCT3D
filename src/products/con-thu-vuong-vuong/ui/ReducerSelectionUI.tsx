@@ -107,7 +107,36 @@ export interface ReducerSelectionUIProps {
   onDeleteFaceFeature: (featureId: string) => void;
 }
 
-export function ReducerSelectionUI({
+export function ReducerSelectionUI(props: ReducerSelectionUIProps) {
+  const {
+    selection,
+    inspectorOpen,
+    contextMenu,
+    onCloseContextMenu,
+    onSelectTarget,
+    onCloseInspector,
+  } = props;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (contextMenu) onCloseContextMenu();
+      else if (inspectorOpen) onCloseInspector();
+      else if (selection) onSelectTarget(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [contextMenu, inspectorOpen, selection, onCloseContextMenu, onCloseInspector, onSelectTarget]);
+
+  // Skip seam / feature bridge adapter work while neither overlay is open
+  if (!contextMenu && !(inspectorOpen && selection)) {
+    return null;
+  }
+
+  return <ReducerSelectionUIBody {...props} />;
+}
+
+function ReducerSelectionUIBody({
   config,
   flatPatternDoc,
   selection,
@@ -116,7 +145,6 @@ export function ReducerSelectionUI({
   dragSnapStep,
   onChangeDragSnapStep,
   onCloseContextMenu,
-  onSelectTarget,
   onOpenInspector,
   onCloseInspector,
   onFocusPiece,
@@ -131,17 +159,6 @@ export function ReducerSelectionUI({
   onUpdateCategoryFeatures,
   onDeleteFaceFeature,
 }: ReducerSelectionUIProps) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (contextMenu) onCloseContextMenu();
-      else if (inspectorOpen) onCloseInspector();
-      else if (selection) onSelectTarget(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [contextMenu, inspectorOpen, selection, onCloseContextMenu, onCloseInspector, onSelectTarget]);
-
   useEffect(() => {
     if (!contextMenu) return;
     const onDown = (e: PointerEvent) => {
@@ -532,7 +549,7 @@ export function ReducerSelectionUI({
             {selection.kind === 'feature' && (() => {
               const feat = config.faceFeatures?.find((f) => f.id === selection.featureId);
               if (!feat) {
-                return <p className="text-slate-400">Phụ kiện / lỗ trổ này không còn tồn tại.</p>;
+                return <p className="text-slate-400">Phụ kiện và lỗ trổ này không còn tồn tại.</p>;
               }
               return (
                 <FaceFeatureInspector
